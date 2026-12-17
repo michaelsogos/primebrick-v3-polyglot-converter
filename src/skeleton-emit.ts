@@ -18,6 +18,8 @@ export interface MemberEmission {
   readonly returnType: string;
   /** Pre-emitted body statements — or null for the unresolved seam. */
   readonly body: readonly CsStmt[] | null;
+  /** T3 woven fragment — verbatim body text, mutually exclusive with body. */
+  readonly rawBody?: string | undefined;
   readonly unresolvedReason?: string;
   /** TSDoc description carried into the XML doc — docs are the contract. */
   readonly docLines: readonly string[];
@@ -31,6 +33,14 @@ export interface SkeletonInput {
   readonly members: readonly MemberEmission[];
   /** Internal helper types (converted interfaces) emitted inside the class. */
   readonly helperTypes: readonly string[];
+  /** Public support types (value model) emitted before the class — verbatim. */
+  readonly supportTypes?: readonly string[] | undefined;
+  /** Engine materialization helpers emitted inside the class — verbatim block. */
+  readonly engineHelpers?: string | undefined;
+  /** Private static internal method emissions — verbatim text. */
+  readonly internalMethods?: readonly string[] | undefined;
+  /** Nested private state/helper classes — verbatim text. */
+  readonly auxTypes?: readonly string[] | undefined;
 }
 
 function unresolvedBody(symbol: string, reason: string): readonly CsStmt[] {
@@ -56,6 +66,9 @@ export function emitSkeleton(input: SkeletonInput): string {
   out.push("#nullable enable\n\n");
   out.push(`namespace ${input.targetNamespace};\n\n`);
 
+  // public support types — the value model, verbatim pipeline-owned blocks.
+  for (const st of input.supportTypes ?? []) out.push(`${st}\n`);
+
   // group members by class placement — v1: single class per file, the first
   // dotted segment shared by every member placement.
   const classes = new Map<string, MemberEmission[]>();
@@ -70,6 +83,7 @@ export function emitSkeleton(input: SkeletonInput): string {
     out.push(`public static class ${className}\n{\n`);
 
     // module constants — converted deterministic data, never engine bindings.
+    let anyConst = false;
     for (const c of input.analysis.moduleConsts) {
       if (c.isExternalEngineBinding) continue; // T3 serializer seam — excluded here, counted in coverage
       if (c.isRegex) {
@@ -77,9 +91,17 @@ export function emitSkeleton(input: SkeletonInput): string {
         // the conversion rewrites \d → [0-9] so semantics cannot drift.
         const pattern = (c.regexPattern ?? "").replace(/\\d/g, "[0-9]");
         out.push(`    private static readonly global::System.Text.RegularExpressions.Regex ${constName(c.name)} = new(@"${pattern.replace(/"/g, '""')}", global::System.Text.RegularExpressions.RegexOptions.Compiled);\n`);
+        anyConst = true;
+      } else if (c.initializerKind === "NumericLiteral") {
+        // numeric module consts — internal machinery narrows to int.
+        const value = (c as { readonly literalText?: string }).literalText ?? "0";
+        out.push(`    private const int ${constName(c.name)} = ${value};\n`);
+        anyConst = true;
       }
     }
-    if (input.analysis.moduleConsts.some((c) => c.isRegex && !c.isExternalEngineBinding)) out.push("\n");
+    if (anyConst) out.push("\n");
+
+    if (input.engineHelpers) out.push(`${input.engineHelpers}\n`);
 
     // methods
     for (const m of members) {
@@ -88,13 +110,25 @@ export function emitSkeleton(input: SkeletonInput): string {
       // TSDoc carried from the reference — docs are the contract.
       for (const line of m.docLines) out.push(`    /// ${line}\n`);
       out.push(`    public static ${m.returnType} ${methodName}(${parms})\n    {\n`);
-      const body = m.body ?? unresolvedBody(methodName, m.unresolvedReason ?? "body conversion pending");
-      out.push(emitStatements(body, { indent: "    " }, 2));
+      if (m.rawBody !== undefined) {
+        // T3 woven fragment — verbatim, ledgered, hash-invalidating.
+        out.push(m.rawBody.split("\n").map((l) => l.length > 0 ? `        ${l}` : l).join("\n"));
+        if (!m.rawBody.endsWith("\n")) out.push("\n");
+      } else {
+        const body = m.body ?? unresolvedBody(methodName, m.unresolvedReason ?? "body conversion pending");
+        out.push(emitStatements(body, { indent: "    " }, 2));
+      }
       out.push(`    }\n\n`);
     }
 
+    // internal converted methods — private static, verbatim emission.
+    for (const im of input.internalMethods ?? []) out.push(`${im}\n`);
+
     // helper types (converted interfaces) — nested private shells in v1.
     for (const h of input.helperTypes) out.push(h);
+
+    // nested auxiliary types — closure-restructured state classes, boxes.
+    for (const a of input.auxTypes ?? []) out.push(`${a}\n`);
 
     out.push("}\n");
   }

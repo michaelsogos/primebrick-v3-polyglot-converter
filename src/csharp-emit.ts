@@ -12,6 +12,8 @@
 export type CsExpr =
   | { readonly kind: "raw"; readonly text: string } // transform-owned verbatim emission (literals already in C# form)
   | { readonly kind: "str"; readonly value: string } // emitter-escaped string literal
+  | { readonly kind: "charlit"; readonly value: string } // single char — C# char literal, emitter-escaped
+  | { readonly kind: "nullforgive"; readonly operand: CsExpr } // postfix ! — TS non-null assertion mirror
   | { readonly kind: "interp"; readonly parts: readonly (string | CsExpr)[] }
   | { readonly kind: "ident"; readonly name: string }
   | { readonly kind: "this" }
@@ -27,6 +29,7 @@ export type CsExpr =
   | { readonly kind: "is"; readonly expr: CsExpr; readonly pattern: string }
   | { readonly kind: "cast"; readonly typeName: string; readonly expr: CsExpr }
   | { readonly kind: "listinit"; readonly items: readonly CsExpr[] } // [a, b] collection expression
+  | { readonly kind: "objinit"; readonly typeName: string; readonly entries: readonly (readonly [string, CsExpr])[] } // new T { Key = v }
   | { readonly kind: "lambda"; readonly parameters: readonly string[]; readonly body: CsExpr };
 
 /** C# operator precedence — the emission contract for parenthesization. */
@@ -71,6 +74,18 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
   switch (e.kind) {
     case "raw": return e.text;
     case "str": return emitStr(e.value);
+    case "charlit": {
+      const ch = e.value;
+      if (ch === "'") return `'\\''`;
+      if (ch === "\\") return `'\\\\'`;
+      if (ch === "\n") return `'\\n'`;
+      if (ch === "\r") return `'\\r'`;
+      if (ch === "\t") return `'\\t'`;
+      const c = ch.codePointAt(0)!;
+      if (c < 32) return `'\\u${c.toString(16).padStart(4, "0")}'`;
+      return `'${ch}'`;
+    }
+    case "nullforgive": text = `${emitExpr(e.operand, 14)}!`; break;
     case "this": return "this";
     case "ident": return e.name;
     case "interp": {
@@ -101,6 +116,11 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
     case "is": text = `${emitExpr(e.expr, 10)} is ${e.pattern}`; break;
     case "cast": text = `(${e.typeName})${emitExpr(e.expr, 13)}`; break;
     case "listinit": text = `[${e.items.map((i) => emitExpr(i)).join(", ")}]`; break;
+    case "objinit": {
+      const body = e.entries.map(([k, v]) => `${k[0]!.toUpperCase()}${k.slice(1)} = ${emitExpr(v)}`).join(", ");
+      text = `new ${e.typeName} { ${body} }`;
+      break;
+    }
     case "lambda": {
       const ps = e.parameters.length === 1 ? e.parameters[0]! : `(${e.parameters.join(", ")})`;
       text = `${ps} => ${emitExpr(e.body)}`;

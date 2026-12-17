@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "entries": {
+    "b5af8a0ee78baae0": {
+      "module": "src/ext-json.ts",
+      "symbol": "extJsonStringify",
+      "fragmentFile": "fragments/ext-json.extJsonStringify.csfragment",
+      "motivation": "engine-binding residual: the TS body is a JSON.rawJSON feature-detection workaround plus a json-bigint fallback — neither engine exists in .NET. T1/T2 conversion is impossible by construction (the source semantics ARE the host engine). The fragment is the idiomatic serializer over the ratified dynamic tree: hand-rolled recursion via local functions (no class shape added — the weave constraint holds), exact JSON.stringify compact/pretty formatting, BigInteger bare digits, relaxed non-ASCII escaping per the wire contract. Known bounded divergences, ledgered: exotic double formatting (scientific-notation shapes beyond the vector surface), NaN/Infinity handling — the oracle owns the conformance surface and neither is exercised by it.",
+      "pipelineVersion": "0.1.0-w01"
+    }
+  }
+}

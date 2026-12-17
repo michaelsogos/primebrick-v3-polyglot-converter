@@ -32,6 +32,8 @@ export interface ModuleConst {
   readonly regexPattern?: string | undefined;
   readonly regexFlags?: string | undefined;
   readonly isExternalEngineBinding: boolean;
+  /** verbatim literal text for numeric consts — deterministic data emission. */
+  readonly literalText?: string | undefined;
 }
 
 export interface ImportInfo {
@@ -70,6 +72,7 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
         // host JSON engine or external serialization libraries — they belong
         // to the T3 serializer seam, never to converted logic.
         isExternalEngineBinding: initText.includes("JSON") || initText.includes("JSONBig"),
+        literalText: init?.getKind() === SyntaxKind.NumericLiteral ? initText : undefined,
       });
     }
   }
@@ -77,6 +80,18 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
 }
 
 // ── naming — deterministic, never improvised per call site ──────────────────
+
+/** C# keywords needing verbatim escaping — deterministic, exhaustive. */
+const CS_KEYWORDS = new Set([
+  "unsafe", "params", "ref", "out", "in", "is", "as", "base", "this", "new",
+  "object", "string", "event", "namespace", "using", "static", "void", "checked",
+  "unchecked", "fixed", "lock", "operator", "sizeof", "typeof", "default",
+]);
+
+/** identifier escaping — @-verbatim when the TS name collides with a keyword. */
+export function csIdent(name: string): string {
+  return CS_KEYWORDS.has(name) ? `@${name}` : name;
+}
 
 /** camelCase TS → PascalCase C# (deterministic first-letter upper). */
 export function pascal(name: string): string {

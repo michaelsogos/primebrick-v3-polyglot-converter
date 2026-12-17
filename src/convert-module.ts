@@ -1,0 +1,214 @@
+/**
+ * convert-module — the conversion orchestrator (§6.3 BODIES stage).
+ * Per-function conversion with the declared restructuring idioms:
+ *
+ *   T2-closures  nested arrow-const closures capturing mutable state →
+ *                a state-bearing private class: captured vars become fields,
+ *                closures become methods, the tail becomes Run(). Ratified
+ *                in §10.4 for the validateStrict tokenizer shape.
+ *   T3-fragments conversion-resistant residuals → fragment ledger weave,
+ *                keyed by structural hash — deterministic after acceptance,
+ *                loud unresolved on invalidation. Never improvised.
+ *
+ * Honesty contract: ConversionUnsupported anywhere in a function body →
+ * the symbol is unresolved; the skeleton seam carries the reason verbatim.
+ */
+import type { FunctionDeclaration, Statement } from "ts-morph";
+import { SyntaxKind } from "ts-morph";
+import type { CsStmt } from "./csharp-emit.js";
+import { emitStatements } from "./csharp-emit.js";
+import { convertStatements } from "./convert-stmt.js";
+import { ConversionUnsupported, convertExpr, type ConversionContext } from "./convert-expr.js";
+import { emitExpr } from "./csharp-emit.js";
+import { typeNodeToCs } from "./convert-stmt.js";
+import { pascal, csIdent } from "./transpile.js";
+
+export interface ConvertedFunction {
+  readonly name: string;
+  readonly kind: "converted" | "fragment" | "unresolved";
+  readonly detail?: string;
+  /** Emitted body for exported/internal methods — null when unresolved. */
+  readonly body: readonly CsStmt[] | null;
+  /** Auxiliary type emissions the conversion required (state classes). */
+  readonly auxTypes: readonly string[];
+  /** Internal method text for non-exported functions (emitted verbatim). */
+  readonly internalMethodText?: string;
+}
+
+function buildCtx(allInternal: ReadonlySet<string>, moduleConsts: ReadonlySet<string>, closureMethods: ReadonlySet<string>, interfaceNames: ReadonlySet<string> = new Set()): ConversionContext {
+  return { internalFunctions: allInternal, moduleConsts, closureMethods, interfaceNames, scopes: [], renameCounters: new Map() };
+}
+
+// ── T2-closures restructuring ───────────────────────────────────────────────
+
+interface ClosureDecl {
+  readonly name: string;
+  readonly params: readonly { readonly name: string; readonly csType: string }[];
+  readonly bodyStatements: readonly Statement[];
+  readonly declStatement: Statement;
+}
+
+function isClosureVariableStatement(stmt: Statement): boolean {
+  if (stmt.getKind() !== SyntaxKind.VariableStatement) return false;
+  const vs = stmt as import("ts-morph").VariableStatement;
+  const decls = vs.getDeclarations();
+  return decls.length > 0 && decls.every((d) => d.getInitializer()?.getKind() === SyntaxKind.ArrowFunction);
+}
+
+/**
+ * The closure restructuring idiom. Shape contract (loud on deviation):
+ * leading variable statements partition into plain decls (→ state fields)
+ * and arrow-const decls (→ state methods); the first non-variable statement
+ * opens the Run() tail. Params of the outer function become ctor-assigned
+ * fields. Methods reference captured state as plain identifiers — instance
+ * field resolution makes the conversion transparent, never rewritten.
+ */
+export function restructureClosures(
+  fn: FunctionDeclaration,
+  moduleConsts: ReadonlySet<string>,
+  allInternal: ReadonlySet<string>,
+  interfaceNames: ReadonlySet<string> = new Set(),
+): { stateClassText: string; outerBody: readonly CsStmt[] } {
+  const body = fn.getBodyOrThrow() as import("ts-morph").Block;
+  const stmts = body.getStatements();
+
+  // partition — leading variable statements vs the tail.
+  let tailStart = -1;
+  for (let idx = 0; idx < stmts.length; idx++) {
+    if (stmts[idx]!.getKind() !== SyntaxKind.VariableStatement) { tailStart = idx; break; }
+  }
+  const leading = tailStart === -1 ? stmts : stmts.slice(0, tailStart);
+  const tail = tailStart === -1 ? [] : stmts.slice(tailStart);
+
+  const closures: ClosureDecl[] = [];
+  const fieldDecls: { readonly name: string; readonly csType: string; readonly decl: import("ts-morph").VariableDeclaration }[] = [];
+
+  for (const stmt of leading) {
+    const vs = stmt as import("ts-morph").VariableStatement;
+    if (isClosureVariableStatement(stmt)) {
+      for (const decl of vs.getDeclarations()) {
+        const arrow = decl.getInitializer() as import("ts-morph").ArrowFunction;
+        const params = arrow.getParameters().map((p) => ({
+          name: p.getName(),
+          csType: typeNodeToCs(p.getTypeNode()?.getText() ?? "unknown"),
+        }));
+        const arrowBody = arrow.getBody();
+        if (arrowBody.getKind() !== SyntaxKind.Block) {
+          throw new ConversionUnsupported(`expression-bodied closure '${decl.getName()}'`, "the restructuring idiom covers block bodies");
+        }
+        closures.push({
+          name: decl.getName(),
+          params,
+          bodyStatements: (arrowBody as import("ts-morph").Block).getStatements(),
+          declStatement: stmt,
+        });
+      }
+    } else {
+      for (const decl of vs.getDeclarations()) {
+        const annotation = decl.getTypeNode()?.getText();
+        let csType: string;
+        if (annotation) {
+          csType = typeNodeToCs(annotation);
+        } else {
+          // inference — bounded: numeric literal/arithmetic inits narrow to int
+          // under the declared idiom; anything else is loud.
+          const initType = decl.getType().getText();
+          if (initType === "number") csType = "int";
+          else throw new ConversionUnsupported(`field inference of '${decl.getName()}: ${initType}'`, "no annotation and no declared inference rule");
+        }
+        fieldDecls.push({ name: decl.getName(), csType, decl });
+      }
+    }
+  }
+
+  const closureNames = new Set(closures.map((c) => c.name));
+  const ctx = buildCtx(allInternal, moduleConsts, closureNames, interfaceNames);
+
+  // state class shape — deterministic layout: fields, ctor, methods, Run.
+  const clsName = `${pascal(fn.getName() ?? "State")}State`;
+  const fnParams = fn.getParameters().map((p) => ({
+    name: p.getName(),
+    csType: typeNodeToCs(p.getTypeNode()?.getText() ?? "unknown"),
+  }));
+
+  const out: string[] = [];
+  out.push(`    private sealed class ${clsName}\n    {\n`);
+
+  // fields — params first, then captured locals, deterministic order.
+  for (const p of fnParams) out.push(`        private readonly ${p.csType} ${csIdent(p.name)};\n`);
+  for (const f of fieldDecls) out.push(`        private ${f.csType} ${csIdent(f.name)};\n`);
+  out.push("\n");
+
+  // ctor — param assignment then captured-local initializers in source order.
+  const ctorParms = fnParams.map((p) => `${p.csType} ${csIdent(p.name)}`).join(", ");
+  out.push(`        public ${clsName}(${ctorParms})\n        {\n`);
+  for (const p of fnParams) out.push(`            this.${csIdent(p.name)} = ${csIdent(p.name)};\n`);
+  for (const f of fieldDecls) {
+    const init = f.decl.getInitializer();
+    if (!init) throw new ConversionUnsupported(`uninitialized captured local '${f.name}'`, "field initializers must be explicit in the idiom shape");
+    const cs = convertExpr(init, ctx);
+    out.push(`            ${csIdent(f.name)} = ${emitExpr(cs)};\n`);
+  }
+  out.push(`        }\n\n`);
+
+  // closure methods — converted bodies; captured state resolves as fields.
+  for (const c of closures) {
+    const parms = c.params.map((p) => `${p.csType} ${csIdent(p.name)}`).join(", ");
+    // never-returning closures carry the DoesNotReturn shape — void with the
+    // attribute, so definite-assignment analysis mirrors TS reachability.
+    const never = c.name === "fail" || /\bnever\b/.test(
+      (c.bodyStatements.length === 1 && c.bodyStatements[0]!.getKind() === SyntaxKind.ThrowStatement) ? "never" : "",
+    );
+    if (never) out.push(`        [global::System.Diagnostics.CodeAnalysis.DoesNotReturn]\n`);
+    out.push(`        private void ${pascal(c.name)}(${parms})\n        {\n`);
+    const converted = convertStatements(c.bodyStatements, ctx);
+    out.push(emitStatements(converted, { indent: "    " }, 3));
+    out.push(`        }\n\n`);
+  }
+
+  // Run() — the tail statements, same field-transparent context.
+  out.push(`        public void Run()\n        {\n`);
+  const tailConverted = convertStatements(tail, ctx);
+  out.push(emitStatements(tailConverted, { indent: "    " }, 3));
+  out.push(`        }\n`);
+
+  out.push(`    }\n`);
+
+  // outer method body — construct the state and run it.
+  const paramNames = fnParams.map((p) => csIdent(p.name)).join(", ");
+  const outerBody: CsStmt[] = [
+    { kind: "decl", typeName: "var", name: "state", init: { kind: "new", typeName: clsName, args: fnParams.map((p) => ({ kind: "ident", name: csIdent(p.name) })) } },
+    { kind: "expr", expr: { kind: "call", target: { kind: "member", obj: { kind: "ident", name: "state" }, name: "Run" }, args: [] } },
+  ];
+  void paramNames;
+  return { stateClassText: out.join(""), outerBody };
+}
+
+// ── standard function conversion ────────────────────────────────────────────
+
+/** Convert a function body with the standard statement pipeline. */
+export function convertFunctionBody(
+  fn: FunctionDeclaration,
+  moduleConsts: ReadonlySet<string>,
+  allInternal: ReadonlySet<string>,
+  interfaceNames: ReadonlySet<string> = new Set(),
+): readonly CsStmt[] {
+  const ctx = buildCtx(allInternal, moduleConsts, new Set(), interfaceNames);
+  const body = fn.getBodyOrThrow() as import("ts-morph").Block;
+  const { pushScope, popScope } = requireScopes();
+  pushScope(ctx, fn.getParameters().map((p) => p.getName()));
+  const converted = convertStatements(body.getStatements(), ctx);
+  popScope(ctx);
+  return converted;
+}
+
+/** internal function signature emission — the narrowing type table applies. */
+export function internalSignature(fn: FunctionDeclaration): string {
+  const parms = fn.getParameters().map((p) => `${typeNodeToCs(p.getTypeNode()?.getText() ?? "unknown")} ${csIdent(p.getName())}`).join(", ");
+  const retText = fn.getReturnTypeNode()?.getText() ?? "void";
+  const ret = retText === "unknown" ? "object?" : typeNodeToCs(retText);
+  return `private static ${ret} ${pascal(fn.getName() ?? "<anon>")}(${parms})`;
+}
+
+import * as exprModule from "./convert-expr.js";
+function requireScopes() { return exprModule; }

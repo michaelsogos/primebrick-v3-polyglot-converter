@@ -10,6 +10,11 @@ import { Project } from "ts-morph";
 import type { ConversionManifest, ConversionTarget } from "./manifest.js";
 import { analyzeModule, mapType } from "./transpile.js";
 import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton-emit.js";
+import { convertFunctionBody, restructureClosures, internalSignature } from "./convert-module.js";
+import { ConversionUnsupported } from "./convert-expr.js";
+import { convertInterfaceToClass, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE } from "./support-emit.js";
+import { emitStatements } from "./csharp-emit.js";
+import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
 
 export const PIPELINE_VERSION = "0.1.0-w01";
 
@@ -29,7 +34,7 @@ const TARGET_REPOS: Record<string, string> = {
 
 export interface SymbolCoverage {
   readonly name: string;
-  readonly status: "converted" | "shell-native" | "excluded" | "unresolved";
+  readonly status: "converted" | "fragment" | "shell-native" | "excluded" | "unresolved";
   readonly detail?: string;
 }
 
@@ -78,6 +83,45 @@ export function generateTarget(converterRoot: string, target: ConversionTarget):
   const coverageSymbols: SymbolCoverage[] = [];
   const members: MemberEmission[] = [];
 
+  // conversion context sets — the module shape drives every type-directed rule.
+  const internalNames = new Set(analysis.internalFunctions.map((f) => f.getName() ?? "").filter((n) => n.length > 0));
+  const constNames = new Set(analysis.moduleConsts.filter((c) => !c.isExternalEngineBinding).map((c) => c.name));
+  const ifaceNames = new Set(analysis.interfaces.map((i) => i.getName()));
+  const ledger = loadLedger(converterRoot);
+  const auxTypes: string[] = [];
+  const internalMethods: string[] = [];
+  const bodyTextScan: string[] = [];
+
+  // ── internal functions first — the exported bodies may depend on their
+  // conversion artifacts (state classes, boxes) existing in the scan set. ──
+  for (const fn of analysis.internalFunctions) {
+    const name = fn.getName() ?? "<anonymous>";
+    try {
+      const hasClosures = (fn.getBodyOrThrow() as import("ts-morph").Block).getStatements()
+        .some((s) => s.getKindName() === "VariableStatement"
+          && (s as import("ts-morph").VariableStatement).getDeclarations().some((d) => d.getInitializer()?.getKindName() === "ArrowFunction"));
+      if (hasClosures) {
+        // T2-closures restructuring — the ratified tokenizer shape.
+        const r = restructureClosures(fn, constNames, internalNames, ifaceNames);
+        auxTypes.push(r.stateClassText);
+        const bodyText = emitStatements(r.outerBody, { indent: "    " }, 2);
+        internalMethods.push(`    ${internalSignature(fn)}\n    {\n${bodyText}    }\n`);
+        bodyTextScan.push(bodyText, r.stateClassText);
+        coverageSymbols.push({ name, status: "converted", detail: "T2-closures restructuring — state-bearing private class" });
+      } else {
+        const body = convertFunctionBody(fn, constNames, internalNames, ifaceNames);
+        const bodyText = emitStatements(body, { indent: "    " }, 2);
+        internalMethods.push(`    ${internalSignature(fn)}\n    {\n${bodyText}    }\n`);
+        bodyTextScan.push(bodyText);
+        coverageSymbols.push({ name, status: "converted" });
+      }
+    } catch (e) {
+      if (e instanceof ConversionUnsupported) {
+        coverageSymbols.push({ name, status: "unresolved", detail: e.message });
+      } else throw e;
+    }
+  }
+
   for (const fn of analysis.exportedFunctions) {
     const name = fn.getName() ?? "<anonymous>";
     const placement = target.symbols?.[name];
@@ -113,9 +157,6 @@ export function generateTarget(converterRoot: string, target: ConversionTarget):
       continue;
     }
 
-    // body conversion — the walking skeleton emits the honest unresolved
-    // seam; T1/T2 transforms land incrementally measured by coverage.
-    coverageSymbols.push({ name, status: "unresolved", detail: "body conversion engine pending — walking skeleton" });
     // TSDoc carriage: the reference documentation IS the contract text —
     // the conversion carries it verbatim into XML doc lines.
     const docLines: string[] = [];
@@ -129,7 +170,31 @@ export function generateTarget(converterRoot: string, target: ConversionTarget):
       }
       docLines.push("</summary>");
     }
-    members.push({ placement, parameters, returnType, body: null, unresolvedReason: "body conversion engine pending — walking skeleton", docLines });
+
+    // body conversion — T1/T2 first; conversion-resistant residuals fall to
+    // the T3 fragment ledger, keyed by structural hash. Never improvised.
+    let body: MemberEmission["body"] = null;
+    let rawBody: string | undefined;
+    let unresolvedReason = "body conversion pending";
+    try {
+      body = convertFunctionBody(fn, constNames, internalNames, ifaceNames);
+      bodyTextScan.push(emitStatements(body, { indent: "    " }, 2));
+      coverageSymbols.push({ name, status: "converted" });
+    } catch (e) {
+      if (e instanceof ConversionUnsupported) {
+        const hash = structuralHash(fn.getText(), name, PIPELINE_VERSION);
+        const hit = lookupFragment(converterRoot, ledger, hash);
+        if (hit) {
+          rawBody = hit.bodyText;
+          bodyTextScan.push(hit.bodyText);
+          coverageSymbols.push({ name, status: "fragment", detail: `T3 fragment woven — ledger hash ${hash} — ${hit.entry.motivation.split(".")[0]}` });
+        } else {
+          unresolvedReason = `${e.message} — no fragment ledger entry for structural hash ${hash}`;
+          coverageSymbols.push({ name, status: "unresolved", detail: unresolvedReason });
+        }
+      } else throw e;
+    }
+    members.push({ placement, parameters, returnType, body, rawBody, unresolvedReason, docLines });
   }
 
   // engine-binding consts — excluded by construction, counted honestly.
@@ -139,13 +204,32 @@ export function generateTarget(converterRoot: string, target: ConversionTarget):
     }
   }
 
+  // support-type assembly — deterministic scan of everything emitted: an
+  // idiom's support lands exactly when the conversion used it. Dead support
+  // code is impossible by construction.
+  const scanText = bodyTextScan.join("\n") + members.map((m) => m.rawBody ?? "").join("\n");
+  const supportTypes: string[] = [];
+  if (scanText.includes("ExtJsonObject") || scanText.includes("__MaterializeNative")) supportTypes.push(EXT_JSON_OBJECT_TYPE);
+  if (scanText.includes("ExtJsonException")) supportTypes.push(EXT_JSON_EXCEPTION_TYPE);
+  const engineHelpers = scanText.includes("__MaterializeNative") || scanText.includes("__IsSafeInteger") ? ENGINE_HELPERS : undefined;
+  const auxFinal = [...auxTypes];
+  if (scanText.includes("IntBox")) auxFinal.unshift(INT_BOX_TYPE);
+  const helperTypes: string[] = [];
+  for (const iface of analysis.interfaces) {
+    if (scanText.includes(iface.getName())) helperTypes.push(convertInterfaceToClass(iface));
+  }
+
   const csharpText = emitSkeleton({
     targetNamespace: target.targetNamespace,
     sourceFingerprint: fingerprint,
     pipelineVersion: PIPELINE_VERSION,
     analysis,
     members,
-    helperTypes: [],
+    helperTypes,
+    supportTypes,
+    engineHelpers,
+    internalMethods,
+    auxTypes: auxFinal,
   });
 
   const outputPath = path.join(resolveSibling(converterRoot, targetRepoName), target.targetFile);

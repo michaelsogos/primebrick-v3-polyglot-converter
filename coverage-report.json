@@ -7,14 +7,22 @@
       "targetFile": "src/PrimeBrick.Core/Generated/ExtJson.cs",
       "symbols": [
         {
+          "name": "validateStrict",
+          "status": "converted",
+          "detail": "T2-closures restructuring — state-bearing private class"
+        },
+        {
+          "name": "bigintWalk",
+          "status": "converted"
+        },
+        {
           "name": "extJsonParse",
-          "status": "unresolved",
-          "detail": "body conversion engine pending — walking skeleton"
+          "status": "converted"
         },
         {
           "name": "extJsonStringify",
-          "status": "unresolved",
-          "detail": "body conversion engine pending — walking skeleton"
+          "status": "fragment",
+          "detail": "T3 fragment woven — ledger hash b5af8a0ee78baae0 — engine-binding residual: the TS body is a JSON"
         },
         {
           "name": "jsonBigInstance",
