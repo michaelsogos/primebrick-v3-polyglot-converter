@@ -52,6 +52,14 @@ public sealed class ExtJsonObject : global::System.Collections.Generic.IEnumerab
         }
     }
 
+    /// <summary>
+    /// Missing-key-tolerant read — the conversion of TS dynamic-property
+    /// reads (rec.type yields undefined when absent, never throws). The
+    /// undefined/null distinction collapses here: the reference only ever
+    /// type-tests those reads, and both fail every type test identically.
+    /// </summary>
+    public object? GetOrNull(string key) => positions.TryGetValue(key, out var pos) ? entries[pos].Value : null;
+
     /// <summary>Adds or updates a key — the reference upsert semantics.</summary>
     public void Add(string key, object? value) => this[key] = value;
 

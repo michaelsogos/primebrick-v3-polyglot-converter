@@ -352,10 +352,12 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       return member(obj, "Length");
     }
 
-    // T2-record-access: string-index-signature objects expose members only
-    // through the indexer in the target tree.
+    // T2-record-access: dynamic-property reads are missing-key-tolerant —
+    // TS yields undefined where the strict indexer would throw. Element
+    // access (bracket-shaped) keeps the strict indexer: the reference uses
+    // it only for keys proven present (for-in enumeration).
     if (hasStringIndexSignature(objNode)) {
-      return { kind: "index", obj: convertExpr(objNode, ctx), index: str(propName) };
+      return { kind: "call", target: { kind: "member", obj: convertExpr(objNode, ctx), name: "GetOrNull" }, args: [str(propName)] };
     }
 
     // mutation-box member access — the { i: number } structural box converts
