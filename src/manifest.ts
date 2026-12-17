@@ -1,0 +1,63 @@
+/**
+ * Conversion manifest — the declarative input of the pipeline
+ * (arch-polyglot-csharp-microservices.md §6.2). Each target maps one TypeScript
+ * source module of the reference implementation to its generated C# placement.
+ * Zero dependencies by design: validation is hand-rolled exact, never a library
+ * — this tool IS the supply chain gate, it cannot outsource its own contract.
+ */
+
+export interface ConversionTarget {
+  /** Repo-relative TS source path in the reference implementation, e.g. "src/ext-json.ts". */
+  readonly source: string;
+  /** Reference repo key, e.g. "core" — resolution against sibling checkouts. */
+  readonly referenceRepo: string;
+  /** Target C# namespace, e.g. "PrimeBrick.Core.ExtJson". */
+  readonly targetNamespace: string;
+  /** Repo-relative generated output path in the C# repo, e.g. "src/PrimeBrick.Core/Generated/ExtJson.cs". */
+  readonly targetFile: string;
+  /** Target C# repo key, e.g. "core-cs". */
+  readonly targetRepo: string;
+}
+
+export interface ConversionManifest {
+  readonly schemaVersion: 1;
+  readonly targets: readonly ConversionTarget[];
+}
+
+export type ManifestValidation =
+  | { readonly ok: true; readonly manifest: ConversionManifest }
+  | { readonly ok: false; readonly errors: readonly string[] };
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Hand-rolled exact validation — unknown fields are violations, never ignored. */
+export function validateManifest(raw: unknown): ManifestValidation {
+  const errors: string[] = [];
+  if (!isRecord(raw)) return { ok: false, errors: ["manifest root must be an object"] };
+  const allowedRoot = new Set(["schemaVersion", "targets"]);
+  for (const k of Object.keys(raw)) {
+    if (!allowedRoot.has(k)) errors.push(`unknown root field '${k}'`);
+  }
+  if (raw["schemaVersion"] !== 1) errors.push("schemaVersion must be exactly 1");
+  if (!Array.isArray(raw["targets"])) {
+    errors.push("targets must be an array");
+    return { ok: false, errors };
+  }
+  const allowedTarget = new Set(["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo"]);
+  (raw["targets"] as unknown[]).forEach((t, i) => {
+    if (!isRecord(t)) {
+      errors.push(`targets[${i}] must be an object`);
+      return;
+    }
+    for (const k of Object.keys(t)) {
+      if (!allowedTarget.has(k)) errors.push(`targets[${i}] unknown field '${k}'`);
+    }
+    for (const f of allowedTarget) {
+      if (typeof t[f] !== "string" || (t[f] as string).length === 0)
+        errors.push(`targets[${i}].${f} must be a non-empty string`);
+    }
+  });
+  if (errors.length > 0) return { ok: false, errors };
+  return { ok: true, manifest: raw as unknown as ConversionManifest };
+}
