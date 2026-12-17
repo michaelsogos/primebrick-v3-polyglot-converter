@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "targets": [
+    {
+      "source": "src/ext-json.ts",
+      "referenceRepo": "core",
+      "targetNamespace": "PrimeBrick.Core",
+      "targetFile": "src/PrimeBrick.Core/Generated/ExtJson.cs",
+      "targetRepo": "core-cs",
+      "symbols": {
+        "extJsonParse": "ExtJson.Parse",
+        "extJsonStringify": "ExtJson.Stringify"
+      }
+    }
+  ]
+}

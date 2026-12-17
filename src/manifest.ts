@@ -17,6 +17,13 @@ export interface ConversionTarget {
   readonly targetFile: string;
   /** Target C# repo key, e.g. "core-cs". */
   readonly targetRepo: string;
+  /**
+   * Exported-symbol placement map (§6.4: extJsonParse → ExtJson.Parse only when
+   * the manifest declares it). Key: TS exported symbol name; value: the C#
+   * member placement in dotted PascalCase (ClassName.MethodName) relative to
+   * targetNamespace. Symbols absent here are unresolved by contract.
+   */
+  readonly symbols?: Readonly<Record<string, string>>;
 }
 
 export interface ConversionManifest {
@@ -44,7 +51,7 @@ export function validateManifest(raw: unknown): ManifestValidation {
     errors.push("targets must be an array");
     return { ok: false, errors };
   }
-  const allowedTarget = new Set(["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo"]);
+  const allowedTarget = new Set(["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols"]);
   (raw["targets"] as unknown[]).forEach((t, i) => {
     if (!isRecord(t)) {
       errors.push(`targets[${i}] must be an object`);
@@ -53,9 +60,19 @@ export function validateManifest(raw: unknown): ManifestValidation {
     for (const k of Object.keys(t)) {
       if (!allowedTarget.has(k)) errors.push(`targets[${i}] unknown field '${k}'`);
     }
-    for (const f of allowedTarget) {
+    for (const f of ["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo"]) {
       if (typeof t[f] !== "string" || (t[f] as string).length === 0)
         errors.push(`targets[${i}].${f} must be a non-empty string`);
+    }
+    if (t["symbols"] !== undefined) {
+      if (!isRecord(t["symbols"])) {
+        errors.push(`targets[${i}].symbols must be an object mapping symbol → placement`);
+      } else {
+        for (const [sk, sv] of Object.entries(t["symbols"] as Record<string, unknown>)) {
+          if (typeof sv !== "string" || !/^[A-Z][A-Za-z0-9]*(\.[A-Z][A-Za-z0-9]*)+$/.test(sv as string))
+            errors.push(`targets[${i}].symbols['${sk}'] must be dotted PascalCase ClassName.MemberName`);
+        }
+      }
     }
   });
   if (errors.length > 0) return { ok: false, errors };

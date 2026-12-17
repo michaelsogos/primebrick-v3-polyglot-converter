@@ -1,15 +1,40 @@
 /**
- * coverage — the measured-not-assumed report (§10.3.4: "coverage report vuoto
- * ma valido"). Emits JSON on stdout: { schemaVersion, generated, targets } —
- * empty targets until the manifest carries slices. Stable shape from day one
- * so downstream matrix tooling never reparses.
+ * coverage — the machine-readable truth of conversion state (§6.2). Runs the
+ * same generation pipeline and reports per-symbol status; writes
+ * coverage-report.json. Human output mirrors the machine content — never two
+ * divergent truths.
  */
-import { loadManifest } from "./shared.js";
+import fs from "node:fs";
+import path from "node:path";
+import { loadManifest, NO_TARGETS_MESSAGE } from "./shared.js";
+import { generateAll, PIPELINE_VERSION } from "./generate-core.js";
 
-const load = loadManifest(process.cwd());
+const root = process.cwd();
+const load = loadManifest(root);
+
+if (load.state === "no-targets") {
+  console.error(`coverage: FAIL-CLOSED — ${NO_TARGETS_MESSAGE}`);
+  process.exit(1);
+}
+if (load.state === "invalid") {
+  console.error("coverage: FAIL-CLOSED — manifest invalid:");
+  for (const e of load.errors) console.error(`  ${e}`);
+  process.exit(1);
+}
+
+const { results, failures } = generateAll(root, load.manifest);
+if (failures.length > 0) {
+  for (const f of failures) console.error(`coverage: target ${f.target.source} failed: ${f.errors.join("; ")}`);
+  process.exit(1);
+}
+
 const report = {
-  schemaVersion: 1,
-  generated: new Date().toISOString(),
-  targets: load.state === "loaded" ? load.manifest.targets : [],
+  pipelineVersion: PIPELINE_VERSION,
+  targets: results.map((r) => r.coverage),
 };
-process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+fs.writeFileSync(path.join(root, "coverage-report.json"), JSON.stringify(report, null, 2) + "\n");
+
+for (const t of report.targets) {
+  console.log(`coverage: ${t.source}`);
+  for (const s of t.symbols) console.log(`  ${s.status.padEnd(12)} ${s.name}${s.detail ? ` — ${s.detail}` : ""}`);
+}

@@ -1,0 +1,37 @@
+{
+  "pipelineVersion": "0.1.0-w01",
+  "generatedAt": "deterministic — never a timestamp",
+  "targets": [
+    {
+      "source": "src/ext-json.ts",
+      "targetFile": "src/PrimeBrick.Core/Generated/ExtJson.cs",
+      "symbols": [
+        {
+          "name": "extJsonParse",
+          "status": "unresolved",
+          "detail": "body conversion engine pending — walking skeleton"
+        },
+        {
+          "name": "extJsonStringify",
+          "status": "unresolved",
+          "detail": "body conversion engine pending — walking skeleton"
+        },
+        {
+          "name": "jsonBigInstance",
+          "status": "excluded",
+          "detail": "host-engine serialization binding — replaced by the target-platform serializer seam (T3 fragment candidate)"
+        },
+        {
+          "name": "rawJSON",
+          "status": "excluded",
+          "detail": "host-engine serialization binding — replaced by the target-platform serializer seam (T3 fragment candidate)"
+        },
+        {
+          "name": "hasRawJSON",
+          "status": "excluded",
+          "detail": "host-engine serialization binding — replaced by the target-platform serializer seam (T3 fragment candidate)"
+        }
+      ]
+    }
+  ]
+}
