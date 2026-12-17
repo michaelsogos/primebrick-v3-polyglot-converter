@@ -1,0 +1,21 @@
+{
+  "name": "primebrick-v3-polyglot-converter",
+  "version": "0.0.1",
+  "private": true,
+  "description": "TS-to-CSharp conversion pipeline of the primebrick polyglot program",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "generate": "bun src/generate.ts",
+    "verify": "bun src/verify.ts",
+    "coverage": "bun src/coverage.ts"
+  },
+  "dependencies": {
+    "ts-morph": "28.0.0"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3",
+    "@types/node": "24.19.4"
+  }
+}
