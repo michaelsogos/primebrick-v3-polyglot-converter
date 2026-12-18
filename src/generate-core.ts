@@ -302,12 +302,17 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   // idiom's support lands exactly when the conversion used it. Dead support
   // code is impossible by construction.
   const scanText = bodyTextScan.join("\n") + members.map((m) => m.rawBody ?? "").join("\n");
+  // shared-support ownership gate — consuming modules reference the support
+  // cross-assembly (global::PrimeBrick.Core.…) and must never re-emit it:
+  // the duplication was the CS0104 ambiguity verified empirically (CS-W02
+  // MG1). Exactly one manifest target owns the shared support types.
+  const ownsSupport = target.supportOwner === true;
   const supportTypes: string[] = [];
-  if (scanText.includes("ExtJsonObject") || scanText.includes("__MaterializeNative")) supportTypes.push(EXT_JSON_OBJECT_TYPE);
-  if (scanText.includes("ExtJsonException")) supportTypes.push(EXT_JSON_EXCEPTION_TYPE);
-  const engineHelpers = scanText.includes("__MaterializeNative") || scanText.includes("__IsSafeInteger") ? ENGINE_HELPERS : undefined;
+  if (ownsSupport && (scanText.includes("ExtJsonObject") || scanText.includes("__MaterializeNative"))) supportTypes.push(EXT_JSON_OBJECT_TYPE);
+  if (ownsSupport && scanText.includes("ExtJsonException")) supportTypes.push(EXT_JSON_EXCEPTION_TYPE);
+  const engineHelpers = ownsSupport && (scanText.includes("__MaterializeNative") || scanText.includes("__IsSafeInteger")) ? ENGINE_HELPERS : undefined;
   const auxFinal = [...auxTypes];
-  if (scanText.includes("IntBox")) auxFinal.unshift(INT_BOX_TYPE);
+  if (ownsSupport && scanText.includes("IntBox")) auxFinal.unshift(INT_BOX_TYPE);
   const helperTypes: string[] = [];
   for (const iface of analysis.interfaces) {
     if (!iface.isExported() && scanText.includes(iface.getName())) helperTypes.push(convertInterfaceToClass(iface));

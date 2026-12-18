@@ -32,6 +32,16 @@ export interface ConversionTarget {
    * exclusions is unresolved by contract.
    */
   readonly exclusions?: Readonly<Record<string, string>>;
+  /**
+   * Shared-support ownership — the scan-driven support types (ExtJsonObject,
+   * ExtJsonException, engine helpers, IntBox) are the conversion-unit
+   * support of the ext-json target specifically: consuming modules reference
+   * them cross-assembly through the fully-qualified global:: prefix, never
+   * re-emit them. Exactly one target owns them; consumers never do. Without
+   * this gate the scan duplicated ExtJsonObject into sdk-cs — the ambiguity
+   * compile error CS0104 was the honest signal (CS-W02 MG1 empirical).
+   */
+  readonly supportOwner?: boolean;
 }
 
 export interface ConversionManifest {
@@ -59,7 +69,7 @@ export function validateManifest(raw: unknown): ManifestValidation {
     errors.push("targets must be an array");
     return { ok: false, errors };
   }
-  const allowedTarget = new Set(["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions"]);
+  const allowedTarget = new Set(["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions", "supportOwner"]);
   (raw["targets"] as unknown[]).forEach((t, i) => {
     if (!isRecord(t)) {
       errors.push(`targets[${i}] must be an object`);

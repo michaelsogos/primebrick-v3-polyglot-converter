@@ -10,7 +10,8 @@
       "symbols": {
         "extJsonParse": "ExtJson.Parse",
         "extJsonStringify": "ExtJson.Stringify"
-      }
+      },
+      "supportOwner": true
     },
     {
       "source": "src/nats/message-envelope.ts",
