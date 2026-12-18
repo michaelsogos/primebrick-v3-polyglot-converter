@@ -41,7 +41,7 @@ export interface ConversionExtras {
   readonly interfaceMembers?: ReadonlyMap<string, readonly string[]>;
 }
 
-function buildCtx(allInternal: ReadonlySet<string>, moduleConsts: ReadonlySet<string>, closureMethods: ReadonlySet<string>, interfaceNames: ReadonlySet<string> = new Set(), extras: ConversionExtras = {}): ConversionContext {
+export function buildCtx(allInternal: ReadonlySet<string>, moduleConsts: ReadonlySet<string>, closureMethods: ReadonlySet<string>, interfaceNames: ReadonlySet<string> = new Set(), extras: ConversionExtras = {}): ConversionContext {
   return { internalFunctions: allInternal, moduleConsts, closureMethods, interfaceNames, scopes: [], renameCounters: new Map(), ...(extras.importedSymbols ? { importedSymbols: extras.importedSymbols } : {}), ...(extras.interfaceMembers ? { interfaceMembers: extras.interfaceMembers } : {}) };
 }
 

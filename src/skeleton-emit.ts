@@ -134,6 +134,15 @@ export function emitSkeleton(input: SkeletonInput): string {
         const items = elements.map((e) => e.slice(1, -1).replace(/\\/g, "\\\\").replace(/"/g, '\\"'));
         out.push(`    private static readonly OrderedSet<string> ${constName(c.name)} = new OrderedSet<string>(new string[] { ${items.map((i) => `"${i}"`).join(", ")} });\n`);
         anyConst = true;
+      } else if (c.initializerKind === "CallExpression" && (c.initializerText ?? "").startsWith("Symbol(")) {
+        // unique-symbol construction token — the reference uses it to gate
+        // constructors package-internally (documented: unreachable through
+        // the package exports map). The exact mirror is a reference-identity
+        // object: `!==` over symbols IS reference equality. internal because
+        // the converted Repository class consumes it cross-class in the same
+        // assembly — private would wall it inside the ops class.
+        out.push(`    internal static readonly object ${constName(c.name)} = new object();\n`);
+        anyConst = true;
       }
     }
     if (anyConst) out.push("\n");

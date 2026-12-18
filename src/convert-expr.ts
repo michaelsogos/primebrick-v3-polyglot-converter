@@ -267,6 +267,12 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     return ident(csIdent(resolveIdent(ctx, name)));
   }
 
+  // ── this — the exact mirror; instance-member conversion is the class
+  // machinery's concern, the expression itself is isomorphism. ──
+  if (kind === SyntaxKind.ThisKeyword) {
+    return { kind: "this" };
+  }
+
   // ── parenthesized — the emitter re-derives parens from precedence ──
   if (kind === SyntaxKind.ParenthesizedExpression) {
     return convertExpr((node as import("ts-morph").ParenthesizedExpression).getExpression(), ctx);

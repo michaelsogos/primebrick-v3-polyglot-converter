@@ -11,6 +11,7 @@ import type { ConversionManifest, ConversionTarget } from "./manifest.js";
 import { analyzeModule, mapType, resolveTypeViaChecker } from "./transpile.js";
 import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature } from "./convert-module.js";
+import { convertInstanceClass } from "./convert-class.js";
 import { ConversionUnsupported } from "./convert-expr.js";
 import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE, FRAME_CARRIERS } from "./support-emit.js";
 import { emitStatements } from "./csharp-emit.js";
@@ -318,7 +319,22 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       continue;
     }
     if (cls.getExtends()?.getText() !== "Error") {
-      coverageSymbols.push({ name: clsName, status: "unresolved", detail: "class outside the error-class idiom and not excluded — a conversion decision is required" });
+      // instance-class machinery (CS-W03 capstone) — structural conversion
+      // with per-member honesty: unconvertible bodies land in seams and
+      // enumerate in the coverage detail, the class emission still happens.
+      try {
+        const result = convertInstanceClass(cls, constNames, internalNames, ifaceNamesWithAliases, extras);
+        publicTypes.push(result.classText);
+        bodyTextScan.push(result.classText);
+        if (result.unresolvedMembers.length === 0) {
+          coverageSymbols.push({ name: clsName, status: "converted", detail: `instance-class machinery — ${result.convertedMembers} members` });
+        } else {
+          const detail = result.unresolvedMembers.map((u) => `${u.name}: ${u.reason.split("—")[0]?.trim().slice(0, 60)}`).join("; ");
+          coverageSymbols.push({ name: clsName, status: "unresolved", detail: `instance-class emitted with ${result.unresolvedMembers.length} unresolved member(s) — ${detail.slice(0, 400)}` });
+        }
+      } catch (e) {
+        coverageSymbols.push({ name: clsName, status: "unresolved", detail: `instance-class conversion loud: ${(e as Error).message.slice(0, 200)}` });
+      }
       continue;
     }
     try {
@@ -374,6 +390,8 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       coverageSymbols.push({ name: c.name, status: "converted", detail: "mutable module state — static backing field" });
     } else if (c.initializerKind === "NewExpression" && (c.initializerText ?? "").startsWith("new Set(")) {
       coverageSymbols.push({ name: c.name, status: "converted", detail: "deterministic data set — ordered-set emission" });
+    } else if (c.initializerKind === "CallExpression" && (c.initializerText ?? "").startsWith("Symbol(")) {
+      coverageSymbols.push({ name: c.name, status: "converted", detail: "unique-symbol construction token — static readonly object, reference-identity gate" });
     } else if (!c.isRegex) {
       coverageSymbols.push({ name: c.name, status: "unresolved", detail: `const initializer kind '${c.initializerKind}' outside the deterministic-data table` });
     }
