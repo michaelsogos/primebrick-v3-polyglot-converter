@@ -153,7 +153,7 @@ export function constName(name: string): string {
  * §6.4 row or a T2 idiom declared in this file.
  */
 export function mapType(typeText: string): string | null {
-  const t = typeText.replace(/\s+/g, " ").trim();
+  const t = typeText.replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
   switch (t) {
     case "string": return "string";
     case "boolean": return "bool";
@@ -164,13 +164,24 @@ export function mapType(typeText: string): string | null {
     case "number[]": return "global::System.Collections.Generic.List<double>";
     case "string[]": return "global::System.Collections.Generic.List<string>";
     case "bigint": return "global::System.Numerics.BigInteger";
+    case "Date": return "global::System.DateTimeOffset"; // the ratified instant mirror (type-mapping shell precedent — always UTC)
     case "Buffer": return "byte[]";
     case "Record<string, string>": return "global::System.Collections.Generic.Dictionary<string, string>";
+    case "Record<string, unknown>": return "global::System.Collections.Generic.Dictionary<string, object?>";
     case "Buffer | null": return "byte[]?";
     case "ReadonlySet<string>": case "Set<string>": return "OrderedSet<string>";
+    case "Promise<void>": case "Promise<never>": return "global::System.Threading.Tasks.Task";
+    case "Map<string, string>": return "global::System.Collections.Generic.Dictionary<string, string>";
     // anonymous frames — curated registry, deterministic-named carriers.
     case "{ tableSchema?: string; tableName?: string }": return "EntitySchemaMeta";
     case "{ entity?: string; schema?: string; allowed?: string[] }": return "SchemaDomainViolationDetails";
+    // repository module frames — internal write-path machinery shapes
+    // (curated, one carrier per shape, ledgered conversion decisions).
+    case "{ sqlName: string; propertyKey: string }": return "SqlColumnRef";
+    case "{ sqlName: string; value: string | null }": return "SqlLiteralPair";
+    case "{ clause: string; visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }": return "ReturningClauseFrame";
+    case "{ visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }": return "ReturningRowFrame";
+    case "{ expectedVersion: bigint; remainingPayload: Record<string, unknown> }": return "VersionExtractionFrame";
     default:
       // nullable-union — `X | null` over reference types: the nullable
       // reference. multi-unions stay loud, never silently lossy. Function
@@ -185,6 +196,29 @@ export function mapType(typeText: string): string | null {
       if (/\w+ is \w+/.test(t)) return "bool";
       // converted-interface types — the public wire-shape class carries the same name.
       if (/^[A-Z]\w+$/.test(t)) return t;
+      // undefined-union — symmetric to the null-union: absence over reference
+      // types is the nullable mirror. (null/undefined stay distinct in the
+      // wire-semantics layer; type-space both narrow to nullable.)
+      if (t.endsWith(" | undefined") && !t.slice(0, -12).includes(" | ") && !t.includes("=>")) {
+        const inner = mapType(t.slice(0, -12).trim());
+        if (inner !== null) return inner.endsWith("?") ? inner : inner + "?";
+      }
+      // arrays — the collection mirror is recursive over ANY convertible
+      // element type, never a per-element-type table row. Element types that
+      // don't map keep the whole array loud.
+      if (t.endsWith("[]") && !t.includes(" ")) {
+        const inner = mapType(t.slice(0, -2));
+        if (inner !== null) return `global::System.Collections.Generic.List<${inner}>`;
+      }
+      if (t.startsWith("Array<") && t.endsWith(">")) {
+        const inner = mapType(t.slice(6, -1).trim());
+        if (inner !== null) return `global::System.Collections.Generic.List<${inner}>`;
+      }
+      // Promise<T> — the async mirror: Task of the recursively mapped inner.
+      if (t.startsWith("Promise<") && t.endsWith(">")) {
+        const inner = mapType(t.slice(8, -1).trim());
+        if (inner !== null) return `global::System.Threading.Tasks.Task<${inner}>`;
+      }
       // single-function types — the resolver/injection port shape.
       const fnMatch = t.match(/^\((\w+): (\w+)\) => (.+)$/);
       if (fnMatch) {
@@ -193,5 +227,30 @@ export function mapType(typeText: string): string | null {
         if (pt && rt) return `global::System.Func<${pt}, ${rt}>`;
       }
       return null;
+  }
+}
+
+/**
+ * Resolve a type annotation through the compiler when the text tables fail.
+ * Bounded scope: type-operator expressions (`ReturnType<typeof X>` et al.)
+ * whose text is not a type but a TYPE COMPUTATION — the checker evaluates it
+ * (compiler semantics, never a guess) and the resolved symbol name is the
+ * annotation. Returns null when the resolution is anonymous or absent —
+ * loudness preserved, never approximation.
+ */
+export function resolveTypeViaChecker(typeNode: import("ts-morph").TypeNode): string | null {
+  try {
+    const t = typeNode.getType();
+    // `__type` is the checker's name for anonymous shapes — the genuine name
+    // of an alias-to-anonymous (ReturnType<typeof X> resolving to an object
+    // alias) lives in the ALIAS symbol. Prefer the real symbol, fall to the
+    // alias when the shape itself is anonymous.
+    const symName = t.getSymbol()?.getName();
+    const aliasName = t.getAliasSymbol()?.getName();
+    const name = (symName && symName !== "__type") ? symName : aliasName;
+    if (!name || name === "__type" || name === "Promise" || name === "Array") return null;
+    return name;
+  } catch {
+    return null;
   }
 }

@@ -327,6 +327,35 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       }
     }
 
+    // `key in record` — the dictionary membership test. Exact mirror for
+    // Record-shaped receivers: ContainsKey. Prototype-chain semantics of
+    // `in` never applies to freshly-built literal records — the reference
+    // usage is own-key membership by construction. Non-record receivers
+    // (class instances et al.) are a conversion decision — loud.
+    if (opToken === SyntaxKind.InKeyword) {
+      const rightText = rightNode.getType().getText();
+      // Record-shaped means: the Record<...> generic form OR the checker's
+      // expanded index-signature form. Plain object shapes are NOT
+      // dictionary-like — carriers have no ContainsKey, the test is loud.
+      const isRecordShape = rightText.startsWith("Record<") || /^\{\s*\[\w+: string\]/.test(rightText);
+      if (isRecordShape) {
+        return call(member(convertExpr(rightNode, ctx), "ContainsKey"), [convertExpr(leftNode, ctx)]);
+      }
+      throw new ConversionUnsupported(`in operator over '${rightText.slice(0, 40)}'`, "the idiom covers Record-shaped receivers only");
+    }
+
+    // instanceof — the constructor type-test. The exact C# mirror is the
+    // `is` type pattern; the constructor name maps through the type table
+    // (Date → DateTimeOffset) or carries verbatim for converted carriers.
+    if (opToken === SyntaxKind.InstanceOfKeyword) {
+      const ctorName = rightNode.getText();
+      const mapped = mapType(ctorName) ?? (/^[A-Z]\w*$/.test(ctorName) ? ctorName : null);
+      if (mapped === null) {
+        throw new ConversionUnsupported(`instanceof ${ctorName}`, "constructor type not in the mapping — a conversion decision is required");
+      }
+      return { kind: "is", expr: convertExpr(leftNode, ctx), pattern: mapped };
+    }
+
     const left = convertExpr(leftNode, ctx);
     const right = convertExpr(rightNode, ctx);
     const op = mapBinaryOp(opToken);
@@ -413,8 +442,11 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       const normalized = normalizeTypeShape(objTypeText);
       const simple = simpleTypeName(normalized);
       const carrierMapped = mapType(normalized);
+      // bare-PascalCase mappings ARE the carrier family (frame registry,
+      // converted interfaces, type-alias carriers): BCL mappings are always
+      // global::-qualified or lowercase keywords, never bare PascalCase.
       const isCarrier =
-        carrierMapped === "EntitySchemaMeta" || carrierMapped === "SchemaDomainViolationDetails"
+        (carrierMapped !== null && /^[A-Z]\w*$/.test(carrierMapped))
         || ctx.interfaceNames.has(normalized) || ctx.interfaceNames.has(simple);
       if (isCarrier) {
         const pascal = propName[0]!.toUpperCase() + propName.slice(1);
@@ -597,6 +629,26 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         return convertStringMethod(convertExpr(recvNode, ctx), methodName, args, ctx);
       }
 
+      // string.replace(regex-literal/g, x) — bounded exact mirror: a regex
+      // whose source is metachar-free with the global flag IS a replace-all
+      // string operation, and .NET Replace replaces all by default. The
+      // first-occurrence semantics of string-pattern JS replace has NO .NET
+      // mirror — loud, never silently all-occurrence.
+      if (methodName === "replace" && isStringTyped(recvNode)) {
+        const patternArg = args[0];
+        if (patternArg?.getKind() === SyntaxKind.RegularExpressionLiteral) {
+          const litText = patternArg.getText();
+          const m = litText.match(/^\/(.*)\/([a-z]*)$/);
+          const source = m?.[1] ?? "";
+          const flags = m?.[2] ?? "";
+          if (flags === "g" && source.length > 0 && !/[\^$.|?*+()\[\]{}\\]/.test(source)) {
+            return call(member(convertExpr(recvNode, ctx), "Replace"), [str(source), convertExpr(args[1]!, ctx)]);
+          }
+          throw new ConversionUnsupported(`replace(${litText}, ...)`, "only metachar-free global regex literals mirror to Replace — anything else is a conversion decision");
+        }
+        throw new ConversionUnsupported("replace(string-pattern, ...)", "JS first-occurrence string replace has no .NET mirror — a conversion decision is required");
+      }
+
       // node:crypto object methods — shell PascalCase mirror. update(x, "utf8")
       // drops the encoding argument: the shell encodes utf8 always — a
       // non-utf8 encoding would be a conversion decision, loud here.
@@ -736,6 +788,24 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     if (typeText2 === "SyntaxError") {
       return { kind: "new", typeName: "global::PrimeBrick.Core.ExtJsonException", args };
     }
+    // new Map<K, V>() — the exact mirror is Dictionary<K, V>: same ordered-
+    // insertion iteration contract in the usage shapes here, same mutation
+    // API surface semantics. Type arguments map recursive; missing/exotic
+    // instantiation is loud, never object-ish approximation.
+    if (typeText2 === "Map") {
+      const typeArgs = ne.getTypeArguments().map((ta) => ta.getText());
+      if (typeArgs.length !== 2) throw new ConversionUnsupported("new Map without type arguments", "the dictionary mirror requires the explicit instantiation");
+      const k = mapType(typeArgs[0]!);
+      const v = mapType(typeArgs[1]!);
+      if (k === null || v === null) throw new ConversionUnsupported(`new Map<${typeArgs.join(", ")}>`, "type arguments outside the mapping — a conversion decision is required");
+      return { kind: "new", typeName: `global::System.Collections.Generic.Dictionary<${k}, ${v}>`, args };
+    }
+    // bare Error — the reference's internal invariant violations (never
+    // contract errors, never wire-visible). The honest mirror is the base
+    // exception: same semantics, same genericness.
+    if (typeText2 === "Error") {
+      return { kind: "new", typeName: "global::System.Exception", args };
+    }
     // converted contract errors — the error-class idiom emits same-named
     // exception types; constructor calls convert isomorphism-exactly.
     if (/^[A-Z]\w*Error$/.test(typeText2)) {
@@ -757,6 +827,28 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       return { kind: "lambda", parameters: params, body: convertExpr(arrowBody as Expression, ctx) };
     }
     throw new ConversionUnsupported("block-bodied closure in expression position", "expression-bodied arrows convert as lambdas; block bodies belong to the restructuring idiom");
+  }
+
+  // ── await — the exact mirror: C# await is the same construct over Task.
+  // The async modifier on the containing member is the signature layer's
+  // concern (generate-core); here the operand converts recursive. ──
+  if (kind === SyntaxKind.AwaitExpression) {
+    return { kind: "await", operand: convertExpr((node as import("ts-morph").AwaitExpression).getExpression(), ctx) };
+  }
+
+  // ── delete x[k] — the dictionary removal idiom: .Remove(key) is semantic-
+  // exact (mutates, returns whether present). Only the index-access form is
+  // the idiom; delete on plain properties is a conversion decision. ──
+  if (kind === SyntaxKind.DeleteExpression) {
+    const target = (node as import("ts-morph").DeleteExpression).getExpression();
+    if (target.getKind() === SyntaxKind.ElementAccessExpression) {
+      const ea = target as import("ts-morph").ElementAccessExpression;
+      return call(
+        member(convertExpr(ea.getExpression(), ctx), "Remove"),
+        [convertExpr(ea.getArgumentExpressionOrThrow(), ctx)],
+      );
+    }
+    throw new ConversionUnsupported("delete on non-index access", "the idiom covers dictionary-key removal only");
   }
 
   throw new ConversionUnsupported(node.getKindName(), `expression kind not in the conversion table: ${node.getText().slice(0, 60)}`);
@@ -824,8 +916,33 @@ export function convertCondition(node: Expression | Node, ctx: ConversionContext
 
 /** object literal conversion — contextual typing decides the target shape. */
 function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ctx: ConversionContext): CsExpr {
+  // spread-only literal — `{ ...x }` is a shallow COPY. For Record-shaped
+  // operands the exact mirror is the dictionary copy constructor. Mixed
+  // spread+assignments are copy-then-mutate semantics with no expression-
+  // level mirror — loud, a conversion decision.
+  const props = ol.getProperties();
+  if (props.length === 1 && props[0]!.getKind() === SyntaxKind.SpreadAssignment) {
+    const operand = (props[0] as import("ts-morph").SpreadAssignment).getExpression();
+    const opText = operand.getType().getText();
+    if (opText.startsWith("Record<string,") || opText === "Record<string, unknown>") {
+      return {
+        kind: "new",
+        typeName: "global::System.Collections.Generic.Dictionary<string, object?>",
+        args: [convertExpr(operand, ctx)],
+      };
+    }
+    throw new ConversionUnsupported(`spread-copy over '${opText.slice(0, 40)}'`, "the copy-constructor idiom covers Record-shaped operands only");
+  }
+
   const entries: [string, CsExpr][] = [];
-  for (const prop of ol.getProperties()) {
+  for (const prop of props) {
+    // shorthand `{ x }` IS the assignment `{ x: x }` — sugar, never semantics:
+    // the expansion is the isomorphism-exact conversion.
+    if (prop.getKind() === SyntaxKind.ShorthandPropertyAssignment) {
+      const spa = prop as import("ts-morph").ShorthandPropertyAssignment;
+      entries.push([spa.getName(), convertExpr(spa.getNameNode() as unknown as Expression, ctx)]);
+      continue;
+    }
     if (prop.getKind() !== SyntaxKind.PropertyAssignment) {
       throw new ConversionUnsupported(`object literal member ${prop.getKindName()}`, "only plain property assignments convert");
     }

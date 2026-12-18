@@ -210,23 +210,19 @@
       "symbols": [
         {
           "name": "resolveReasonSets",
-          "status": "unresolved",
-          "detail": "unsupported construct: type annotation 'Array<{ sqlName: string; value: string | null }>' — not in the internal type table"
+          "status": "converted"
         },
         {
           "name": "escapeLiteral",
-          "status": "unresolved",
-          "detail": "unsupported construct: RegularExpressionLiteral — expression kind not in the conversion table: /'/g"
+          "status": "converted"
         },
         {
           "name": "findPkColumn",
-          "status": "unresolved",
-          "detail": "unsupported construct: type annotation 'ReturnType<typeof getEntityPersistenceMeta>' — not in the internal type table"
+          "status": "converted"
         },
         {
           "name": "hasSurrogateId",
-          "status": "unresolved",
-          "detail": "unsupported construct: type annotation 'ReturnType<typeof getEntityPersistenceMeta>' — not in the internal type table"
+          "status": "converted"
         },
         {
           "name": "assertUuidV7Value",
@@ -234,53 +230,44 @@
         },
         {
           "name": "auditEntityId",
-          "status": "unresolved",
-          "detail": "unsupported construct: ForOfStatement — statement kind not in the conversion table: for (const r of records) {\r\n    const v = r?.[\"id\"];\r\n    if"
+          "status": "converted"
         },
         {
           "name": "entityUpdatedAt",
           "status": "unresolved",
-          "detail": "unsupported construct: binary operator instanceof — not in the T1 operator table"
+          "detail": "unsupported construct: type annotation '{ columns: Record<string, { auditableType?: unknown; sqlName: string }> }' — not in the internal type table"
         },
         {
           "name": "identityWhere",
-          "status": "unresolved",
-          "detail": "unsupported construct: type annotation 'MatchCondition[]' — not in the internal type table"
+          "status": "converted"
         },
         {
           "name": "identitySelfExclusion",
-          "status": "unresolved",
-          "detail": "unsupported construct: type annotation 'MatchCondition[]' — not in the internal type table"
+          "status": "converted"
         },
         {
           "name": "findVersionColumn",
-          "status": "unresolved",
-          "detail": "unsupported construct: type annotation 'ReturnType<typeof getEntityPersistenceMeta>' — not in the internal type table"
+          "status": "converted"
         },
         {
           "name": "extractVersion",
-          "status": "unresolved",
-          "detail": "unsupported construct: object literal member SpreadAssignment — only plain property assignments convert"
+          "status": "converted"
         },
         {
           "name": "disambiguateZeroRows",
-          "status": "unresolved",
-          "detail": "unsupported construct: AwaitExpression — expression kind not in the conversion table: await db.query(checkSql, condParams)"
+          "status": "converted"
         },
         {
           "name": "assertWriteActor",
-          "status": "unresolved",
-          "detail": "unsupported construct: type annotation 'ReturnType<typeof getEntityPersistenceMeta>' — not in the internal type table"
+          "status": "converted"
         },
         {
           "name": "applyWriteOnlyAuditDelta",
-          "status": "unresolved",
-          "detail": "unsupported construct: ForOfStatement — statement kind not in the conversion table: for (const c of onlyCols) {\r\n    for (const key of new Set(["
+          "status": "converted"
         },
         {
           "name": "remapReturningRow",
-          "status": "unresolved",
-          "detail": "unsupported construct: ForOfStatement — statement kind not in the conversion table: for (const [k, v] of Object.entries(raw)) out[rowKeyToSqlNam"
+          "status": "converted"
         },
         {
           "name": "autoBatchSize",
@@ -288,28 +275,24 @@
         },
         {
           "name": "eventSafeRecord",
-          "status": "unresolved",
-          "detail": "no manifest placement — §6.4 requires the mapping be declared"
+          "status": "converted"
         },
         {
           "name": "isAuditableEntity",
-          "status": "unresolved",
-          "detail": "no manifest placement — §6.4 requires the mapping be declared"
+          "status": "converted"
         },
         {
           "name": "buildReturningClause",
           "status": "unresolved",
-          "detail": "no manifest placement — §6.4 requires the mapping be declared"
+          "detail": "unsupported construct: block-bodied closure in expression position — expression-bodied arrows convert as lambdas; block bodies belong to the restructuring idiom — no fragment ledger entry for structural hash 2c543dbf6bd9ee77"
         },
         {
           "name": "pickReturningRow",
-          "status": "unresolved",
-          "detail": "no manifest placement — §6.4 requires the mapping be declared"
+          "status": "converted"
         },
         {
           "name": "finalizeReturningRow",
-          "status": "unresolved",
-          "detail": "no manifest placement — §6.4 requires the mapping be declared"
+          "status": "converted"
         },
         {
           "name": "Repository",

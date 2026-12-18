@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Project, SyntaxKind } from "ts-morph";
 import type { ConversionManifest, ConversionTarget } from "./manifest.js";
-import { analyzeModule, mapType } from "./transpile.js";
+import { analyzeModule, mapType, resolveTypeViaChecker } from "./transpile.js";
 import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature } from "./convert-module.js";
 import { ConversionUnsupported } from "./convert-expr.js";
@@ -193,7 +193,13 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
         else if (initKind === SyntaxKind.NumericLiteral) typeText = "number";
         else if (initKind === SyntaxKind.ArrayLiteralExpression && (init as import("ts-morph").ArrayLiteralExpression).getElements().length === 0) typeText = "string[]";
       }
-      const csType = mapType(typeText);
+      let csType = mapType(typeText);
+      if (!csType && p.getTypeNode() !== undefined) {
+        // type-operator expressions (ReturnType<typeof X> et al.) — the
+        // compiler evaluates the computation; the resolved symbol is the type.
+        const resolved = resolveTypeViaChecker(p.getTypeNode()!);
+        if (resolved !== null) csType = mapType(resolved);
+      }
       if (!csType) {
         coverageSymbols.push({ name, status: "unresolved", detail: `parameter '${p.getName()}' type '${typeText}' has no §6.4 mapping` });
         paramsResolved = false;
@@ -235,7 +241,11 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     // object?; the generic is dropped, ledgered as a conversion decision.
     const returnText = fn.getReturnTypeNode()?.getText() ?? "unknown";
     const effectiveReturn = fn.getTypeParameters().length > 0 ? "unknown" : returnText;
-    const returnType = mapType(effectiveReturn);
+    let returnType = mapType(effectiveReturn);
+    if (!returnType && fn.getReturnTypeNode() !== undefined) {
+      const resolved = resolveTypeViaChecker(fn.getReturnTypeNode()!);
+      if (resolved !== null) returnType = mapType(resolved);
+    }
     if (!returnType) {
       coverageSymbols.push({ name, status: "unresolved", detail: `return type '${returnText}' has no §6.4 mapping` });
       continue;
@@ -286,7 +296,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
         }
       } else throw e;
     }
-    members.push({ placement, parameters, returnType, body, rawBody, unresolvedReason, docLines });
+    members.push({ placement, parameters, returnType, body, rawBody, unresolvedReason, docLines, isAsync: fn.isAsync() });
   }
 
   // engine-binding consts — excluded by construction, counted honestly.
@@ -390,7 +400,12 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   // ordered-set and the curated frame carriers land when conversion used
   // them. (Single-use in the assembly today; a second consumer forces the
   // ownership design through the compile gate — loud by construction.)
-  if (scanText.includes("OrderedSet<")) supportTypes.push(ORDERED_SET_TYPE);
+  // OrderedSet per-assembly ownership — the second consumer arrived in
+  // CS-W03 (repository joins schema-domain inside dal-cs): exactly one
+  // target per assembly emits the type, same-assembly consumers reference
+  // it. The duplication the compile gate condemned (CS0101) is impossible
+  // again by construction.
+  if (target.orderedSetOwner === true && scanText.includes("OrderedSet<")) supportTypes.push(ORDERED_SET_TYPE);
   for (const [frameName, frameText] of Object.entries(FRAME_CARRIERS)) {
     if (scanText.includes(frameName)) supportTypes.push(frameText);
   }

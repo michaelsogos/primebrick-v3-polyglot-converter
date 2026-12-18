@@ -33,7 +33,8 @@ export type CsExpr =
   | { readonly kind: "objinit"; readonly typeName: string; readonly entries: readonly (readonly [string, CsExpr])[] } // new T { Key = v }
   | { readonly kind: "extobjinit"; readonly entries: readonly (readonly [string, CsExpr])[] } // new ExtJsonObject { ["k"] = v } — tree materialization
   | { readonly kind: "lambda"; readonly parameters: readonly string[]; readonly body: CsExpr }
-  | { readonly kind: "spread"; readonly operand: CsExpr }; // `.. x` inside collection expressions — the C# 12 exact mirror of TS spread
+  | { readonly kind: "spread"; readonly operand: CsExpr } // `.. x` inside collection expressions — the C# 12 exact mirror of TS spread
+  | { readonly kind: "await"; readonly operand: CsExpr }; // await x — the exact mirror over Task
 
 /** C# operator precedence — the emission contract for parenthesization. */
 const PREC: Record<string, number> = {
@@ -50,6 +51,7 @@ function precOf(e: CsExpr): number {
     case "is": return 9;
     case "un": return 13;
     case "cast": return 13;
+    case "await": return 13; // unary-level — await binds like a unary operator
     case "lambda": return 0;
     default: return 14; // primaries: literals, idents, member/index/call/new
   }
@@ -135,6 +137,7 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
       break;
     }
     case "spread": text = `.. ${emitExpr(e.operand)}`; break;
+    case "await": text = `await ${emitExpr(e.operand, 13)}`; break;
     case "lambda": {
       const ps = e.parameters.length === 1 ? e.parameters[0]! : `(${e.parameters.join(", ")})`;
       text = `${ps} => ${emitExpr(e.body)}`;

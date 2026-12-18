@@ -21,7 +21,7 @@ import { convertStatements } from "./convert-stmt.js";
 import { ConversionUnsupported, convertExpr, type ConversionContext } from "./convert-expr.js";
 import { emitExpr } from "./csharp-emit.js";
 import { typeNodeToCs } from "./convert-stmt.js";
-import { pascal, csIdent } from "./transpile.js";
+import { pascal, csIdent, resolveTypeViaChecker } from "./transpile.js";
 
 export interface ConvertedFunction {
   readonly name: string;
@@ -212,10 +212,26 @@ export function convertFunctionBody(
 
 /** internal function signature emission — the narrowing type table applies. */
 export function internalSignature(fn: FunctionDeclaration): string {
-  const parms = fn.getParameters().map((p) => `${typeNodeToCs(p.getTypeNode()?.getText() ?? "unknown")} ${csIdent(p.getName())}`).join(", ");
-  const retText = fn.getReturnTypeNode()?.getText() ?? "void";
-  const ret = retText === "unknown" ? "object?" : typeNodeToCs(retText);
-  return `private static ${ret} ${pascal(fn.getName() ?? "<anon>")}(${parms})`;
+  const parms = fn.getParameters().map((p) => `${annotationToCs(p.getTypeNode())} ${csIdent(p.getName())}`).join(", ");
+  const retNode = fn.getReturnTypeNode();
+  const ret = retNode === undefined ? "void" : annotationToCs(retNode);
+  const asyncModifier = fn.isAsync() ? "async " : "";
+  return `private static ${asyncModifier}${ret} ${pascal(fn.getName() ?? "<anon>")}(${parms})`;
+}
+
+/** annotation → C# type with the checker fallback: the text table answers
+ *  first; type-operator expressions (ReturnType<typeof X> et al.) resolve
+ *  through the compiler — never a guess, never silently loud. */
+function annotationToCs(typeNode: import("ts-morph").TypeNode | undefined): string {
+  const text = typeNode?.getText() ?? "unknown";
+  try {
+    return typeNodeToCs(text);
+  } catch (e) {
+    if (!(e instanceof ConversionUnsupported) || typeNode === undefined) throw e;
+    const resolved = resolveTypeViaChecker(typeNode);
+    if (resolved !== null) return typeNodeToCs(resolved);
+    throw e;
+  }
 }
 
 import * as exprModule from "./convert-expr.js";

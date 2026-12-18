@@ -11,7 +11,8 @@
         "extJsonParse": "ExtJson.Parse",
         "extJsonStringify": "ExtJson.Stringify"
       },
-      "supportOwner": true
+      "supportOwner": true,
+      "orderedSetOwner": true
     },
     {
       "source": "src/nats/message-envelope.ts",
@@ -54,7 +55,8 @@
         "resetSchemaDomain": "SchemaDomainOps.ResetSchemaDomain",
         "getSchemaDomain": "SchemaDomainOps.GetSchemaDomain",
         "resolveEntitySchema": "SchemaDomainOps.ResolveEntitySchema"
-      }
+      },
+      "orderedSetOwner": true
     },
     {
       "source": "src/repository/repository.ts",
@@ -62,7 +64,13 @@
       "targetNamespace": "PrimeBrick.Dal.Pg",
       "targetFile": "src/PrimeBrick.Dal.Pg/Generated/Repository.cs",
       "targetRepo": "dal-cs",
-      "symbols": {}
+      "symbols": {
+        "eventSafeRecord": "RepositoryOps.EventSafeRecord",
+        "isAuditableEntity": "RepositoryOps.IsAuditableEntity",
+        "buildReturningClause": "RepositoryOps.BuildReturningClause",
+        "pickReturningRow": "RepositoryOps.PickReturningRow",
+        "finalizeReturningRow": "RepositoryOps.FinalizeReturningRow"
+      }
     }
   ]
 }

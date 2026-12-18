@@ -12,13 +12,17 @@ import type { Node, Statement, VariableDeclaration } from "ts-morph";
 import { SyntaxKind } from "ts-morph";
 import type { CsExpr, CsStmt } from "./csharp-emit.js";
 import { convertExpr, convertCondition, ConversionUnsupported, pushScope, popScope, resolveIdent, type ConversionContext } from "./convert-expr.js";
-import { csIdent } from "./transpile.js";
+import { csIdent, mapType } from "./transpile.js";
 
 const exprStmt = (expr: CsExpr): CsStmt => ({ kind: "expr", expr });
 
 /** TS type node → C# type name — internal-machinery numeric narrowing applies. */
 export function typeNodeToCs(typeText: string): string {
-  const t = typeText.trim();
+  // whitespace normalization FIRST — reference annotations span lines
+  // (`{\n  sqlName: string;\n}`) and the table keys are single-line:
+  // without collapsing, multiline annotations never match. Same rule as
+  // the public table, never a second normalization regime.
+  const t = typeText.replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
   if (t === "string") return "string";
   if (t === "number") return "int"; // T2-numeric-narrowing — internal machinery
   if (t === "boolean") return "bool";
@@ -55,6 +59,11 @@ export function typeNodeToCs(typeText: string): string {
   // converted interfaces — the class carries the same name.
   if (/^[A-Z]\w+$/.test(t)) return t;
   if (t.startsWith("Record<string,")) return "global::PrimeBrick.Core.ExtJsonObject";
+  // the public table is the generalized superset — internal narrowing owns
+  // the entries above (number→int et al.); everything else delegates before
+  // loudness. One type system, two narrowing contexts — never two tables.
+  const generalized = mapType(t);
+  if (generalized !== null) return generalized;
   throw new ConversionUnsupported(`type annotation '${typeText}'`, "not in the internal type table");
 }
 
@@ -207,6 +216,43 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
       kind: "foreach", typeName: "string", name,
       iterable: { kind: "member", obj: csExpr, name: "Keys" },
       body: convertBody(fi.getStatement(), ctx),
+    }];
+  }
+
+  // for-of — the exact mirror is foreach. Two bounded forms:
+  //   for (const x of iterable)                → foreach (var x in iterable)
+  //   for (const [k, v] of Object.entries(o))  → foreach (var (k, v) in o)
+  // The Object.entries wrapper DROPS: C# dictionaries enumerate key-value
+  // pairs directly and deconstruction is the language-native mirror. Anything
+  // else (destructuring over non-entries, no declaration list) is loud.
+  if (kind === SyntaxKind.ForOfStatement) {
+    const fo = node as import("ts-morph").ForOfStatement;
+    const initNode = fo.getInitializer();
+    if (initNode.getKind() !== SyntaxKind.VariableDeclarationList) {
+      throw new ConversionUnsupported("for-of without declaration list", "the idiom covers for (const x of ...) forms only");
+    }
+    const decl = (initNode as import("ts-morph").VariableDeclarationList).getDeclarations()[0]!;
+    const exprNode = fo.getExpression();
+    const nameNode = decl.getNameNode();
+    if (nameNode.getKind() === SyntaxKind.ArrayBindingPattern) {
+      const elements = (nameNode as import("ts-morph").ArrayBindingPattern).getElements();
+      if (elements.length !== 2) throw new ConversionUnsupported("for-of destructuring arity ≠ 2", "the idiom covers the entries pair only");
+      // entries unwrap: Object.entries(x) → x — pairs enumerate directly.
+      const isEntriesCall = exprNode.getKind() === SyntaxKind.CallExpression
+        && (exprNode as import("ts-morph").CallExpression).getExpression().getText() === "Object.entries";
+      if (!isEntriesCall) throw new ConversionUnsupported("for-of pair destructuring outside Object.entries", "the mirror requires dictionary pair enumeration");
+      const inner = (exprNode as import("ts-morph").CallExpression).getArguments()[0]!;
+      const names = elements.map((e) => csIdent(e.getText()));
+      return [{
+        kind: "foreach", typeName: "var", name: `(${names[0]}, ${names[1]})`,
+        iterable: convertExpr(inner, ctx),
+        body: convertBody(fo.getStatement(), ctx),
+      }];
+    }
+    return [{
+      kind: "foreach", typeName: "var", name: csIdent(decl.getName()),
+      iterable: convertExpr(exprNode, ctx),
+      body: convertBody(fo.getStatement(), ctx),
     }];
   }
 

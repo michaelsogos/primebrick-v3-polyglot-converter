@@ -412,6 +412,53 @@ public sealed class SchemaDomainViolationDetails
     public global::System.Collections.Generic.List<string>? Allowed;
 }
 `,
+  SqlColumnRef: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ sqlName: string; propertyKey: string }</c> — mutable fields, object-literal population.</summary>
+public sealed class SqlColumnRef
+{
+    /// <summary>Wire field sqlName.</summary>
+    public string SqlName = null!;
+    /// <summary>Wire field propertyKey.</summary>
+    public string PropertyKey = null!;
+}
+`,
+  SqlLiteralPair: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ sqlName: string; value: string | null }</c> — mutable fields, object-literal population.</summary>
+public sealed class SqlLiteralPair
+{
+    /// <summary>Wire field sqlName.</summary>
+    public string SqlName = null!;
+    /// <summary>Wire field value.</summary>
+    public string? Value;
+}
+`,
+  ReturningClauseFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ clause: string; visibleKeys: string[]; rowKeyToSqlName: Map&lt;string, string&gt; }</c> — mutable fields, object-literal population.</summary>
+public sealed class ReturningClauseFrame
+{
+    /// <summary>Wire field clause.</summary>
+    public string Clause = null!;
+    /// <summary>Wire field visibleKeys.</summary>
+    public global::System.Collections.Generic.List<string> VisibleKeys = null!;
+    /// <summary>Wire field rowKeyToSqlName.</summary>
+    public global::System.Collections.Generic.Dictionary<string, string> RowKeyToSqlName = null!;
+}
+`,
+  ReturningRowFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ visibleKeys: string[]; rowKeyToSqlName: Map&lt;string, string&gt; }</c> — mutable fields, object-literal population.</summary>
+public sealed class ReturningRowFrame
+{
+    /// <summary>Wire field visibleKeys.</summary>
+    public global::System.Collections.Generic.List<string> VisibleKeys = null!;
+    /// <summary>Wire field rowKeyToSqlName.</summary>
+    public global::System.Collections.Generic.Dictionary<string, string> RowKeyToSqlName = null!;
+}
+`,
+  VersionExtractionFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ expectedVersion: bigint; remainingPayload: Record&lt;string, unknown&gt; }</c> — mutable fields, object-literal population.</summary>
+public sealed class VersionExtractionFrame
+{
+    /// <summary>Wire field expectedVersion.</summary>
+    public global::System.Numerics.BigInteger ExpectedVersion;
+    /// <summary>Wire field remainingPayload.</summary>
+    public global::System.Collections.Generic.Dictionary<string, object?> RemainingPayload = null!;
+}
+`,
 };
 
 /**

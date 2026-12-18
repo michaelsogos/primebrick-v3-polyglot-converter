@@ -24,6 +24,9 @@ export interface MemberEmission {
   readonly unresolvedReason?: string;
   /** TSDoc description carried into the XML doc — docs are the contract. */
   readonly docLines: readonly string[];
+  /** async member — the exact mirror of the reference async function:
+   *  the return type is already Task-shaped via the Promise mapping. */
+  readonly isAsync?: boolean | undefined;
 }
 
 export interface SkeletonInput {
@@ -143,7 +146,7 @@ export function emitSkeleton(input: SkeletonInput): string {
       const parms = m.parameters.map((p) => `${p.csType} ${p.name}${p.optional ? ` = ${p.defaultValue ?? "null"}` : ""}`).join(", ");
       // TSDoc carried from the reference — docs are the contract.
       for (const line of m.docLines) out.push(`    /// ${line}\n`);
-      out.push(`    public static ${m.returnType} ${methodName}(${parms})\n    {\n`);
+      out.push(`    public static ${m.isAsync ? "async " : ""}${m.returnType} ${methodName}(${parms})\n    {\n`);
       for (const prm of m.parameters) {
         if (prm.prologue) out.push(`        ${prm.prologue}\n`);
       }
