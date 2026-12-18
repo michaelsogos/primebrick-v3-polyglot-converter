@@ -613,7 +613,13 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     if (typeNode) {
       const tt = typeNode.getText();
       if (tt.startsWith("Record<string,") || tt.trimStart().startsWith("{")) {
-        return { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject", expr: convertExpr(ae.getExpression(), ctx) };
+        // trust-the-cast mirror: TS `x as T` asserts the non-null static type
+        // — the reference uses the result unconditionally. Empirically probed
+        // in the pinned container: the forgiveness belongs on the OPERAND —
+        // `(T)x!` compiles clean while `((T)x)!` still trips CS8600 (the
+        // conversion warning lives inside the cast, outside suppression
+        // never reaches it).
+        return { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject", expr: { kind: "nullforgive", operand: convertExpr(ae.getExpression(), ctx) } };
       }
     }
     return convertExpr(ae.getExpression(), ctx);

@@ -203,6 +203,14 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
         if (clean.length > 0) docLines.push(clean);
       }
       docLines.push("</summary>");
+    } else {
+      // undocumented-in-the-reference fallback: the target repo standard
+      // (XML docs on public members, warnings-as-errors) is stricter than
+      // the reference's own. The synthesized line invents no semantics — it
+      // states the conversion fact and the reference absence, deterministically.
+      docLines.push("<summary>");
+      docLines.push(`Converted from the reference export ${name} — undocumented in the reference source.`);
+      docLines.push("</summary>");
     }
 
     // body conversion — T1/T2 first; conversion-resistant residuals fall to
