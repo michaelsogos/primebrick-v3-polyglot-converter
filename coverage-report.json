@@ -146,6 +146,11 @@
           "detail": "public wire-shape carrier — mutable-field class"
         },
         {
+          "name": "MessageKeyMaterialReader",
+          "status": "unresolved",
+          "detail": "type-alias conversion loud: type alias MessageKeyMaterialReader is not an object literal shape — outside the carrier idiom"
+        },
+        {
           "name": "MESSAGE_KEY_PART_A",
           "status": "converted",
           "detail": "deterministic data const"
@@ -154,6 +159,48 @@
           "name": "activeMessageKeyProvider",
           "status": "excluded",
           "detail": "singleton registry backing field — same row-27 runtime machinery deferral"
+        }
+      ]
+    },
+    {
+      "source": "src/meta/schema-domain.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/SchemaDomain.cs",
+      "symbols": [
+        {
+          "name": "configureSchemaDomain",
+          "status": "converted"
+        },
+        {
+          "name": "resetSchemaDomain",
+          "status": "converted"
+        },
+        {
+          "name": "getSchemaDomain",
+          "status": "converted"
+        },
+        {
+          "name": "resolveEntitySchema",
+          "status": "converted"
+        },
+        {
+          "name": "SchemaDomainViolationError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "SchemaDomain",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "domain",
+          "status": "converted",
+          "detail": "mutable module state — static backing field"
+        },
+        {
+          "name": "PLATFORM_SHARED_TABLES",
+          "status": "converted",
+          "detail": "deterministic data set — ordered-set emission"
         }
       ]
     }

@@ -6,6 +6,7 @@
  * a design change happens HERE in the pipeline, so drift is impossible.
  */
 import type { InterfaceDeclaration } from "ts-morph";
+import { SyntaxKind } from "ts-morph";
 
 /** the ordered object node — the ratified value-model type (public API). */
 export const EXT_JSON_OBJECT_TYPE = `/// <summary>
@@ -209,11 +210,22 @@ function mapPublicMemberType(typeText: string, optional: boolean): string {
     case "number": return optional ? "double?" : "double";
     case "boolean": return optional ? "bool?" : "bool";
     case "unknown": return "object?";
+    case "string[]": return "global::System.Collections.Generic.List<string>";
+    case "ReadonlySet<string>": case "Set<string>": return "OrderedSet<string>";
+    case "{ tableSchema?: string; tableName?: string }": return "EntitySchemaMeta";
+    case "{ entity?: string; schema?: string; allowed?: string[] }": return optional ? "SchemaDomainViolationDetails?" : "SchemaDomainViolationDetails";
     case "Record<string, string>": return "object?"; // wire honesty: the value IS the tree node at runtime — the reference only type-asserts it (ledgered decision)
     default:
       // typeof-queries on numeric consts (enc: typeof ENVELOPE_MARKER) — the
       // member is the numeric wire type the const carries.
       if (t.startsWith("typeof ")) return "double";
+      // nullable-union — `X | null` over reference types.
+      if (t.endsWith(" | null") && !t.slice(0, -7).includes(" | ")) {
+        const inner = mapPublicMemberType(t.slice(0, -7).trim(), true);
+        return inner.endsWith("?") ? inner : inner + "?";
+      }
+      // converted carriers by name — interfaces/type-aliases emit same-named classes.
+      if (/^[A-Z]\w*$/.test(t)) return optional ? t + "?" : t;
       return "object?";
   }
 }
@@ -231,10 +243,31 @@ export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): str
   const ctors = cls.getConstructors();
   if (ctors.length !== 1) throw new Error(`class ${name} has ${ctors.length} constructors — the idiom covers exactly one`);
   const ctor = ctors[0]!;
-  const params = ctor.getParameters().map((p) => ({
-    name: p.getName(),
-    csType: mapPublicMemberType(p.getTypeNode()?.getText() ?? "unknown", false),
-  }));
+  const params = ctor.getParameters().map((p) => {
+    const typeText = p.getTypeNode()?.getText() ?? "unknown";
+    const optional = p.hasQuestionToken();
+    return {
+      name: p.getName(),
+      optional,
+      // parameter properties (`readonly x`) materialize as get-only
+      // properties assigned in the ctor body — the exact reference shape.
+      isParamProperty: p.isReadonly() || p.getModifiers().length > 0,
+      csType: mapPublicMemberType(typeText, optional),
+    };
+  });
+  // readonly instance fields with literal initializers (`readonly code =
+  // "X"`) — get-only initialized properties, semantically exact.
+  const readonlyFields: { readonly name: string; readonly csType: string; readonly initText: string }[] = [];
+  for (const prop of cls.getProperties()) {
+    if (!prop.isReadonly()) throw new Error(`class ${name} instance property '${prop.getName()}' is not readonly — the error-class idiom covers readonly data only`);
+    const init = prop.getInitializer();
+    if (!init || init.getKind() !== SyntaxKind.StringLiteral) throw new Error(`class ${name} readonly property '${prop.getName()}' initializer outside the literal table`);
+    readonlyFields.push({
+      name: prop.getName(),
+      csType: "string",
+      initText: (init as import("ts-morph").StringLiteral).getLiteralValue(),
+    });
+  }
   // the body shape contract: exactly super(...) + optional this.name = …
   const bodyStmts = (ctor.getBodyOrThrow() as import("ts-morph").Block).getStatements();
   let superArgText: string | null = null;
@@ -263,17 +296,157 @@ export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): str
   } else if (superArgText.startsWith('"') || superArgText.startsWith("'")) {
     const lit = superArgText.slice(1, -1).replace(/"/g, '""');
     messageExpr = `"${lit}"`;
+  } else if (/^\w+$/.test(superArgText) && params.some((pp) => pp.name === superArgText)) {
+    // verbatim passthrough of the message constructor parameter — the
+    // isomorphism-exact shape (schema-domain et al.).
+    messageExpr = superArgText;
   } else {
     throw new Error(`class ${name} super argument shape unsupported: ${superArgText.slice(0, 60)}`);
   }
 
-  const paramList = params.map((p) => `${p.csType} ${p.name}`).join(", ");
+  const paramList = params.map((p) => `${p.csType} ${p.name}${p.optional ? " = null" : ""}`).join(", ");
+  const assignments = params.filter((p) => p.isParamProperty);
   const lines: string[] = [];
   lines.push(`/// <summary>Contract error converted from the reference class ${name} — message text is byte-exact wire contract.</summary>`);
   lines.push(`public sealed class ${name} : global::System.Exception`);
   lines.push("{");
+  for (const f of readonlyFields) {
+    const fieldName = f.name[0]!.toUpperCase() + f.name.slice(1);
+    lines.push(`    /// <summary>The stable machine-readable failure code.</summary>`);
+    lines.push(`    public ${f.csType} ${fieldName} { get; } = "${f.initText.replace(/"/g, '\\"')}";`);
+  }
+  for (const pp of assignments) {
+    const propName = pp.name[0]!.toUpperCase() + pp.name.slice(1);
+    lines.push(`    /// <summary>Structured details carried by the violation.</summary>`);
+    lines.push(`    public ${pp.csType} ${propName} { get; }`);
+  }
   lines.push(`    /// <summary>Creates the error with its contractual message.</summary>`);
-  lines.push(`    public ${name}(${paramList}) : base(${messageExpr}) { }`);
+  if (assignments.length === 0) {
+    lines.push(`    public ${name}(${paramList}) : base(${messageExpr}) { }`);
+  } else {
+    lines.push(`    public ${name}(${paramList}) : base(${messageExpr})`);
+    lines.push("    {");
+    for (const pp of assignments) {
+      const propName = pp.name[0]!.toUpperCase() + pp.name.slice(1);
+      lines.push(`        ${propName} = ${pp.name};`);
+    }
+    lines.push("    }");
+  }
   lines.push("}");
   return lines.join("\n") + "\n";
+}
+
+/**
+ * OrderedSet — insertion-ordered set, the fabric answer to JS Set iteration
+ * semantics (`[...set]` iterates in insertion order by contract — BCL sets
+ * never guarantee it). Emitted with the consuming module; membership is a
+ * hashset sidecar, ordering the entry list — exact mirror of ExtJsonObject's
+ * ordered-object architecture.
+ */
+export const ORDERED_SET_TYPE = `/// <summary>Insertion-ordered set — JS Set iteration semantics (insertion order is the contract); membership hashed, ordering by entry list.</summary>
+public sealed class OrderedSet<T> : global::System.Collections.Generic.IEnumerable<T>
+{
+    private readonly global::System.Collections.Generic.List<T> entries = new();
+    private readonly global::System.Collections.Generic.HashSet<T> membership = new();
+
+    /// <summary>Create an empty ordered set.</summary>
+    public OrderedSet() { }
+
+    /// <summary>Create from items, duplicates collapse at first insertion.</summary>
+    public OrderedSet(global::System.Collections.Generic.IEnumerable<T> items)
+    {
+        foreach (var item in items) Add(item);
+    }
+
+    /// <summary>Add if absent — true when the item is new.</summary>
+    public bool Add(T item)
+    {
+        if (!membership.Add(item)) return false;
+        entries.Add(item);
+        return true;
+    }
+
+    /// <summary>Membership test.</summary>
+    public bool Contains(T item) => membership.Contains(item);
+
+    /// <summary>Element count.</summary>
+    public int Count => entries.Count;
+
+    /// <summary>Insertion-ordered enumeration.</summary>
+    public global::System.Collections.Generic.IEnumerator<T> GetEnumerator() => entries.GetEnumerator();
+
+    global::System.Collections.IEnumerator global::System.Collections.IEnumerable.GetEnumerator() => entries.GetEnumerator();
+}
+`;
+
+/**
+ * Curated frame carriers — the deterministic-named classes behind the
+ * anonymous-frame type registry. Emitted when the module conversion
+ * references them (scan-driven, dead support impossible by construction).
+ */
+export const FRAME_CARRIERS: Record<string, string> = {
+  EntitySchemaMeta: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ tableSchema?: string; tableName?: string }</c> — mutable fields, object-literal population.</summary>
+public sealed class EntitySchemaMeta
+{
+    /// <summary>Wire field tableSchema.</summary>
+    public string? TableSchema;
+    /// <summary>Wire field tableName.</summary>
+    public string? TableName;
+}
+`,
+  SchemaDomainViolationDetails: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ entity?: string; schema?: string; allowed?: string[] }</c> — mutable fields, object-literal population.</summary>
+public sealed class SchemaDomainViolationDetails
+{
+    /// <summary>Wire field entity.</summary>
+    public string? Entity;
+    /// <summary>Wire field schema.</summary>
+    public string? Schema;
+    /// <summary>Wire field allowed.</summary>
+    public global::System.Collections.Generic.List<string>? Allowed;
+}
+`,
+};
+
+/**
+ * Object-shaped exported type aliases convert as carriers — identical shape
+ * to the public-interface carriers (mutable-field classes): the alias is a
+ * type position, the carrier is the runtime shape. Bounded: type-literal
+ * aliases only, everything else loud.
+ */
+export function convertTypeAliasCarrier(alias: import("ts-morph").TypeAliasDeclaration): string {
+  const name = alias.getName();
+  const typeNode = alias.getTypeNode();
+  if (!typeNode || typeNode.getKind() !== SyntaxKind.TypeLiteral) {
+    throw new Error(`type alias ${name} is not an object literal shape — outside the carrier idiom`);
+  }
+  const literal = typeNode as import("ts-morph").TypeLiteralNode;
+  const lines: string[] = [];
+  const jsdoc = alias.getJsDocs()[0]?.getDescription().trim();
+  if (jsdoc) {
+    lines.push("/// <summary>");
+    for (const l of jsdoc.split("\n")) {
+      const clean = l.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      if (clean) lines.push(`/// ${clean}`);
+    }
+    lines.push("/// </summary>");
+  } else {
+    lines.push(`/// <summary>Carrier converted from the reference type alias ${name}.</summary>`);
+  }
+  lines.push(`public sealed class ${name}\n{\n`);
+  for (const memberItem of literal.getMembers()) {
+    if (memberItem.getKind() !== SyntaxKind.PropertySignature) {
+      throw new Error(`type alias ${name} member kind ${memberItem.getKindName()} outside the carrier shape`);
+    }
+    const prop = memberItem as import("ts-morph").PropertySignature;
+    const propName = prop.getName();
+    const fieldName = propName[0]!.toUpperCase() + propName.slice(1);
+    const typeText = prop.getTypeNode()?.getText() ?? "unknown";
+    const optional = prop.hasQuestionToken();
+    const mapped = mapPublicMemberType(typeText, optional);
+    const needsNullForgiving = mapped === "string" && !optional;
+    lines.push(`    /// <summary>Wire field ${propName}.</summary>\n`);
+    lines.push(`    public ${mapped} ${fieldName}${needsNullForgiving ? " = null!;" : ";"}\n`);
+  }
+  lines.push("}\n");
+  return lines.join("\n");
 }

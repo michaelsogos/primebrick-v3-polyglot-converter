@@ -31,6 +31,19 @@ export function typeNodeToCs(typeText: string): string {
   if (t === "{ i: number }") return "IntBox";
   if (t === "Buffer") return "byte[]";
   if (t === "Buffer | null") return "byte[]?";
+  // nullable-union normalization — `X | null` over reference types converts
+  // to the nullable reference; multi-unions stay loud (never silently lossy).
+  if (t.endsWith(" | null") && !t.slice(0, -7).includes(" | ")) {
+    const inner = typeNodeToCs(t.slice(0, -7).trim());
+    return inner.endsWith("?") ? inner : inner + "?";
+  }
+  // fabric ordered-set — insertion-ordered set semantics (the contract of
+  // [...set] iteration order); the support type emits with the module.
+  if (t === "ReadonlySet<string>" || t === "Set<string>") return "OrderedSet<string>";
+  // anonymous frames — curated registry entries, deterministic-named carriers.
+  // The shape text is the key: same shape, same carrier, never improvised.
+  if (t === "{ tableSchema?: string; tableName?: string }") return "EntitySchemaMeta";
+  if (t === "{ entity?: string; schema?: string; allowed?: string[] }") return "SchemaDomainViolationDetails";
   if (t === "Record<string, string>") return "global::System.Collections.Generic.Dictionary<string, string>";
   // resolver/injection function types — the port shape.
   const fnMatch = t.match(/^\((\w+): (\w+)\) => (.+)$/);

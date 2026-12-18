@@ -31,7 +31,8 @@ export type CsExpr =
   | { readonly kind: "listinit"; readonly items: readonly CsExpr[] } // [a, b] collection expression
   | { readonly kind: "objinit"; readonly typeName: string; readonly entries: readonly (readonly [string, CsExpr])[] } // new T { Key = v }
   | { readonly kind: "extobjinit"; readonly entries: readonly (readonly [string, CsExpr])[] } // new ExtJsonObject { ["k"] = v } — tree materialization
-  | { readonly kind: "lambda"; readonly parameters: readonly string[]; readonly body: CsExpr };
+  | { readonly kind: "lambda"; readonly parameters: readonly string[]; readonly body: CsExpr }
+  | { readonly kind: "spread"; readonly operand: CsExpr }; // `.. x` inside collection expressions — the C# 12 exact mirror of TS spread
 
 /** C# operator precedence — the emission contract for parenthesization. */
 const PREC: Record<string, number> = {
@@ -127,6 +128,7 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
       text = `new global::PrimeBrick.Core.ExtJsonObject { ${body} }`;
       break;
     }
+    case "spread": text = `.. ${emitExpr(e.operand)}`; break;
     case "lambda": {
       const ps = e.parameters.length === 1 ? e.parameters[0]! : `(${e.parameters.join(", ")})`;
       text = `${ps} => ${emitExpr(e.body)}`;

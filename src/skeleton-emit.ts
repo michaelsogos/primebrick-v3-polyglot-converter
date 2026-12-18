@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import type { ModuleAnalysis } from "./transpile.js";
 import { constName, mapType, pascal } from "./transpile.js";
 import { emitStatements, type CsStmt } from "./csharp-emit.js";
+import { typeNodeToCs } from "./convert-stmt.js";
 
 export interface MemberEmission {
   /** The C# member placement dotted name, e.g. "ExtJson.Parse". */
@@ -107,6 +108,25 @@ export function emitSkeleton(input: SkeletonInput): string {
         // is exactly why const-ness matters, never static readonly).
         const lit = (c as { readonly stringLiteralText?: string }).stringLiteralText ?? "";
         out.push(`    private const string ${constName(c.name)} = "${lit.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}";\n`);
+        anyConst = true;
+      } else if (c.isMutable) {
+        // mutable module state (`let`) — a static backing field, never a
+        // const: the module-state idiom. Bounded: null-initialized state
+        // only — anything else is loud in coverage, never approximated.
+        if (c.initializerKind !== "NullKeyword") continue; // coverage counts it loud
+        const stateType = c.typeText ? typeNodeToCs(c.typeText) : "object?";
+        out.push(`    private static ${stateType} ${constName(c.name)};\n`);
+        anyConst = true;
+      } else if (c.initializerKind === "NewExpression" && (c.initializerText ?? "").startsWith("new Set(")) {
+        // deterministic-data set of string literals — ordered-set emission:
+        // insertion order IS the iteration contract. Bounded shape: array
+        // literal of string literals only — coverage counts deviation loud.
+        const m = (c.initializerText ?? "").match(/^new Set\(\[([^\]]*)\]\)$/);
+        if (!m) continue; // coverage loud
+        const elements = (m[1] ?? "").split(",").map((e) => e.trim()).filter((e) => e.length > 0);
+        if (!elements.every((e) => e.startsWith('"') && e.endsWith('"'))) continue; // coverage loud
+        const items = elements.map((e) => e.slice(1, -1).replace(/\\/g, "\\\\").replace(/"/g, '\\"'));
+        out.push(`    private static readonly OrderedSet<string> ${constName(c.name)} = new OrderedSet<string>(new string[] { ${items.map((i) => `"${i}"`).join(", ")} });\n`);
         anyConst = true;
       }
     }

@@ -531,6 +531,35 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         return call(member(convertExpr(recvNode, ctx), "Add"), args.map((a) => convertExpr(a, ctx)));
       }
 
+      // array-receiver functional idioms — type-directed, List<T> receivers
+      // only: filter → FindAll (eager, exact), map → Select+ToList (eager
+      // materialization mirrors the TS array semantics — lazy IEnumerable
+      // would be a behavioral lie), join → string.Join. The spread-then-join
+      // composition (`[...x].join(s)`) is copy-theater over an iterable —
+      // the idiom joins the operand directly (ledgered semantic no-op).
+      if (methodName === "filter" && isArrayTyped(recvNode)) {
+        const recv = convertExpr(recvNode, ctx);
+        return call(member(recv, "FindAll"), args.map((a) => convertExpr(a, ctx)));
+      }
+      if (methodName === "map" && isArrayTyped(recvNode)) {
+        const recv = convertExpr(recvNode, ctx);
+        const mapped = call(member(ident("global::System.Linq.Enumerable"), "Select"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
+        return call(member(ident("global::System.Linq.Enumerable"), "ToList"), [mapped]);
+      }
+      if (methodName === "join") {
+        // receiver array-literal of a single spread — copy-theater unwrap.
+        if (recvNode.getKind() === SyntaxKind.ArrayLiteralExpression) {
+          const els = (recvNode as import("ts-morph").ArrayLiteralExpression).getElements();
+          if (els.length === 1 && els[0]!.getKind() === SyntaxKind.SpreadElement) {
+            const operand = (els[0] as import("ts-morph").SpreadElement).getExpression() as Expression;
+            return call(member(ident("global::System.String"), "Join"), [convertExpr(args[0]!, ctx), convertExpr(operand, ctx)]);
+          }
+        }
+        if (isArrayTyped(recvNode)) {
+          return call(member(ident("global::System.String"), "Join"), [convertExpr(args[0]!, ctx), convertExpr(recvNode, ctx)]);
+        }
+      }
+
       if (["slice", "indexOf", "includes", "charCodeAt"].includes(methodName) && isStringTyped(recvNode)) {
         return convertStringMethod(convertExpr(recvNode, ctx), methodName, args, ctx);
       }
@@ -639,7 +668,13 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
   // ── array literals → collection expressions (target-typed at the decl) ──
   if (kind === SyntaxKind.ArrayLiteralExpression) {
     const al = node as import("ts-morph").ArrayLiteralExpression;
-    return { kind: "listinit", items: al.getElements().map((e) => convertExpr(e, ctx)) };
+    return {
+      kind: "listinit",
+      items: al.getElements().map((e) =>
+        e.getKind() === SyntaxKind.SpreadElement
+          ? { kind: "spread" as const, operand: convertExpr((e as import("ts-morph").SpreadElement).getExpression() as Expression, ctx) }
+          : convertExpr(e as Expression, ctx)),
+    };
   }
 
   // ── object literals — contextual-type-driven (Scope initializers, boxes) ──
@@ -652,7 +687,19 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     const ne = node as import("ts-morph").NewExpression;
     const typeText2 = ne.getExpression().getText();
     const args = (ne.getArguments() ?? []).map((a) => convertExpr(a as Expression, ctx));
-    if (typeText2 === "Set") return { kind: "newtarget", args: [] };
+    if (typeText2 === "Set") {
+      // ordered-set construction — insertion order is iteration order by
+      // contract. Element type inference is bounded: string-typed array
+      // argument or string-literal array literal cover the registry today;
+      // anything else is loud, never silently lossy.
+      const arg0 = ne.getArguments()?.[0] as Expression | undefined;
+      if (!arg0) return { kind: "new", typeName: "OrderedSet<string>", args: [] };
+      const argType = arg0.getType().getText();
+      const isStringy = argType === "string[]" || argType === "readonly string[]"
+        || (arg0.getKind() === SyntaxKind.ArrayLiteralExpression);
+      if (!isStringy) throw new ConversionUnsupported(`new Set(arg: ${argType})`, "element-type inference outside the bounded table");
+      return { kind: "new", typeName: "OrderedSet<string>", args: [convertExpr(arg0, ctx)] };
+    }
     if (typeText2 === "SyntaxError") {
       return { kind: "new", typeName: "global::PrimeBrick.Core.ExtJsonException", args };
     }
@@ -664,8 +711,19 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     throw new ConversionUnsupported(`new ${typeText2}(...)`, "no target type in the constructor table");
   }
 
+  // ── arrow functions in expression position — the lambda idiom. Expression-
+  // bodied arrows convert to C# lambdas verbatim: parameter types flow from
+  // the target delegate (FindAll/Select et al.), the body converts recursive.
+  // Block bodies in expression position stay loud — statement-level closure
+  // machinery is the restructuring idiom, never inline approximation. ──
   if (kind === SyntaxKind.ArrowFunction || kind === SyntaxKind.FunctionExpression) {
-    throw new ConversionUnsupported("closure in expression position", "closures convert through the restructuring idiom — never inline");
+    const arrow = node as import("ts-morph").ArrowFunction;
+    const arrowBody = arrow.getBody();
+    if (arrowBody.getKind() !== SyntaxKind.Block) {
+      const params = arrow.getParameters().map((pp) => csIdent(pp.getName()));
+      return { kind: "lambda", parameters: params, body: convertExpr(arrowBody as Expression, ctx) };
+    }
+    throw new ConversionUnsupported("block-bodied closure in expression position", "expression-bodied arrows convert as lambdas; block bodies belong to the restructuring idiom");
   }
 
   throw new ConversionUnsupported(node.getKindName(), `expression kind not in the conversion table: ${node.getText().slice(0, 60)}`);

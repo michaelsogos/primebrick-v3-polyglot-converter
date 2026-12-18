@@ -41,6 +41,19 @@
         "getMessageKeyProvider": "process-lifetime singleton registry \u2014 runtime machinery of the row-27 surface, same deferral",
         "activeMessageKeyProvider": "singleton registry backing field \u2014 same row-27 runtime machinery deferral"
       }
+    },
+    {
+      "source": "src/meta/schema-domain.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/SchemaDomain.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "configureSchemaDomain": "SchemaDomainOps.ConfigureSchemaDomain",
+        "resetSchemaDomain": "SchemaDomainOps.ResetSchemaDomain",
+        "getSchemaDomain": "SchemaDomainOps.GetSchemaDomain",
+        "resolveEntitySchema": "SchemaDomainOps.ResolveEntitySchema"
+      }
     }
   ]
 }

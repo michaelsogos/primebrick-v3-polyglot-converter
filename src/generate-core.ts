@@ -12,7 +12,7 @@ import { analyzeModule, mapType } from "./transpile.js";
 import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature } from "./convert-module.js";
 import { ConversionUnsupported } from "./convert-expr.js";
-import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE } from "./support-emit.js";
+import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE, FRAME_CARRIERS } from "./support-emit.js";
 import { emitStatements } from "./csharp-emit.js";
 import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
 
@@ -282,6 +282,23 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     }
   }
 
+  // exported object-shaped type aliases — same carrier idiom as interfaces.
+  for (const alias of analysis.typeAliases) {
+    const aname = alias.getName();
+    const aliasExclusion = target.exclusions?.[aname];
+    if (aliasExclusion) {
+      coverageSymbols.push({ name: aname, status: "excluded", detail: aliasExclusion });
+      continue;
+    }
+    try {
+      const text = convertTypeAliasCarrier(alias);
+      publicTypes.push(text);
+      coverageSymbols.push({ name: aname, status: "converted", detail: "type-alias carrier — mutable-field class" });
+    } catch (e) {
+      coverageSymbols.push({ name: aname, status: "unresolved", detail: `type-alias conversion loud: ${(e as Error).message}` });
+    }
+  }
+
   // exported consts — deterministic data. Numeric/string literal consts
   // emit in the class; exotic initializers are loud.
   for (const c of analysis.moduleConsts) {
@@ -293,6 +310,10 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     }
     if (c.initializerKind === "NumericLiteral" || c.initializerKind === "StringLiteral") {
       coverageSymbols.push({ name: c.name, status: "converted", detail: "deterministic data const" });
+    } else if (c.isMutable && c.initializerKind === "NullKeyword") {
+      coverageSymbols.push({ name: c.name, status: "converted", detail: "mutable module state — static backing field" });
+    } else if (c.initializerKind === "NewExpression" && (c.initializerText ?? "").startsWith("new Set(")) {
+      coverageSymbols.push({ name: c.name, status: "converted", detail: "deterministic data set — ordered-set emission" });
     } else if (!c.isRegex) {
       coverageSymbols.push({ name: c.name, status: "unresolved", detail: `const initializer kind '${c.initializerKind}' outside the deterministic-data table` });
     }
@@ -301,7 +322,9 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   // support-type assembly — deterministic scan of everything emitted: an
   // idiom's support lands exactly when the conversion used it. Dead support
   // code is impossible by construction.
-  const scanText = bodyTextScan.join("\n") + members.map((m) => m.rawBody ?? "").join("\n");
+  const scanText = bodyTextScan.join("\n") + members.map((m) => m.rawBody ?? "").join("\n")
+    + publicTypes.join("\n")
+    + members.map((m) => m.parameters.map((pp) => pp.csType).join(" ") + " " + m.returnType).join("\n");
   // shared-support ownership gate — consuming modules reference the support
   // cross-assembly (global::PrimeBrick.Core.…) and must never re-emit it:
   // the duplication was the CS0104 ambiguity verified empirically (CS-W02
@@ -313,6 +336,14 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   const engineHelpers = ownsSupport && (scanText.includes("__MaterializeNative") || scanText.includes("__IsSafeInteger")) ? ENGINE_HELPERS : undefined;
   const auxFinal = [...auxTypes];
   if (ownsSupport && scanText.includes("IntBox")) auxFinal.unshift(INT_BOX_TYPE);
+  // module-local support — scan-driven exactly like the shared support:
+  // ordered-set and the curated frame carriers land when conversion used
+  // them. (Single-use in the assembly today; a second consumer forces the
+  // ownership design through the compile gate — loud by construction.)
+  if (scanText.includes("OrderedSet<")) supportTypes.push(ORDERED_SET_TYPE);
+  for (const [frameName, frameText] of Object.entries(FRAME_CARRIERS)) {
+    if (scanText.includes(frameName)) supportTypes.push(frameText);
+  }
   const helperTypes: string[] = [];
   for (const iface of analysis.interfaces) {
     if (!iface.isExported() && scanText.includes(iface.getName())) helperTypes.push(convertInterfaceToClass(iface));
