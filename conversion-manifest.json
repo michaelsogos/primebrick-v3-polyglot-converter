@@ -55,6 +55,14 @@
         "getSchemaDomain": "SchemaDomainOps.GetSchemaDomain",
         "resolveEntitySchema": "SchemaDomainOps.ResolveEntitySchema"
       }
+    },
+    {
+      "source": "src/repository/repository.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/Repository.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {}
     }
   ]
 }

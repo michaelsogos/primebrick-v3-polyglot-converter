@@ -203,6 +203,135 @@
           "detail": "deterministic data set — ordered-set emission"
         }
       ]
+    },
+    {
+      "source": "src/repository/repository.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/Repository.cs",
+      "symbols": [
+        {
+          "name": "resolveReasonSets",
+          "status": "unresolved",
+          "detail": "unsupported construct: type annotation 'Array<{ sqlName: string; value: string | null }>' — not in the internal type table"
+        },
+        {
+          "name": "escapeLiteral",
+          "status": "unresolved",
+          "detail": "unsupported construct: RegularExpressionLiteral — expression kind not in the conversion table: /'/g"
+        },
+        {
+          "name": "findPkColumn",
+          "status": "unresolved",
+          "detail": "unsupported construct: type annotation 'ReturnType<typeof getEntityPersistenceMeta>' — not in the internal type table"
+        },
+        {
+          "name": "hasSurrogateId",
+          "status": "unresolved",
+          "detail": "unsupported construct: type annotation 'ReturnType<typeof getEntityPersistenceMeta>' — not in the internal type table"
+        },
+        {
+          "name": "assertUuidV7Value",
+          "status": "converted"
+        },
+        {
+          "name": "auditEntityId",
+          "status": "unresolved",
+          "detail": "unsupported construct: ForOfStatement — statement kind not in the conversion table: for (const r of records) {\r\n    const v = r?.[\"id\"];\r\n    if"
+        },
+        {
+          "name": "entityUpdatedAt",
+          "status": "unresolved",
+          "detail": "unsupported construct: binary operator instanceof — not in the T1 operator table"
+        },
+        {
+          "name": "identityWhere",
+          "status": "unresolved",
+          "detail": "unsupported construct: type annotation 'MatchCondition[]' — not in the internal type table"
+        },
+        {
+          "name": "identitySelfExclusion",
+          "status": "unresolved",
+          "detail": "unsupported construct: type annotation 'MatchCondition[]' — not in the internal type table"
+        },
+        {
+          "name": "findVersionColumn",
+          "status": "unresolved",
+          "detail": "unsupported construct: type annotation 'ReturnType<typeof getEntityPersistenceMeta>' — not in the internal type table"
+        },
+        {
+          "name": "extractVersion",
+          "status": "unresolved",
+          "detail": "unsupported construct: object literal member SpreadAssignment — only plain property assignments convert"
+        },
+        {
+          "name": "disambiguateZeroRows",
+          "status": "unresolved",
+          "detail": "unsupported construct: AwaitExpression — expression kind not in the conversion table: await db.query(checkSql, condParams)"
+        },
+        {
+          "name": "assertWriteActor",
+          "status": "unresolved",
+          "detail": "unsupported construct: type annotation 'ReturnType<typeof getEntityPersistenceMeta>' — not in the internal type table"
+        },
+        {
+          "name": "applyWriteOnlyAuditDelta",
+          "status": "unresolved",
+          "detail": "unsupported construct: ForOfStatement — statement kind not in the conversion table: for (const c of onlyCols) {\r\n    for (const key of new Set(["
+        },
+        {
+          "name": "remapReturningRow",
+          "status": "unresolved",
+          "detail": "unsupported construct: ForOfStatement — statement kind not in the conversion table: for (const [k, v] of Object.entries(raw)) out[rowKeyToSqlNam"
+        },
+        {
+          "name": "autoBatchSize",
+          "status": "converted"
+        },
+        {
+          "name": "eventSafeRecord",
+          "status": "unresolved",
+          "detail": "no manifest placement — §6.4 requires the mapping be declared"
+        },
+        {
+          "name": "isAuditableEntity",
+          "status": "unresolved",
+          "detail": "no manifest placement — §6.4 requires the mapping be declared"
+        },
+        {
+          "name": "buildReturningClause",
+          "status": "unresolved",
+          "detail": "no manifest placement — §6.4 requires the mapping be declared"
+        },
+        {
+          "name": "pickReturningRow",
+          "status": "unresolved",
+          "detail": "no manifest placement — §6.4 requires the mapping be declared"
+        },
+        {
+          "name": "finalizeReturningRow",
+          "status": "unresolved",
+          "detail": "no manifest placement — §6.4 requires the mapping be declared"
+        },
+        {
+          "name": "Repository",
+          "status": "unresolved",
+          "detail": "class outside the error-class idiom and not excluded — a conversion decision is required"
+        },
+        {
+          "name": "Queryable",
+          "status": "unresolved",
+          "detail": "type-alias conversion loud: type alias Queryable is not an object literal shape — outside the carrier idiom"
+        },
+        {
+          "name": "REPO_INTERNAL",
+          "status": "unresolved",
+          "detail": "const initializer kind 'CallExpression' outside the deterministic-data table"
+        },
+        {
+          "name": "noopLogger",
+          "status": "unresolved",
+          "detail": "const initializer kind 'ObjectLiteralExpression' outside the deterministic-data table"
+        }
+      ]
     }
   ]
 }
