@@ -15,7 +15,7 @@ import { typeNodeToCs } from "./convert-stmt.js";
 export interface MemberEmission {
   /** The C# member placement dotted name, e.g. "ExtJson.Parse". */
   readonly placement: string;
-  readonly parameters: readonly { readonly name: string; readonly csType: string; readonly optional: boolean }[];
+  readonly parameters: readonly { readonly name: string; readonly csType: string; readonly optional: boolean; readonly defaultValue?: string | undefined; readonly prologue?: string | undefined }[];
   readonly returnType: string;
   /** Pre-emitted body statements — or null for the unresolved seam. */
   readonly body: readonly CsStmt[] | null;
@@ -38,6 +38,8 @@ export interface SkeletonInput {
   readonly supportTypes?: readonly string[] | undefined;
   /** Engine materialization helpers emitted inside the class — verbatim block. */
   readonly engineHelpers?: string | undefined;
+  /** Manifest exclusion keys — excluded module consts never emit their backing fields. */
+  readonly exclusions?: ReadonlySet<string> | undefined;
   /** Private static internal method emissions — verbatim text. */
   readonly internalMethods?: readonly string[] | undefined;
   /** Nested private state/helper classes — verbatim text. */
@@ -92,6 +94,7 @@ export function emitSkeleton(input: SkeletonInput): string {
     let anyConst = false;
     for (const c of input.analysis.moduleConsts) {
       if (c.isExternalEngineBinding) continue; // T3 serializer seam — excluded here, counted in coverage
+      if (input.exclusions?.has(c.name)) continue; // manifest exclusion — the deferral covers the backing field exactly like the functions
       if (c.isRegex) {
         // T2 regex idiom: JS \d is ASCII-only; .NET \d is unicode-aware —
         // the conversion rewrites \d → [0-9] so semantics cannot drift.
@@ -137,10 +140,13 @@ export function emitSkeleton(input: SkeletonInput): string {
     // methods
     for (const m of members) {
       const methodName = m.placement.split(".").slice(1).join(".");
-      const parms = m.parameters.map((p) => `${p.csType} ${p.name}${p.optional ? " = null" : ""}`).join(", ");
+      const parms = m.parameters.map((p) => `${p.csType} ${p.name}${p.optional ? ` = ${p.defaultValue ?? "null"}` : ""}`).join(", ");
       // TSDoc carried from the reference — docs are the contract.
       for (const line of m.docLines) out.push(`    /// ${line}\n`);
       out.push(`    public static ${m.returnType} ${methodName}(${parms})\n    {\n`);
+      for (const prm of m.parameters) {
+        if (prm.prologue) out.push(`        ${prm.prologue}\n`);
+      }
       if (m.rawBody !== undefined) {
         // T3 woven fragment — verbatim, ledgered, hash-invalidating.
         out.push(m.rawBody.split("\n").map((l) => l.length > 0 ? `        ${l}` : l).join("\n"));

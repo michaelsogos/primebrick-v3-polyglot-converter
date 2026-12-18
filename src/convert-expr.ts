@@ -21,7 +21,7 @@
 import type { Expression, Node } from "ts-morph";
 import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr } from "./csharp-emit.js";
-import { csIdent } from "./transpile.js";
+import { csIdent, mapType } from "./transpile.js";
 
 export class ConversionUnsupported extends Error {
   readonly construct: string;
@@ -239,7 +239,18 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     const head = tpl.getHead().getLiteralText();
     if (head.length > 0) parts.push(head);
     for (const span of tpl.getTemplateSpans()) {
-      parts.push(convertExpr(span.getExpression(), ctx));
+      const spanExpr = span.getExpression();
+      const converted = convertExpr(spanExpr, ctx);
+      // regex interpolation — JS stringifies a regex WITH its slashes
+      // (`/^[a-z_][a-z0-9_]*$/`); .NET Regex.ToString() drops them. The
+      // error text is wire contract — the concatenation restores the
+      // exact JS rendering.
+      const spanType = spanExpr.getType().getText();
+      if (spanType === "RegExp") {
+        parts.push({ kind: "bin", op: "+", left: { kind: "bin", op: "+", left: str("/"), right: converted }, right: str("/") });
+      } else {
+        parts.push(converted);
+      }
       const lit = span.getLiteral().getLiteralText();
       if (lit.length > 0) parts.push(lit);
     }
@@ -392,18 +403,32 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       return member(convertExpr(objNode, ctx), propName[0]!.toUpperCase() + propName.slice(1));
     }
 
+    // carrier member access — every type shape that converts to a named
+    // carrier class (frame-registry object literals, type aliases, converted
+    // interfaces — nullable unions stripped) has PascalCase fields: direct
+    // access, never tree reads. MUST precede the anonymous-frame fallback:
+    // the frame registry IS the same '{'-shaped family, resolved to its
+    // deterministic carrier. Null-conditional (`?.`) mirrors to condmember.
+    {
+      const normalized = normalizeTypeShape(objTypeText);
+      const simple = simpleTypeName(normalized);
+      const carrierMapped = mapType(normalized);
+      const isCarrier =
+        carrierMapped === "EntitySchemaMeta" || carrierMapped === "SchemaDomainViolationDetails"
+        || ctx.interfaceNames.has(normalized) || ctx.interfaceNames.has(simple);
+      if (isCarrier) {
+        const pascal = propName[0]!.toUpperCase() + propName.slice(1);
+        const accessKind = pa.hasQuestionDotToken() ? "condmember" : "member";
+        return { kind: accessKind, obj: convertExpr(objNode, ctx), name: pascal } as CsExpr;
+      }
+    }
+
     // anonymous-frame property reads — tree nodes asserted to an object
     // shape (`as { p, h }`): the frame IS a tree object at runtime; keyed
     // reads are missing-key-tolerant exactly like the record-access idiom.
     if (objNode.getType().getText().trimStart().startsWith("{")) {
       const casted: CsExpr = { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject", expr: convertExpr(objNode, ctx) };
       return { kind: "call", target: { kind: "member", obj: casted, name: "GetOrNull" }, args: [str(propName)] };
-    }
-
-    // converted-interface member access — fields are PascalCase in the
-    // generated mutable state classes.
-    if (ctx.interfaceNames.has(objTypeText) || ctx.interfaceNames.has(typeSimpleName(objNode))) {
-      return member(convertExpr(objNode, ctx), propName[0]!.toUpperCase() + propName.slice(1));
     }
 
     return member(convertExpr(objNode, ctx), propName);
@@ -509,9 +534,17 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     }
 
     // Array.isArray(v) — arrays are List<object?> in the dynamic tree.
+    // STATICALLY array-typed receivers fold to the `true` literal: the C#
+    // signature already carries the List type — the runtime test is vacuous
+    // and the naive `is` check would invert semantics (List<string> is NOT
+    // List<object?> — no covariance). Vacuousness is exact, never an
+    // approximation: compile-time enforcement makes the test always-true.
     if (exprText === "Array.isArray") {
       const arg = args[0];
       if (!arg) throw new ConversionUnsupported("Array.isArray() empty", "arity violation in reference");
+      const argText = typeText(arg);
+      const staticallyTyped = isArrayTyped(arg) && !argText.startsWith("any") && !argText.startsWith("unknown");
+      if (staticallyTyped) return { kind: "raw", text: "true" };
       return { kind: "is", expr: convertExpr(arg, ctx), pattern: "global::System.Collections.Generic.List<object?>" };
     }
 
@@ -817,6 +850,23 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
   // wins when applicable). Ledgered conversion decision.
   if (entries.length === 0) return { kind: "extobjinit", entries };
 
+  // contextual-type direction first — the checker answers what shape the
+  // literal flows into: assignments, initializers, argument positions.
+  // Nullable unions strip to the carrier. Type-direction is the most
+  // precise signal available and always wins over keyset heuristics.
+  {
+    const ctxType = ol.getContextualType();
+    if (ctxType) {
+      const ctxText = normalizeTypeShape(ctxType.getText());
+      const mapped = mapType(ctxText);
+      const carrierName = mapped !== null && !mapped.includes("?") && /^[A-Z]\w*$/.test(mapped) ? mapped
+        : /^[A-Z]\w*$/.test(ctxText) ? ctxText : null;
+      if (carrierName !== null && carrierName !== "Object" && carrierName !== "ExtJsonObject") {
+        return { kind: "objinit", typeName: carrierName, entries };
+      }
+    }
+  }
+
   // converted-interface shape match — exact keyset equality decides. The
   // wire shapes (MessageEnvelope, OpenedEnvelope, …) are deterministic
   // data carriers: the literal becomes the interface-class initializer.
@@ -825,6 +875,17 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
       if ([...members].sort().join(",") === names) {
         return { kind: "objinit", typeName: iface, entries };
       }
+    }
+    // subset match — carriers whose members are ALL optional (the error
+    // details frame family): the literal provides any subset. Fires only
+    // when exactly one carrier matches — ambiguity is never guessed.
+    const subsetMatches: string[] = [];
+    const keys = entries.map(([n]) => n);
+    for (const [iface, members] of ctx.interfaceMembers) {
+      if (keys.length > 0 && keys.every((k) => members.includes(k))) subsetMatches.push(iface);
+    }
+    if (subsetMatches.length === 1) {
+      return { kind: "objinit", typeName: subsetMatches[0]!, entries };
     }
   }
 
@@ -875,6 +936,31 @@ function typeSimpleName(node: Node): string {
   const m = /^import\("[^"]+"\)\.(.+)$/.exec(text);
   if (m) return m[1]!.split("<")[0]!.split(".")[0]!;
   return text.split("<")[0]!;
+}
+
+/**
+ * Type-shape normalization — the checker's type text is verbose in ways
+ * that carry zero type information for the conversion tables: import("…")
+ * qualification, `| undefined` member markers, trailing semicolons inside
+ * object literals, whitespace noise, null/undefined union tails. The
+ * canonical form is what the curated registries key on.
+ */
+function normalizeTypeShape(text: string): string {
+  return text
+    .replace(/import\("[^"]+"\)\./g, "")
+    .replace(/\s+/g, " ")
+    .replace(/ \| undefined/g, "")
+    .replace(/; \}/g, " }")
+    .replace(/;}/g, " }")
+    .trim()
+    .replace(/ \| null$/, "");
+}
+
+/** simple final-segment name of a normalized type shape. */
+function simpleTypeName(normalized: string): string {
+  const noGenerics = normalized.split("<")[0]!;
+  const segments = noGenerics.split(".");
+  return segments[segments.length - 1]!;
 }
 
 /** typeof string operand → C# is-pattern — the T2 type-test idiom table. */

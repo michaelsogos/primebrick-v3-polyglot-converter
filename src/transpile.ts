@@ -11,7 +11,7 @@
  * `unresolved` entry in the machine coverage AND emitted as a loud seam —
  * never silently dropped, never silently approximated.
  */
-import type { SourceFile, FunctionDeclaration, InterfaceDeclaration, ClassDeclaration } from "ts-morph";
+import type { TypeAliasDeclaration, SourceFile, FunctionDeclaration, InterfaceDeclaration, ClassDeclaration } from "ts-morph";
 import { SyntaxKind } from "ts-morph";
 
 // ── the conversion unit model (analysis output) ─────────────────────────────
@@ -23,12 +23,20 @@ export interface ModuleAnalysis {
   readonly classes: readonly ClassDeclaration[];
   readonly moduleConsts: readonly ModuleConst[];
   readonly imports: readonly ImportInfo[];
+  /** exported object-shaped type aliases — public carrier conversion input. */
+  readonly typeAliases: readonly TypeAliasDeclaration[];
 }
 
 export interface ModuleConst {
   readonly name: string;
   readonly typeText: string | undefined;
   readonly initializerKind: string;
+  /** mutable module state (`let`) — converts to a static backing field,
+   *  never a const: the module-state idiom of schema-domain et al. */
+  readonly isMutable: boolean;
+  /** verbatim initializer text for the deterministic-data table when the
+   *  shape is covered there (Set-of-literals et al.). */
+  readonly initializerText?: string | undefined;
   readonly isRegex: boolean;
   readonly regexPattern?: string | undefined;
   readonly regexFlags?: string | undefined;
@@ -53,6 +61,7 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
   const classes: ClassDeclaration[] = [];
   const moduleConsts: ModuleConst[] = [];
   const imports: ImportInfo[] = [];
+  const typeAliases: TypeAliasDeclaration[] = [];
 
   for (const imp of sf.getImportDeclarations()) {
     const spec = imp.getModuleSpecifierValue();
@@ -65,6 +74,11 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
     (fn.isExported() ? exportedFunctions : internalFunctions).push(fn);
   }
   for (const iface of sf.getInterfaces()) interfaces.push(iface);
+  for (const ta of sf.getTypeAliases()) {
+    // object-shaped exported aliases convert as carriers; anything else is
+    // never silently dropped — the coverage gate measures them unresolved.
+    if (ta.isExported()) typeAliases.push(ta);
+  }
   for (const cls of sf.getClasses()) classes.push(cls);
   for (const vs of sf.getVariableStatements()) {
     for (const decl of vs.getDeclarations()) {
@@ -75,6 +89,8 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
         name: decl.getName(),
         typeText: decl.getTypeNode()?.getText(),
         initializerKind: init?.getKindName() ?? "none",
+        isMutable: vs.getDeclarationKind() === "let",
+        initializerText: initText || undefined,
         isRegex,
         regexPattern: isRegex ? initText.replace(/^\/(.*)\/[a-z]*$/, "$1") : undefined,
         regexFlags: isRegex ? (initText.match(/^\/.*\/([a-z]*)$/)?.[1] ?? "") : undefined,
@@ -88,7 +104,7 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
       });
     }
   }
-  return { exportedFunctions, internalFunctions, interfaces, classes, moduleConsts, imports };
+  return { exportedFunctions, internalFunctions, interfaces, classes, moduleConsts, imports, typeAliases };
 }
 
 // ── naming — deterministic, never improvised per call site ──────────────────
@@ -151,7 +167,19 @@ export function mapType(typeText: string): string | null {
     case "Buffer": return "byte[]";
     case "Record<string, string>": return "global::System.Collections.Generic.Dictionary<string, string>";
     case "Buffer | null": return "byte[]?";
+    case "ReadonlySet<string>": case "Set<string>": return "OrderedSet<string>";
+    // anonymous frames — curated registry, deterministic-named carriers.
+    case "{ tableSchema?: string; tableName?: string }": return "EntitySchemaMeta";
+    case "{ entity?: string; schema?: string; allowed?: string[] }": return "SchemaDomainViolationDetails";
     default:
+      // nullable-union — `X | null` over reference types: the nullable
+      // reference. multi-unions stay loud, never silently lossy. Function
+      // types are excluded: their trailing `| null` belongs to the RETURN
+      // type, not to a union over the function itself.
+      if (t.endsWith(" | null") && !t.slice(0, -7).includes(" | ") && !t.includes("=>")) {
+        const inner = mapType(t.slice(0, -7).trim());
+        if (inner !== null) return inner.endsWith("?") ? inner : inner + "?";
+      }
       // type predicates (x is T) are type theater over the wire — the
       // runtime semantics is a plain boolean test.
       if (/\w+ is \w+/.test(t)) return "bool";

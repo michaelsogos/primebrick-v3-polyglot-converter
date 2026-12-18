@@ -152,6 +152,13 @@ export function convertInterfaceToClass(iface: InterfaceDeclaration): string {
   return lines.join("");
 }
 
+
+/** reference-type test on a mapped C# type — drives the = null! carrier idiom. */
+function isReferenceMapped(mapped: string): boolean {
+  const base = mapped.replace(/\?$/, "");
+  return !["bool", "int", "double", "long", "global::System.Numerics.BigInteger"].includes(base);
+}
+
 function mapInterfaceMemberType(typeText: string, optional: boolean): string {
   const t = typeText.trim();
   // string-literal unions → string (declared idiom — see module doc).
@@ -160,7 +167,7 @@ function mapInterfaceMemberType(typeText: string, optional: boolean): string {
     case "boolean": return "bool";
     case "string": return optional ? "string?" : "string";
     case "number": return "int"; // T2-numeric-narrowing — internal machinery
-    case "Set<string>": return "global::System.Collections.Generic.HashSet<string>" + (optional ? "?" : "");
+    case "Set<string>": return "OrderedSet<string>" + (optional ? "?" : ""); // JS Set iteration order is contractual — OrderedSet everywhere
     default: return "object?" ;
   }
 }
@@ -195,7 +202,7 @@ export function convertPublicInterface(iface: InterfaceDeclaration): string {
     // wire-carrier honesty: non-nullable reference fields get = null! — the
     // reference TS interface never enforces population either (the
     // trust-the-cast idiom); object-literal construction populates always.
-    const needsNullForgiving = mapped === "string";
+    const needsNullForgiving = !optional && isReferenceMapped(mapped) && !mapped.endsWith("?");
     lines.push(`    /// <summary>Wire field ${name}.</summary>\n`);
     lines.push(`    public ${mapped} ${fieldName}${needsNullForgiving ? " = null!;" : ";"}\n`);
   }
@@ -443,7 +450,7 @@ export function convertTypeAliasCarrier(alias: import("ts-morph").TypeAliasDecla
     const typeText = prop.getTypeNode()?.getText() ?? "unknown";
     const optional = prop.hasQuestionToken();
     const mapped = mapPublicMemberType(typeText, optional);
-    const needsNullForgiving = mapped === "string" && !optional;
+    const needsNullForgiving = !optional && isReferenceMapped(mapped) && !mapped.endsWith("?");
     lines.push(`    /// <summary>Wire field ${propName}.</summary>\n`);
     lines.push(`    public ${mapped} ${fieldName}${needsNullForgiving ? " = null!;" : ";"}\n`);
   }

@@ -6,7 +6,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { Project } from "ts-morph";
+import { Project, SyntaxKind } from "ts-morph";
 import type { ConversionManifest, ConversionTarget } from "./manifest.js";
 import { analyzeModule, mapType } from "./transpile.js";
 import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton-emit.js";
@@ -111,10 +111,25 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     if (!selfExports.has(sym)) importedSymbols.set(sym, placement);
   }
   // converted-interface member keysets — object-literal shape resolution.
+  // Type aliases join the registry: object-shaped aliases convert to the
+  // same carrier idiom, and the frame carriers are object shapes too.
   const interfaceMembers = new Map<string, readonly string[]>();
   for (const iface of analysis.interfaces) {
     interfaceMembers.set(iface.getName(), iface.getProperties().map((pr) => pr.getName()));
   }
+  for (const alias of analysis.typeAliases) {
+    const typeNode = alias.getTypeNode();
+    if (typeNode?.getKind() === SyntaxKind.TypeLiteral) {
+      interfaceMembers.set(alias.getName(), (typeNode as import("ts-morph").TypeLiteralNode).getMembers()
+        .filter((memberItem) => memberItem.getKind() === SyntaxKind.PropertySignature)
+        .map((memberItem) => (memberItem as import("ts-morph").PropertySignature).getName()));
+    }
+  }
+  // frame carriers — the curated anonymous-shape registry: keysets drive
+  // the object-literal direction exactly like declared carriers.
+  interfaceMembers.set("EntitySchemaMeta", ["tableSchema", "tableName"]);
+  interfaceMembers.set("SchemaDomainViolationDetails", ["entity", "schema", "allowed"]);
+  const ifaceNamesWithAliases = new Set([...ifaceNames, ...analysis.typeAliases.map((ta) => ta.getName())]);
   const extras = { importedSymbols, interfaceMembers };
   const ledger = loadLedger(converterRoot);
   const auxTypes: string[] = [];
@@ -131,14 +146,14 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
           && (s as import("ts-morph").VariableStatement).getDeclarations().some((d) => d.getInitializer()?.getKindName() === "ArrowFunction"));
       if (hasClosures) {
         // T2-closures restructuring — the ratified tokenizer shape.
-        const r = restructureClosures(fn, constNames, internalNames, ifaceNames, extras);
+        const r = restructureClosures(fn, constNames, internalNames, ifaceNamesWithAliases, extras);
         auxTypes.push(r.stateClassText);
         const bodyText = emitStatements(r.outerBody, { indent: "    " }, 2);
         internalMethods.push(`    ${internalSignature(fn)}\n    {\n${bodyText}    }\n`);
         bodyTextScan.push(bodyText, r.stateClassText);
         coverageSymbols.push({ name, status: "converted", detail: "T2-closures restructuring — state-bearing private class" });
       } else {
-        const body = convertFunctionBody(fn, constNames, internalNames, ifaceNames, extras);
+        const body = convertFunctionBody(fn, constNames, internalNames, ifaceNamesWithAliases, extras);
         const bodyText = emitStatements(body, { indent: "    " }, 2);
         internalMethods.push(`    ${internalSignature(fn)}\n    {\n${bodyText}    }\n`);
         bodyTextScan.push(bodyText);
@@ -163,10 +178,21 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       }
       continue;
     }
-    const parameters: { name: string; csType: string; optional: boolean }[] = [];
+    const parameters: { name: string; csType: string; optional: boolean; defaultValue?: string | undefined; prologue?: string | undefined }[] = [];
     let paramsResolved = true;
     for (const p of fn.getParameters()) {
-      const typeText = p.getTypeNode()?.getText() ?? "unknown";
+      let typeText = p.getTypeNode()?.getText() ?? "unknown";
+      // untyped-with-default parameters — TS infers the type from the
+      // initializer literal (`fallback = "public"` → string). The inference
+      // is compiler semantics, never a guess: the literal's type IS the
+      // parameter type.
+      const init = p.getInitializer();
+      if (typeText === "unknown" && init) {
+        const initKind = init.getKind();
+        if (initKind === SyntaxKind.StringLiteral) typeText = "string";
+        else if (initKind === SyntaxKind.NumericLiteral) typeText = "number";
+        else if (initKind === SyntaxKind.ArrayLiteralExpression && (init as import("ts-morph").ArrayLiteralExpression).getElements().length === 0) typeText = "string[]";
+      }
       const csType = mapType(typeText);
       if (!csType) {
         coverageSymbols.push({ name, status: "unresolved", detail: `parameter '${p.getName()}' type '${typeText}' has no §6.4 mapping` });
@@ -176,7 +202,31 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       // TS optional value-typed param → C# nullable with null default — the
       // absence channel is part of the wire contract, never a bare 0/false.
       const nullable = p.isOptional() && ["double", "bool", "int", "long"].includes(csType) ? `${csType}?` : csType;
-      parameters.push({ name: p.getName(), csType: nullable, optional: p.isOptional() });
+      // reference default values carry verbatim — the default IS contract
+      // (`fallback = "public"` is behavioral, `= null` would invert it).
+      // Bounded: string literals and empty array literals — anything else
+      // is loud, never approximated.
+      let defaultValue: string | undefined;
+      let csTypeFinal = nullable;
+      let prologue: string | undefined;
+      if (init) {
+        const initKind = init.getKind();
+        if (initKind === SyntaxKind.StringLiteral) {
+          defaultValue = `"${(init as import("ts-morph").StringLiteral).getLiteralValue().replace(/\\/g, "\\\\").replace(/"/g, "\\\"")}"`;
+        } else if (initKind === SyntaxKind.ArrayLiteralExpression && (init as import("ts-morph").ArrayLiteralExpression).getElements().length === 0) {
+          // empty-array default — C# parameter defaults must be compile-time
+          // constants, so the exact semantic mirror is the nullable+
+          // coalesce-prologue idiom: absent means empty, never null-in-body.
+          csTypeFinal = nullable.endsWith("?") ? nullable : `${nullable}?`;
+          defaultValue = "null";
+          prologue = `${p.getName()} ??= new global::System.Collections.Generic.List<string>();`;
+        } else if (initKind !== SyntaxKind.UndefinedKeyword) {
+          coverageSymbols.push({ name, status: "unresolved", detail: `parameter '${p.getName()}' default kind '${init.getKindName()}' outside the literal table` });
+          paramsResolved = false;
+          break;
+        }
+      }
+      parameters.push({ name: p.getName(), csType: csTypeFinal, optional: p.isOptional() || defaultValue !== undefined, defaultValue, prologue });
     }
     if (!paramsResolved) continue;
 
@@ -219,7 +269,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     let rawBody: string | undefined;
     let unresolvedReason = "body conversion pending";
     try {
-      body = convertFunctionBody(fn, constNames, internalNames, ifaceNames, extras);
+      body = convertFunctionBody(fn, constNames, internalNames, ifaceNamesWithAliases, extras);
       bodyTextScan.push(emitStatements(body, { indent: "    " }, 2));
       coverageSymbols.push({ name, status: "converted" });
     } catch (e) {
@@ -361,6 +411,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     internalMethods,
     auxTypes: auxFinal,
     publicTypes,
+    exclusions: new Set(Object.keys(target.exclusions ?? {})),
   });
 
   const outputPath = path.join(resolveSibling(converterRoot, targetRepoName), target.targetFile);

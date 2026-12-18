@@ -18,6 +18,7 @@ export type CsExpr =
   | { readonly kind: "ident"; readonly name: string }
   | { readonly kind: "this" }
   | { readonly kind: "member"; readonly obj: CsExpr; readonly name: string }
+  | { readonly kind: "condmember"; readonly obj: CsExpr; readonly name: string } // x?.y — TS null-conditional exact mirror
   | { readonly kind: "index"; readonly obj: CsExpr; readonly index: CsExpr }
   | { readonly kind: "call"; readonly target: CsExpr; readonly args: readonly CsExpr[] }
   | { readonly kind: "new"; readonly typeName: string; readonly args: readonly CsExpr[] }
@@ -91,12 +92,17 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
     case "this": return "this";
     case "ident": return e.name;
     case "interp": {
+      // hole expressions are ALWAYS parenthesized: the interpolation-hole
+      // lexer treats a top-level `:` as the format specifier delimiter, so
+      // `global::X` inside a hole is a compile error without parens — the
+      // documented workaround, semantically neutral.
       const body = e.parts
-        .map((p) => (typeof p === "string" ? p.replace(/\{/g, "{{").replace(/\}/g, "}}") : `{${emitExpr(p)}}`))
+        .map((p) => (typeof p === "string" ? p.replace(/\\/g, "\\\\").replace(/"/g, "\\\"").replace(/\{/g, "{{").replace(/\}/g, "}}") : `{(${emitExpr(p)})}`))
         .join("");
       return `$"${body}"`;
     }
     case "member": text = `${emitExpr(e.obj, 14)}.${e.name}`; break;
+    case "condmember": text = `${emitExpr(e.obj, 14)}?.${e.name}`; break;
     case "index": text = `${emitExpr(e.obj, 14)}[${emitExpr(e.index)}]`; break;
     case "call": text = `${emitExpr(e.target, 14)}(${e.args.map((a) => emitExpr(a)).join(", ")})`; break;
     case "new": text = `new ${e.typeName}(${e.args.map((a) => emitExpr(a)).join(", ")})`; break;
