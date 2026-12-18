@@ -12,6 +12,7 @@ import type { Node, Statement, VariableDeclaration } from "ts-morph";
 import { SyntaxKind } from "ts-morph";
 import type { CsExpr, CsStmt } from "./csharp-emit.js";
 import { convertExpr, convertCondition, ConversionUnsupported, pushScope, popScope, resolveIdent, type ConversionContext } from "./convert-expr.js";
+import { csIdent } from "./transpile.js";
 
 const exprStmt = (expr: CsExpr): CsStmt => ({ kind: "expr", expr });
 
@@ -28,6 +29,18 @@ export function typeNodeToCs(typeText: string): string {
   if (t === "string[]") return "global::System.Collections.Generic.List<string>";
   if (t === "Scope[]") return "global::System.Collections.Generic.List<Scope>";
   if (t === "{ i: number }") return "IntBox";
+  if (t === "Buffer") return "byte[]";
+  if (t === "Buffer | null") return "byte[]?";
+  if (t === "Record<string, string>") return "global::System.Collections.Generic.Dictionary<string, string>";
+  // resolver/injection function types — the port shape.
+  const fnMatch = t.match(/^\((\w+): (\w+)\) => (.+)$/);
+  if (fnMatch) {
+    const pt = typeNodeToCs(fnMatch[2]!);
+    const rt = typeNodeToCs(fnMatch[3]!.trim());
+    return `global::System.Func<${pt === "int" ? "double" : pt}, ${rt}>`;
+  }
+  // converted interfaces — the class carries the same name.
+  if (/^[A-Z]\w+$/.test(t)) return t;
   if (t.startsWith("Record<string,")) return "global::PrimeBrick.Core.ExtJsonObject";
   throw new ConversionUnsupported(`type annotation '${typeText}'`, "not in the internal type table");
 }
@@ -54,7 +67,7 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
     const csInit = convertExpr(init, ctx);
     // alpha-renamed when the declaration space demanded it — decl and usage
     // resolve through the same chain, so they can never diverge.
-    const emittedName = resolveIdent(ctx, name);
+    const emittedName = csIdent(resolveIdent(ctx, name));
     // empty collection literals need the annotated target type — var + []
     // cannot infer. With annotation present the typed decl carries it.
     out.push({ kind: "decl", typeName: typeName ?? "var", name: emittedName, init: csInit });
@@ -142,7 +155,7 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
           const initExpr = decl.getInitializer();
           // loop counters — the numeric-narrowing idiom: int, always.
           init.push({
-            kind: "decl", typeName: "int", name,
+            kind: "decl", typeName: "int", name: csIdent(name),
             init: initExpr ? convertExpr(initExpr, ctx) : null,
           });
         }
@@ -197,6 +210,21 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
 
   if (kind === SyntaxKind.BreakStatement) return [{ kind: "break" }];
   if (kind === SyntaxKind.ContinueStatement) return [{ kind: "continue" }];
+
+  // try/catch — bare-catch idiom only: the reference uses catch purely as
+  // failure-domain mapping (crypto auth failure → contract exception), never
+  // inspecting the caught value. A binding would be a conversion decision.
+  if (kind === SyntaxKind.TryStatement) {
+    const tr = node as import("ts-morph").TryStatement;
+    const catchClause = tr.getCatchClause();
+    if (!catchClause) throw new ConversionUnsupported("try/finally", "the idiom covers try/catch — finally is a conversion decision");
+    if (catchClause.getVariableDeclaration()) throw new ConversionUnsupported("catch with binding", "the idiom covers bare catch — binding inspection is a conversion decision");
+    return [{
+      kind: "try",
+      body: convertStatements(tr.getTryBlock().getStatements(), ctx),
+      catchBody: convertStatements(catchClause.getBlock().getStatements(), ctx),
+    }];
+  }
 
   if (kind === SyntaxKind.Block) {
     return [{ kind: "block", body: convertStatements((node as import("ts-morph").Block).getStatements(), ctx) }];

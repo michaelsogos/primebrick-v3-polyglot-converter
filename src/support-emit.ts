@@ -163,3 +163,117 @@ function mapInterfaceMemberType(typeText: string, optional: boolean): string {
     default: return "object?" ;
   }
 }
+
+/**
+ * PUBLIC wire-shape interface conversion — exported interfaces are the
+ * module's public data carriers (MessageEnvelope, OpenedEnvelope…). They
+ * convert to public sealed classes with public mutable fields, emitted at
+ * namespace level. Member types follow the PUBLIC §6.4 table (number →
+ * double): these are API shapes, never internal machinery.
+ */
+export function convertPublicInterface(iface: InterfaceDeclaration): string {
+  const lines: string[] = [];
+  const jsdoc = iface.getJsDocs()[0]?.getDescription().trim();
+  if (jsdoc) {
+    lines.push("/// <summary>");
+    for (const l of jsdoc.split("\n")) {
+      const clean = l.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      if (clean) lines.push(`/// ${clean}`);
+    }
+    lines.push("/// </summary>");
+  } else {
+    lines.push(`/// <summary>Public wire-shape carrier converted from the reference interface ${iface.getName()}.</summary>`);
+  }
+  lines.push(`public sealed class ${iface.getName()}\n{\n`);
+  for (const prop of iface.getProperties()) {
+    const name = prop.getName();
+    const fieldName = name[0]!.toUpperCase() + name.slice(1);
+    const typeText = prop.getTypeNode()?.getText() ?? "unknown";
+    const optional = prop.hasQuestionToken();
+    const mapped = mapPublicMemberType(typeText, optional);
+    // wire-carrier honesty: non-nullable reference fields get = null! — the
+    // reference TS interface never enforces population either (the
+    // trust-the-cast idiom); object-literal construction populates always.
+    const needsNullForgiving = mapped === "string";
+    lines.push(`    /// <summary>Wire field ${name}.</summary>\n`);
+    lines.push(`    public ${mapped} ${fieldName}${needsNullForgiving ? " = null!;" : ";"}\n`);
+  }
+  lines.push("}\n");
+  return lines.join("\n");
+}
+
+function mapPublicMemberType(typeText: string, optional: boolean): string {
+  const t = typeText.trim();
+  switch (t) {
+    case "string": return optional ? "string?" : "string";
+    case "number": return optional ? "double?" : "double";
+    case "boolean": return optional ? "bool?" : "bool";
+    case "unknown": return "object?";
+    case "Record<string, string>": return "object?"; // wire honesty: the value IS the tree node at runtime — the reference only type-asserts it (ledgered decision)
+    default:
+      // typeof-queries on numeric consts (enc: typeof ENVELOPE_MARKER) — the
+      // member is the numeric wire type the const carries.
+      if (t.startsWith("typeof ")) return "double";
+      return "object?";
+  }
+}
+
+/**
+ * error-class conversion — `class X extends Error` with the exact reference
+ * shape: constructor params, super(message) composition, `this.name` dropped
+ * (the C# type name IS the name — the reference assignment is JS-engine
+ * theater). Deviation from the shape is loud: never approximated.
+ */
+export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): string {
+  const name = cls.getName() ?? "<anon>";
+  const ext = cls.getExtends()?.getText();
+  if (ext !== "Error") throw new Error(`class ${name} extends ${ext ?? "nothing"} — the error-class idiom covers extends Error only`);
+  const ctors = cls.getConstructors();
+  if (ctors.length !== 1) throw new Error(`class ${name} has ${ctors.length} constructors — the idiom covers exactly one`);
+  const ctor = ctors[0]!;
+  const params = ctor.getParameters().map((p) => ({
+    name: p.getName(),
+    csType: mapPublicMemberType(p.getTypeNode()?.getText() ?? "unknown", false),
+  }));
+  // the body shape contract: exactly super(...) + optional this.name = …
+  const bodyStmts = (ctor.getBodyOrThrow() as import("ts-morph").Block).getStatements();
+  let superArgText: string | null = null;
+  for (const st of bodyStmts) {
+    const text = st.getText().replace(/\s+/g, " ").trim();
+    if (text.startsWith("super(")) {
+      // extract the argument verbatim — template strings included.
+      const inner = st.getText().trim().slice("super(".length).replace(/\);?\s*$/, "");
+      superArgText = inner;
+    } else if (/^this\.name\s*=/.test(text)) {
+      // dropped by design — see the module doc above.
+    } else {
+      throw new Error(`class ${name} ctor statement '${text.slice(0, 50)}' outside the error-class shape (super + this.name only)`);
+    }
+  }
+  if (superArgText === null) throw new Error(`class ${name} ctor never calls super — outside the error-class shape`);
+
+  // the super argument converts as a message expression: template strings
+  // interpolate verbatim; string literals pass through. Bounded shapes only.
+  let messageExpr: string;
+  if (superArgText.startsWith("`")) {
+    // template → C# interpolated string; expressions are the ctor params.
+    const tpl = superArgText.slice(1, -1);
+    const interpolated = tpl.replace(/\$\{(\w+)\}/g, "{$1}").replace(/"/g, '""');
+    messageExpr = `$"${interpolated}"`;
+  } else if (superArgText.startsWith('"') || superArgText.startsWith("'")) {
+    const lit = superArgText.slice(1, -1).replace(/"/g, '""');
+    messageExpr = `"${lit}"`;
+  } else {
+    throw new Error(`class ${name} super argument shape unsupported: ${superArgText.slice(0, 60)}`);
+  }
+
+  const paramList = params.map((p) => `${p.csType} ${p.name}`).join(", ");
+  const lines: string[] = [];
+  lines.push(`/// <summary>Contract error converted from the reference class ${name} — message text is byte-exact wire contract.</summary>`);
+  lines.push(`public sealed class ${name} : global::System.Exception`);
+  lines.push("{");
+  lines.push(`    /// <summary>Creates the error with its contractual message.</summary>`);
+  lines.push(`    public ${name}(${paramList}) : base(${messageExpr}) { }`);
+  lines.push("}");
+  return lines.join("\n") + "\n";
+}

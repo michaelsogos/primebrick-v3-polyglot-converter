@@ -30,6 +30,7 @@ export type CsExpr =
   | { readonly kind: "cast"; readonly typeName: string; readonly expr: CsExpr }
   | { readonly kind: "listinit"; readonly items: readonly CsExpr[] } // [a, b] collection expression
   | { readonly kind: "objinit"; readonly typeName: string; readonly entries: readonly (readonly [string, CsExpr])[] } // new T { Key = v }
+  | { readonly kind: "extobjinit"; readonly entries: readonly (readonly [string, CsExpr])[] } // new ExtJsonObject { ["k"] = v } — tree materialization
   | { readonly kind: "lambda"; readonly parameters: readonly string[]; readonly body: CsExpr };
 
 /** C# operator precedence — the emission contract for parenthesization. */
@@ -121,6 +122,11 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
       text = `new ${e.typeName} { ${body} }`;
       break;
     }
+    case "extobjinit": {
+      const body = e.entries.map(([k, v]) => `[${JSON.stringify(k)}] = ${emitExpr(v)}`).join(", ");
+      text = `new global::PrimeBrick.Core.ExtJsonObject { ${body} }`;
+      break;
+    }
     case "lambda": {
       const ps = e.parameters.length === 1 ? e.parameters[0]! : `(${e.parameters.join(", ")})`;
       text = `${ps} => ${emitExpr(e.body)}`;
@@ -141,6 +147,7 @@ export type CsStmt =
   | { readonly kind: "throw"; readonly expr: CsExpr }
   | { readonly kind: "break" }
   | { readonly kind: "continue" }
+  | { readonly kind: "try"; readonly body: readonly CsStmt[]; readonly catchBody: readonly CsStmt[] }
   | { readonly kind: "block"; readonly body: readonly CsStmt[] };
 
 export interface EmitOptions {
@@ -200,6 +207,7 @@ function emitStatement(s: CsStmt, opt: EmitOptions, level: number, pad: string):
     case "throw": return `${pad}throw ${emitExpr(s.expr)};\n`;
     case "break": return `${pad}break;\n`;
     case "continue": return `${pad}continue;\n`;
+    case "try": return `${pad}try\n${pad}{\n${inner(s.body)}${pad}}\n${pad}catch\n${pad}{\n${inner(s.catchBody)}${pad}}\n`;
     case "block": return `${pad}{\n${inner(s.body)}${pad}}\n`;
   }
 }

@@ -57,6 +57,16 @@ export interface ConversionContext {
    */
   readonly scopes: ScopeFrame[];
   readonly renameCounters: Map<string, number>;
+  /**
+   * Cross-target imported symbols (§6.5) — TS symbol → qualified C# placement
+   * (e.g. extJsonParse → global::PrimeBrick.Core.ExtJson.Parse). Populated from
+   * the manifest: a conversion target never re-implements what another target
+   * already converted — surfaces compose by reference, exactly like the
+   * reference modules do.
+   */
+  readonly importedSymbols?: ReadonlyMap<string, string>;
+  /** Converted-interface member keysets — object-literal shape resolution. */
+  readonly interfaceMembers?: ReadonlyMap<string, readonly string[]>;
 }
 
 export interface ScopeFrame {
@@ -149,10 +159,23 @@ function isStringIndexAccess(node: Node): boolean {
  * T2-truthiness — TS truthiness coercion in boolean context. number → != 0;
  * boolean passes through; anything else is loud (no silent approximation).
  */
+/** reference-shaped truthiness — nullable unions and object types test
+ * null-absence in TS semantics (undefined collapses into the same absence,
+ * exactly like the GetOrNull doctrine). */
+function isReferenceShaped(node: Node): boolean {
+  const t = node.getType();
+  const text = t.getText();
+  if (text.includes("null") || text.includes("undefined")) return true;
+  if (t.isObject() || text === "any" || text === "unknown" || text === "object") return true;
+  if ((t.getFlags() & ts.TypeFlags.String) !== 0) return false;
+  return text === "byte[]" || text === "Buffer" || /^[A-Z]/.test(text);
+}
+
 export function coerceBoolean(expr: Node, cs: CsExpr): CsExpr {
   if (isNumberTyped(expr)) return bin("!=", cs, raw("0"));
   const flags = expr.getType().getFlags();
   if ((flags & ts.TypeFlags.Boolean) !== 0 || (flags & ts.TypeFlags.BooleanLiteral) !== 0) return cs;
+  if (isReferenceShaped(expr)) return { kind: "is", expr: cs, pattern: "not null" };
   // union types containing boolean literals (narrowed flags elements etc.)
   if (expr.getType().isUnion() && expr.getType().getUnionTypes().every((t) => (t.getFlags() & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral)) !== 0)) return cs;
   throw new ConversionUnsupported(`truthiness coercion of ${typeText(expr)}`, "only number/boolean truthiness is a declared idiom");
@@ -361,15 +384,25 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     }
 
     // mutation-box member access — the { i: number } structural box converts
-    // to IntBox whose field follows C# PascalCase field convention.
+    // to IntBox whose field follows C# PascalCase field convention. MUST
+    // precede the anonymous-frame branch: the box IS a structural type
+    // starting with '{' — specific-before-generic ordering.
     const objTypeText = objNode.getType().getText();
     if (objTypeText.includes("i:") && objTypeText.startsWith("{")) {
       return member(convertExpr(objNode, ctx), propName[0]!.toUpperCase() + propName.slice(1));
     }
 
+    // anonymous-frame property reads — tree nodes asserted to an object
+    // shape (`as { p, h }`): the frame IS a tree object at runtime; keyed
+    // reads are missing-key-tolerant exactly like the record-access idiom.
+    if (objNode.getType().getText().trimStart().startsWith("{")) {
+      const casted: CsExpr = { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject", expr: convertExpr(objNode, ctx) };
+      return { kind: "call", target: { kind: "member", obj: casted, name: "GetOrNull" }, args: [str(propName)] };
+    }
+
     // converted-interface member access — fields are PascalCase in the
     // generated mutable state classes.
-    if (ctx.interfaceNames.has(objTypeText)) {
+    if (ctx.interfaceNames.has(objTypeText) || ctx.interfaceNames.has(typeSimpleName(objNode))) {
       return member(convertExpr(objNode, ctx), propName[0]!.toUpperCase() + propName.slice(1));
     }
 
@@ -432,7 +465,33 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           [acs, member(ident("global::System.Globalization.CultureInfo"), "InvariantCulture")]);
       }
       if (isNumberTyped(arg)) return acs;
+      // tree values (object?/unknown): JS Number() semantics over the numeric
+      // tree shapes — boxed double or boxed BigInteger are both IConvertible,
+      // so Convert.ToDouble is the exact mirror where a bare cast would throw.
+      const argTypeText = arg.getType().getText();
+      if (argTypeText === "unknown" || argTypeText === "any" || argTypeText === "object") {
+        return call(member(ident("global::System.Convert"), "ToDouble"), [acs]);
+      }
       return { kind: "cast", typeName: "double", expr: acs };
+    }
+
+    // Buffer.from(x, enc) / Buffer.concat([...]) — byte[] static idioms.
+    if (exprText === "Buffer.from") {
+      const byteBuf = (m: string) => member(ident("global::PrimeBrick.Sdk.Native.ByteBuf"), m);
+      const enc = args[1]?.getKind() === SyntaxKind.StringLiteral ? (args[1] as import("ts-morph").StringLiteral).getLiteralValue() : null;
+      if (enc === "base64url") return call(byteBuf("FromBase64Url"), [convertExpr(args[0]!, ctx)]);
+      if (enc === "hex") return call(byteBuf("FromHex"), [convertExpr(args[0]!, ctx)]);
+      if (enc === "utf8" || enc === null) return call(byteBuf("FromUtf8"), [convertExpr(args[0]!, ctx)]);
+      throw new ConversionUnsupported(`Buffer.from(x, '${enc}')`, "encoding outside the byte-exact idiom table");
+    }
+    if (exprText === "Buffer.concat") {
+      const arr = args[0];
+      if (arr && arr.getKind() === SyntaxKind.ArrayLiteralExpression) {
+        const items = (arr as import("ts-morph").ArrayLiteralExpression).getElements()
+          .map((e) => convertExpr(e, ctx));
+        return call(member(ident("global::PrimeBrick.Sdk.Native.ByteBuf"), "Concat"), items);
+      }
+      throw new ConversionUnsupported("Buffer.concat(non-literal)", "the byte-exact idiom covers array literals");
     }
 
     // JSON.parse(text) — T2-engine materialization.
@@ -476,6 +535,32 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         return convertStringMethod(convertExpr(recvNode, ctx), methodName, args, ctx);
       }
 
+      // node:crypto object methods — shell PascalCase mirror. update(x, "utf8")
+      // drops the encoding argument: the shell encodes utf8 always — a
+      // non-utf8 encoding would be a conversion decision, loud here.
+      if (Object.prototype.hasOwnProperty.call(NODE_CRYPTO_METHODS, methodName)) {
+        const cargs = args.map((a) => convertExpr(a, ctx));
+        const filtered = cargs.filter((_, i) => !(methodName === "update" && i === 1 && args[1]!.getKind() === SyntaxKind.StringLiteral && (args[1] as import("ts-morph").StringLiteral).getLiteralValue() === "utf8"));
+        return call(member(convertExpr(recvNode, ctx), NODE_CRYPTO_METHODS[methodName]!), filtered);
+      }
+
+      // Buffer instance methods — byte[] receiver idioms, encoding-exact.
+      if (isBufferTyped(recvNode)) {
+        const recv = convertExpr(recvNode, ctx);
+        const byteBuf = (m: string) => member(ident("global::PrimeBrick.Sdk.Native.ByteBuf"), m);
+        if (methodName === "toString") {
+          const enc = args[0]?.getKind() === SyntaxKind.StringLiteral ? (args[0] as import("ts-morph").StringLiteral).getLiteralValue() : "utf8";
+          if (enc === "base64url") return call(byteBuf("ToBase64Url"), [recv]);
+          if (enc === "hex") return call(byteBuf("ToHex"), [recv]);
+          if (enc === "utf8") return call(byteBuf("ToUtf8"), [recv]);
+          throw new ConversionUnsupported(`Buffer.toString('${enc}')`, "encoding outside the byte-exact idiom table");
+        }
+        if (methodName === "subarray") {
+          const cargs = args.map((a) => convertExpr(a, ctx));
+          return call(byteBuf("Slice"), [recv, ...cargs]);
+        }
+      }
+
       return call(member(convertExpr(recvNode, ctx), methodName), args.map((a) => convertExpr(a, ctx)));
     }
 
@@ -483,6 +568,18 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // restructured closure methods keep their PascalCase method shape.
     if (exprNode.getKind() === SyntaxKind.Identifier) {
       const name = (exprNode as import("ts-morph").Identifier).getText();
+      // §6.5 cross-target resolution — imported converted symbols resolve to
+      // their manifest placement, qualified. Surfaces compose by reference.
+      if (ctx.importedSymbols?.has(name)) {
+        return call(ident(ctx.importedSymbols.get(name)!), args.map((a) => convertExpr(a, ctx)));
+      }
+      // node:crypto engine bindings — the native port factory calls. The
+      // shell mirrors the reference operational shape exactly (driver seam,
+      // class B by plan designation — never business logic).
+      const cryptoFactory = Object.prototype.hasOwnProperty.call(NODE_CRYPTO_FACTORIES, name) ? NODE_CRYPTO_FACTORIES[name] : undefined;
+      if (cryptoFactory) {
+        return call(member(ident("global::PrimeBrick.Sdk.Native.NativeCrypto"), cryptoFactory), args.map((a) => convertExpr(a, ctx)));
+      }
       if (ctx.internalFunctions.has(name)) {
         return call(ident(pascal(name)), args.map((a) => convertExpr(a, ctx)));
       }
@@ -507,14 +604,25 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
   }
 
   // ── as-casts — type theater except where the cast carries the conversion:
-  // `as Record<string, unknown>` materializes the tree-object node type. ──
+  // `as Record<string, unknown>` materializes the tree-object node type;
+  // object-literal-shaped assertions (`as { p: unknown; … }`) assert the
+  // frame shape of a tree node — same materialization, keyed reads follow. ──
   if (kind === SyntaxKind.AsExpression) {
     const ae = node as import("ts-morph").AsExpression;
     const typeNode = ae.getTypeNode();
-    if (typeNode && typeNode.getText().startsWith("Record<string,")) {
-      return { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject", expr: convertExpr(ae.getExpression(), ctx) };
+    if (typeNode) {
+      const tt = typeNode.getText();
+      if (tt.startsWith("Record<string,") || tt.trimStart().startsWith("{")) {
+        return { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject", expr: convertExpr(ae.getExpression(), ctx) };
+      }
     }
     return convertExpr(ae.getExpression(), ctx);
+  }
+
+  // ── satisfies — type theater, transparent: the literal shape resolution
+  // happens in the object-literal idiom itself. ──
+  if (kind === SyntaxKind.SatisfiesExpression) {
+    return convertExpr((node as import("ts-morph").SatisfiesExpression).getExpression(), ctx);
   }
 
   // ── non-null assertion — exact mirror in C# ──
@@ -541,6 +649,11 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     if (typeText2 === "Set") return { kind: "newtarget", args: [] };
     if (typeText2 === "SyntaxError") {
       return { kind: "new", typeName: "global::PrimeBrick.Core.ExtJsonException", args };
+    }
+    // converted contract errors — the error-class idiom emits same-named
+    // exception types; constructor calls convert isomorphism-exactly.
+    if (/^[A-Z]\w*Error$/.test(typeText2)) {
+      return { kind: "new", typeName: typeText2, args };
     }
     throw new ConversionUnsupported(`new ${typeText2}(...)`, "no target type in the constructor table");
   }
@@ -588,6 +701,10 @@ export function convertCondition(node: Expression | Node, ctx: ConversionContext
           return { kind: "un", op: "!", operand: bin("!=", convertExpr(inner, ctx), raw("0")), postfix: false };
         }
         if (!isBool && !isNumberTyped(inner)) {
+          // reference-shaped truthiness negation — !x is null-absence denial.
+          if (isReferenceShaped(inner)) {
+            return { kind: "is", expr: convertExpr(inner, ctx), pattern: "null" };
+          }
           // call/property shapes returning boolean — pass through plain.
           return { kind: "un", op: "!", operand: convertExpr(inner, ctx), postfix: false };
         }
@@ -602,6 +719,7 @@ export function convertCondition(node: Expression | Node, ctx: ConversionContext
     const flags = node.getType().getFlags();
     if ((flags & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral)) !== 0) return cs;
     if (isNumberTyped(node)) return bin("!=", cs, raw("0"));
+    if (isReferenceShaped(node)) return { kind: "is", expr: cs, pattern: "not null" };
     return cs;
   }
   return convertExpr(node, ctx);
@@ -630,7 +748,69 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
     return { kind: "objinit", typeName: "Scope", entries };
   }
 
-  throw new ConversionUnsupported(`object literal {${names}}`, "no target shape in the object-literal idiom table");
+  // empty literal — the empty tree object: object literals in converted
+  // modules are wire shapes by default (the interface keyset match above
+  // wins when applicable). Ledgered conversion decision.
+  if (entries.length === 0) return { kind: "extobjinit", entries };
+
+  // converted-interface shape match — exact keyset equality decides. The
+  // wire shapes (MessageEnvelope, OpenedEnvelope, …) are deterministic
+  // data carriers: the literal becomes the interface-class initializer.
+  if (ctx.interfaceMembers) {
+    for (const [iface, members] of ctx.interfaceMembers) {
+      if ([...members].sort().join(",") === names) {
+        return { kind: "objinit", typeName: iface, entries };
+      }
+    }
+  }
+
+  // tree materialization — object literals flowing into ext-json positions
+  // (serializer arguments, wire construction) materialize as ordered tree
+  // nodes: the dynamic wire object is the only other object shape in these
+  // modules. Positional honesty: anything else is loud below.
+  return { kind: "extobjinit", entries };
+}
+
+/**
+ * node:crypto factory bindings — class-B native port (driver seam). The
+ * shell in sdk-cs implements the exact operational shape of the reference
+ * calls; the conversion is mechanical, the shell is hand-written reviewable.
+ */
+const NODE_CRYPTO_FACTORIES: Record<string, string> = {
+  createHmac: "CreateHmac",
+  createCipheriv: "CreateCipheriv",
+  createDecipheriv: "CreateDecipheriv",
+  randomBytes: "RandomBytes",
+};
+
+/** node crypto-object methods — PascalCase mirror on the shell types. */
+const NODE_CRYPTO_METHODS: Record<string, string> = {
+  update: "Update",
+  digest: "Digest",
+  final: "Final",
+  getAuthTag: "GetAuthTag",
+  setAuthTag: "SetAuthTag",
+};
+
+/** receiver typed as node Buffer — the byte[] conversion target type. */
+function isBufferTyped(node: Node): boolean {
+  const t = node.getType();
+  if (t.getSymbol()?.getName() === "Buffer") return true;
+  const text = t.getText();
+  return text === "Buffer" || text === "NonSharedBuffer" || text.startsWith("Buffer<") || text.endsWith(".Buffer");
+}
+
+/** import-qualified type text normalization — ts-morph renders same-module
+ * types as import("path").Name in some positions; the conversion tables key
+ * on the simple name. */
+function typeSimpleName(node: Node): string {
+  const t = node.getType();
+  const sym = t.getSymbol()?.getName() ?? t.getAliasSymbol()?.getName();
+  if (sym) return sym;
+  const text = t.getText();
+  const m = /^import\("[^"]+"\)\.(.+)$/.exec(text);
+  if (m) return m[1]!.split("<")[0]!.split(".")[0]!;
+  return text.split("<")[0]!;
 }
 
 /** typeof string operand → C# is-pattern — the T2 type-test idiom table. */
@@ -665,6 +845,7 @@ function mapBinaryOp(token: SyntaxKind): string | null {
     case SyntaxKind.PlusEqualsToken: return "+=";
     case SyntaxKind.MinusEqualsToken: return "-=";
     case SyntaxKind.AsteriskEqualsToken: return "*=";
+    case SyntaxKind.QuestionQuestionToken: return "??";
     default: return null;
   }
 }

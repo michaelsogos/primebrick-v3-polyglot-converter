@@ -11,6 +11,35 @@
         "extJsonParse": "ExtJson.Parse",
         "extJsonStringify": "ExtJson.Stringify"
       }
+    },
+    {
+      "source": "src/nats/message-envelope.ts",
+      "referenceRepo": "sdk",
+      "targetNamespace": "PrimeBrick.Sdk",
+      "targetFile": "src/PrimeBrick.Sdk/Generated/MessageEnvelope.cs",
+      "targetRepo": "sdk-cs",
+      "symbols": {
+        "isEnvelope": "MessageEnvelopeOps.IsEnvelope",
+        "sealEnvelope": "MessageEnvelopeOps.SealEnvelope",
+        "openEnvelope": "MessageEnvelopeOps.OpenEnvelope",
+        "rewrapEnvelope": "MessageEnvelopeOps.RewrapEnvelope"
+      }
+    },
+    {
+      "source": "src/nats/message-key-provider.ts",
+      "referenceRepo": "sdk",
+      "targetNamespace": "PrimeBrick.Sdk",
+      "targetFile": "src/PrimeBrick.Sdk/Generated/MessageKeyProvider.cs",
+      "targetRepo": "sdk-cs",
+      "symbols": {
+        "deriveMessageKey": "MessageKeyDerivation.DeriveMessageKey"
+      },
+      "exclusions": {
+        "MessageKeyProvider": "runtime async machinery (PG reader port, debounce, cache) \u2014 its conformance surface is inventory row 27 message-key-provider; conversion deferred there, never silently dropped",
+        "setMessageKeyProvider": "process-lifetime singleton registry \u2014 runtime machinery of the row-27 surface, same deferral",
+        "getMessageKeyProvider": "process-lifetime singleton registry \u2014 runtime machinery of the row-27 surface, same deferral",
+        "activeMessageKeyProvider": "singleton registry backing field \u2014 same row-27 runtime machinery deferral"
+      }
     }
   ]
 }

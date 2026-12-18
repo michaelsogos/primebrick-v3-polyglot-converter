@@ -12,7 +12,7 @@ import { analyzeModule, mapType } from "./transpile.js";
 import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature } from "./convert-module.js";
 import { ConversionUnsupported } from "./convert-expr.js";
-import { convertInterfaceToClass, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE } from "./support-emit.js";
+import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE } from "./support-emit.js";
 import { emitStatements } from "./csharp-emit.js";
 import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
 
@@ -64,7 +64,7 @@ function resolveSibling(converterRoot: string, repoName: string): string {
  * Run the full generation for one target. Pure: returns the text — writing
  * is the caller's decision (generate writes, verify compares, never mixed).
  */
-export function generateTarget(converterRoot: string, target: ConversionTarget): GenerationResult | GenerationFailure {
+export function generateTarget(converterRoot: string, target: ConversionTarget, resolution: ReadonlyMap<string, string> = new Map()): GenerationResult | GenerationFailure {
   const errors: string[] = [];
   const refRepoName = REFERENCE_REPOS[target.referenceRepo];
   if (!refRepoName) return { target, errors: [`unknown referenceRepo '${target.referenceRepo}'`] };
@@ -76,8 +76,23 @@ export function generateTarget(converterRoot: string, target: ConversionTarget):
   const sourceText = fs.readFileSync(sourcePath, "utf8");
   const fingerprint = fingerprintSource(sourceText);
 
-  const project = new Project({ useInMemoryFileSystem: true });
-  const sf = project.createSourceFile(target.source, sourceText);
+  // real-filesystem parsing — type-directed conversion needs REAL type
+  // resolution: node type definitions (Buffer, node:crypto shapes) live in
+  // the reference repo's node_modules, and in-memory isolation blinds the
+  // checker (verified empirically: Buffer-typed receivers lost every idiom).
+  // The source text still comes from the fingerprinted read — same bytes.
+  const project = new Project({
+    compilerOptions: {
+      target: 99, // ESNext — the reference repos target ES2022+, superset-safe
+      strict: true,
+      skipLibCheck: true,
+      moduleResolution: 99 as never, // NodeNext — matches the reference repos
+    },
+  });
+  // overwrite: import-driven resolution can pull the same real file into
+  // the project as a dependency of a prior target — the fingerprinted bytes
+  // stay the authoritative text either way.
+  const sf = project.createSourceFile(sourcePath, sourceText, { overwrite: true });
   const analysis = analyzeModule(sf);
 
   const coverageSymbols: SymbolCoverage[] = [];
@@ -87,6 +102,20 @@ export function generateTarget(converterRoot: string, target: ConversionTarget):
   const internalNames = new Set(analysis.internalFunctions.map((f) => f.getName() ?? "").filter((n) => n.length > 0));
   const constNames = new Set(analysis.moduleConsts.filter((c) => !c.isExternalEngineBinding).map((c) => c.name));
   const ifaceNames = new Set(analysis.interfaces.map((i) => i.getName()));
+  // §6.5 cross-target resolution — imported converted symbols resolve to
+  // their manifest placement. Self-symbols are excluded: a module's own
+  // exports resolve through the internal channel, never the import one.
+  const selfExports = new Set(analysis.exportedFunctions.map((f) => f.getName() ?? ""));
+  const importedSymbols = new Map<string, string>();
+  for (const [sym, placement] of resolution) {
+    if (!selfExports.has(sym)) importedSymbols.set(sym, placement);
+  }
+  // converted-interface member keysets — object-literal shape resolution.
+  const interfaceMembers = new Map<string, readonly string[]>();
+  for (const iface of analysis.interfaces) {
+    interfaceMembers.set(iface.getName(), iface.getProperties().map((pr) => pr.getName()));
+  }
+  const extras = { importedSymbols, interfaceMembers };
   const ledger = loadLedger(converterRoot);
   const auxTypes: string[] = [];
   const internalMethods: string[] = [];
@@ -102,14 +131,14 @@ export function generateTarget(converterRoot: string, target: ConversionTarget):
           && (s as import("ts-morph").VariableStatement).getDeclarations().some((d) => d.getInitializer()?.getKindName() === "ArrowFunction"));
       if (hasClosures) {
         // T2-closures restructuring — the ratified tokenizer shape.
-        const r = restructureClosures(fn, constNames, internalNames, ifaceNames);
+        const r = restructureClosures(fn, constNames, internalNames, ifaceNames, extras);
         auxTypes.push(r.stateClassText);
         const bodyText = emitStatements(r.outerBody, { indent: "    " }, 2);
         internalMethods.push(`    ${internalSignature(fn)}\n    {\n${bodyText}    }\n`);
         bodyTextScan.push(bodyText, r.stateClassText);
         coverageSymbols.push({ name, status: "converted", detail: "T2-closures restructuring — state-bearing private class" });
       } else {
-        const body = convertFunctionBody(fn, constNames, internalNames, ifaceNames);
+        const body = convertFunctionBody(fn, constNames, internalNames, ifaceNames, extras);
         const bodyText = emitStatements(body, { indent: "    " }, 2);
         internalMethods.push(`    ${internalSignature(fn)}\n    {\n${bodyText}    }\n`);
         bodyTextScan.push(bodyText);
@@ -126,7 +155,12 @@ export function generateTarget(converterRoot: string, target: ConversionTarget):
     const name = fn.getName() ?? "<anonymous>";
     const placement = target.symbols?.[name];
     if (!placement) {
-      coverageSymbols.push({ name, status: "unresolved", detail: "no manifest placement — §6.4 requires the mapping be declared" });
+      const exclusion = target.exclusions?.[name];
+      if (exclusion) {
+        coverageSymbols.push({ name, status: "excluded", detail: exclusion });
+      } else {
+        coverageSymbols.push({ name, status: "unresolved", detail: "no manifest placement — §6.4 requires the mapping be declared" });
+      }
       continue;
     }
     const parameters: { name: string; csType: string; optional: boolean }[] = [];
@@ -177,7 +211,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget):
     let rawBody: string | undefined;
     let unresolvedReason = "body conversion pending";
     try {
-      body = convertFunctionBody(fn, constNames, internalNames, ifaceNames);
+      body = convertFunctionBody(fn, constNames, internalNames, ifaceNames, extras);
       bodyTextScan.push(emitStatements(body, { indent: "    " }, 2));
       coverageSymbols.push({ name, status: "converted" });
     } catch (e) {
@@ -204,6 +238,58 @@ export function generateTarget(converterRoot: string, target: ConversionTarget):
     }
   }
 
+  // error classes — the contract errors convert through the bounded idiom;
+  // deviation is loud in coverage, never approximated.
+  const publicTypes: string[] = [];
+  for (const cls of analysis.classes) {
+    const clsName = cls.getName() ?? "<anon>";
+    if (!cls.isExported()) continue;
+    const clsExclusion = target.exclusions?.[clsName];
+    if (clsExclusion) {
+      coverageSymbols.push({ name: clsName, status: "excluded", detail: clsExclusion });
+      continue;
+    }
+    if (cls.getExtends()?.getText() !== "Error") {
+      coverageSymbols.push({ name: clsName, status: "unresolved", detail: "class outside the error-class idiom and not excluded — a conversion decision is required" });
+      continue;
+    }
+    try {
+      const text = convertErrorClass(cls);
+      publicTypes.push(text);
+      bodyTextScan.push(text);
+      coverageSymbols.push({ name: clsName, status: "converted", detail: "error-class idiom — message byte-exact, this.name dropped by design" });
+    } catch (e) {
+      coverageSymbols.push({ name: clsName, status: "unresolved", detail: `error-class conversion loud: ${(e as Error).message}` });
+    }
+  }
+
+  // exported interfaces — public wire-shape carriers, namespace-level types.
+  // internal (non-exported) interfaces keep the private nested emission.
+  for (const iface of analysis.interfaces) {
+    const iname = iface.getName();
+    if (iface.isExported()) {
+      const text = convertPublicInterface(iface);
+      publicTypes.push(text);
+      coverageSymbols.push({ name: iname, status: "converted", detail: "public wire-shape carrier — mutable-field class" });
+    }
+  }
+
+  // exported consts — deterministic data. Numeric/string literal consts
+  // emit in the class; exotic initializers are loud.
+  for (const c of analysis.moduleConsts) {
+    if (c.isExternalEngineBinding) continue;
+    const constExclusion = target.exclusions?.[c.name];
+    if (constExclusion) {
+      coverageSymbols.push({ name: c.name, status: "excluded", detail: constExclusion });
+      continue;
+    }
+    if (c.initializerKind === "NumericLiteral" || c.initializerKind === "StringLiteral") {
+      coverageSymbols.push({ name: c.name, status: "converted", detail: "deterministic data const" });
+    } else if (!c.isRegex) {
+      coverageSymbols.push({ name: c.name, status: "unresolved", detail: `const initializer kind '${c.initializerKind}' outside the deterministic-data table` });
+    }
+  }
+
   // support-type assembly — deterministic scan of everything emitted: an
   // idiom's support lands exactly when the conversion used it. Dead support
   // code is impossible by construction.
@@ -216,7 +302,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget):
   if (scanText.includes("IntBox")) auxFinal.unshift(INT_BOX_TYPE);
   const helperTypes: string[] = [];
   for (const iface of analysis.interfaces) {
-    if (scanText.includes(iface.getName())) helperTypes.push(convertInterfaceToClass(iface));
+    if (!iface.isExported() && scanText.includes(iface.getName())) helperTypes.push(convertInterfaceToClass(iface));
   }
 
   const csharpText = emitSkeleton({
@@ -230,6 +316,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget):
     engineHelpers,
     internalMethods,
     auxTypes: auxFinal,
+    publicTypes,
   });
 
   const outputPath = path.join(resolveSibling(converterRoot, targetRepoName), target.targetFile);
@@ -246,10 +333,19 @@ export function isFailure(r: GenerationResult | GenerationFailure): r is Generat
 }
 
 export function generateAll(converterRoot: string, manifest: ConversionManifest): { results: GenerationResult[]; failures: GenerationFailure[] } {
+  // §6.5 resolution — TS exported symbol → qualified C# placement, across
+  // every manifest target. Surfaces compose by reference, exactly like the
+  // reference modules do (envelope consumes the already-converted ext-json).
+  const resolution = new Map<string, string>();
+  for (const t of manifest.targets) {
+    for (const [sym, placement] of Object.entries(t.symbols ?? {})) {
+      resolution.set(sym, `global::${t.targetNamespace}.${placement}`);
+    }
+  }
   const results: GenerationResult[] = [];
   const failures: GenerationFailure[] = [];
   for (const target of manifest.targets) {
-    const r = generateTarget(converterRoot, target);
+    const r = generateTarget(converterRoot, target, resolution);
     if (isFailure(r)) failures.push(r);
     else results.push(r);
   }

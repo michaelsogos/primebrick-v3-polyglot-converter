@@ -35,8 +35,14 @@ export interface ConvertedFunction {
   readonly internalMethodText?: string;
 }
 
-function buildCtx(allInternal: ReadonlySet<string>, moduleConsts: ReadonlySet<string>, closureMethods: ReadonlySet<string>, interfaceNames: ReadonlySet<string> = new Set()): ConversionContext {
-  return { internalFunctions: allInternal, moduleConsts, closureMethods, interfaceNames, scopes: [], renameCounters: new Map() };
+/** conversion extras — cross-cutting module knowledge threaded into every ctx. */
+export interface ConversionExtras {
+  readonly importedSymbols?: ReadonlyMap<string, string>;
+  readonly interfaceMembers?: ReadonlyMap<string, readonly string[]>;
+}
+
+function buildCtx(allInternal: ReadonlySet<string>, moduleConsts: ReadonlySet<string>, closureMethods: ReadonlySet<string>, interfaceNames: ReadonlySet<string> = new Set(), extras: ConversionExtras = {}): ConversionContext {
+  return { internalFunctions: allInternal, moduleConsts, closureMethods, interfaceNames, scopes: [], renameCounters: new Map(), ...(extras.importedSymbols ? { importedSymbols: extras.importedSymbols } : {}), ...(extras.interfaceMembers ? { interfaceMembers: extras.interfaceMembers } : {}) };
 }
 
 // ── T2-closures restructuring ───────────────────────────────────────────────
@@ -68,6 +74,7 @@ export function restructureClosures(
   moduleConsts: ReadonlySet<string>,
   allInternal: ReadonlySet<string>,
   interfaceNames: ReadonlySet<string> = new Set(),
+  extras: ConversionExtras = {},
 ): { stateClassText: string; outerBody: readonly CsStmt[] } {
   const body = fn.getBodyOrThrow() as import("ts-morph").Block;
   const stmts = body.getStatements();
@@ -122,7 +129,7 @@ export function restructureClosures(
   }
 
   const closureNames = new Set(closures.map((c) => c.name));
-  const ctx = buildCtx(allInternal, moduleConsts, closureNames, interfaceNames);
+  const ctx = buildCtx(allInternal, moduleConsts, closureNames, interfaceNames, extras);
 
   // state class shape — deterministic layout: fields, ctor, methods, Run.
   const clsName = `${pascal(fn.getName() ?? "State")}State`;
@@ -192,8 +199,9 @@ export function convertFunctionBody(
   moduleConsts: ReadonlySet<string>,
   allInternal: ReadonlySet<string>,
   interfaceNames: ReadonlySet<string> = new Set(),
+  extras: ConversionExtras = {},
 ): readonly CsStmt[] {
-  const ctx = buildCtx(allInternal, moduleConsts, new Set(), interfaceNames);
+  const ctx = buildCtx(allInternal, moduleConsts, new Set(), interfaceNames, extras);
   const body = fn.getBodyOrThrow() as import("ts-morph").Block;
   const { pushScope, popScope } = requireScopes();
   pushScope(ctx, fn.getParameters().map((p) => p.getName()));

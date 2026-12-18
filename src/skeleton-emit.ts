@@ -41,6 +41,8 @@ export interface SkeletonInput {
   readonly internalMethods?: readonly string[] | undefined;
   /** Nested private state/helper classes — verbatim text. */
   readonly auxTypes?: readonly string[] | undefined;
+  /** Public namespace-level types (wire-shape carriers, contract errors) — verbatim. */
+  readonly publicTypes?: readonly string[] | undefined;
 }
 
 function unresolvedBody(symbol: string, reason: string): readonly CsStmt[] {
@@ -69,6 +71,9 @@ export function emitSkeleton(input: SkeletonInput): string {
   // public support types — the value model, verbatim pipeline-owned blocks.
   for (const st of input.supportTypes ?? []) out.push(`${st}\n`);
 
+  // public namespace-level types — wire-shape carriers and contract errors.
+  for (const pt of input.publicTypes ?? []) out.push(`${pt}\n`);
+
   // group members by class placement — v1: single class per file, the first
   // dotted segment shared by every member placement.
   const classes = new Map<string, MemberEmission[]>();
@@ -96,6 +101,12 @@ export function emitSkeleton(input: SkeletonInput): string {
         // numeric module consts — internal machinery narrows to int.
         const value = (c as { readonly literalText?: string }).literalText ?? "0";
         out.push(`    private const int ${constName(c.name)} = ${value};\n`);
+        anyConst = true;
+      } else if (c.initializerKind === "StringLiteral") {
+        // string module consts — compile-time constants (default-param use
+        // is exactly why const-ness matters, never static readonly).
+        const lit = (c as { readonly stringLiteralText?: string }).stringLiteralText ?? "";
+        out.push(`    private const string ${constName(c.name)} = "${lit.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}";\n`);
         anyConst = true;
       }
     }

@@ -11,7 +11,7 @@
  * `unresolved` entry in the machine coverage AND emitted as a loud seam —
  * never silently dropped, never silently approximated.
  */
-import type { SourceFile, FunctionDeclaration, InterfaceDeclaration } from "ts-morph";
+import type { SourceFile, FunctionDeclaration, InterfaceDeclaration, ClassDeclaration } from "ts-morph";
 import { SyntaxKind } from "ts-morph";
 
 // ── the conversion unit model (analysis output) ─────────────────────────────
@@ -20,6 +20,7 @@ export interface ModuleAnalysis {
   readonly exportedFunctions: readonly FunctionDeclaration[];
   readonly internalFunctions: readonly FunctionDeclaration[];
   readonly interfaces: readonly InterfaceDeclaration[];
+  readonly classes: readonly ClassDeclaration[];
   readonly moduleConsts: readonly ModuleConst[];
   readonly imports: readonly ImportInfo[];
 }
@@ -34,28 +35,37 @@ export interface ModuleConst {
   readonly isExternalEngineBinding: boolean;
   /** verbatim literal text for numeric consts — deterministic data emission. */
   readonly literalText?: string | undefined;
+  /** verbatim literal value for string consts — deterministic data emission. */
+  readonly stringLiteralText?: string | undefined;
 }
 
 export interface ImportInfo {
   readonly moduleSpecifier: string;
   readonly isExternalLibrary: boolean;
+  /** Named import symbols — the cross-target resolution input (§6.5). */
+  readonly namedImports: readonly string[];
 }
 
 export function analyzeModule(sf: SourceFile): ModuleAnalysis {
   const exportedFunctions: FunctionDeclaration[] = [];
   const internalFunctions: FunctionDeclaration[] = [];
   const interfaces: InterfaceDeclaration[] = [];
+  const classes: ClassDeclaration[] = [];
   const moduleConsts: ModuleConst[] = [];
   const imports: ImportInfo[] = [];
 
   for (const imp of sf.getImportDeclarations()) {
     const spec = imp.getModuleSpecifierValue();
-    imports.push({ moduleSpecifier: spec, isExternalLibrary: !spec.startsWith(".") });
+    const named = (imp.getNamedImports() ?? []).map((n) => n.getName());
+    const ns = imp.getNamespaceImport();
+    if (ns) named.push(ns.getText());
+    imports.push({ moduleSpecifier: spec, isExternalLibrary: !spec.startsWith("."), namedImports: named });
   }
   for (const fn of sf.getFunctions()) {
     (fn.isExported() ? exportedFunctions : internalFunctions).push(fn);
   }
   for (const iface of sf.getInterfaces()) interfaces.push(iface);
+  for (const cls of sf.getClasses()) classes.push(cls);
   for (const vs of sf.getVariableStatements()) {
     for (const decl of vs.getDeclarations()) {
       const init = decl.getInitializer();
@@ -73,19 +83,28 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
         // to the T3 serializer seam, never to converted logic.
         isExternalEngineBinding: initText.includes("JSON") || initText.includes("JSONBig"),
         literalText: init?.getKind() === SyntaxKind.NumericLiteral ? initText : undefined,
+        stringLiteralText: init?.getKind() === SyntaxKind.StringLiteral
+          ? (init as import("ts-morph").StringLiteral).getLiteralValue() : undefined,
       });
     }
   }
-  return { exportedFunctions, internalFunctions, interfaces, moduleConsts, imports };
+  return { exportedFunctions, internalFunctions, interfaces, classes, moduleConsts, imports };
 }
 
 // ── naming — deterministic, never improvised per call site ──────────────────
 
 /** C# keywords needing verbatim escaping — deterministic, exhaustive. */
 const CS_KEYWORDS = new Set([
-  "unsafe", "params", "ref", "out", "in", "is", "as", "base", "this", "new",
-  "object", "string", "event", "namespace", "using", "static", "void", "checked",
-  "unchecked", "fixed", "lock", "operator", "sizeof", "typeof", "default",
+  "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char",
+  "checked", "class", "const", "continue", "decimal", "default", "delegate",
+  "do", "double", "else", "enum", "event", "explicit", "extern", "false",
+  "finally", "fixed", "float", "for", "foreach", "goto", "if", "implicit",
+  "in", "int", "interface", "internal", "is", "lock", "long", "namespace",
+  "new", "null", "object", "operator", "out", "override", "params", "private",
+  "protected", "public", "readonly", "ref", "return", "sbyte", "sealed",
+  "short", "sizeof", "stackalloc", "static", "string", "struct", "switch",
+  "this", "throw", "true", "try", "typeof", "uint", "ulong", "unchecked",
+  "unsafe", "ushort", "using", "virtual", "void", "volatile", "while",
 ]);
 
 /** identifier escaping — @-verbatim when the TS name collides with a keyword. */
@@ -129,6 +148,22 @@ export function mapType(typeText: string): string | null {
     case "number[]": return "global::System.Collections.Generic.List<double>";
     case "string[]": return "global::System.Collections.Generic.List<string>";
     case "bigint": return "global::System.Numerics.BigInteger";
-    default: return null;
+    case "Buffer": return "byte[]";
+    case "Record<string, string>": return "global::System.Collections.Generic.Dictionary<string, string>";
+    case "Buffer | null": return "byte[]?";
+    default:
+      // type predicates (x is T) are type theater over the wire — the
+      // runtime semantics is a plain boolean test.
+      if (/\w+ is \w+/.test(t)) return "bool";
+      // converted-interface types — the public wire-shape class carries the same name.
+      if (/^[A-Z]\w+$/.test(t)) return t;
+      // single-function types — the resolver/injection port shape.
+      const fnMatch = t.match(/^\((\w+): (\w+)\) => (.+)$/);
+      if (fnMatch) {
+        const pt = mapType(fnMatch[2]!);
+        const rt = mapType(fnMatch[3]!.trim());
+        if (pt && rt) return `global::System.Func<${pt}, ${rt}>`;
+      }
+      return null;
   }
 }

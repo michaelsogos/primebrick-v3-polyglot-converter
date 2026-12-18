@@ -38,6 +38,122 @@
           "name": "hasRawJSON",
           "status": "excluded",
           "detail": "host-engine serialization binding — replaced by the target-platform serializer seam (T3 fragment candidate)"
+        },
+        {
+          "name": "BSLASH",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "QUOTE",
+          "status": "converted",
+          "detail": "deterministic data const"
+        }
+      ]
+    },
+    {
+      "source": "src/nats/message-envelope.ts",
+      "targetFile": "src/PrimeBrick.Sdk/Generated/MessageEnvelope.cs",
+      "symbols": [
+        {
+          "name": "decryptRawPlaintext",
+          "status": "converted"
+        },
+        {
+          "name": "isEnvelope",
+          "status": "converted"
+        },
+        {
+          "name": "sealEnvelope",
+          "status": "converted"
+        },
+        {
+          "name": "openEnvelope",
+          "status": "converted"
+        },
+        {
+          "name": "rewrapEnvelope",
+          "status": "converted"
+        },
+        {
+          "name": "MessageKeyUnknownError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "MessagePlaintextRejectedError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "MessageIntegrityViolationError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "MessageEnvelope",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "OpenedEnvelope",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "ENVELOPE_MARKER",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "IV_BYTES",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "TAG_BYTES",
+          "status": "converted",
+          "detail": "deterministic data const"
+        }
+      ]
+    },
+    {
+      "source": "src/nats/message-key-provider.ts",
+      "targetFile": "src/PrimeBrick.Sdk/Generated/MessageKeyProvider.cs",
+      "symbols": [
+        {
+          "name": "deriveMessageKey",
+          "status": "converted"
+        },
+        {
+          "name": "setMessageKeyProvider",
+          "status": "excluded",
+          "detail": "process-lifetime singleton registry — runtime machinery of the row-27 surface, same deferral"
+        },
+        {
+          "name": "getMessageKeyProvider",
+          "status": "excluded",
+          "detail": "process-lifetime singleton registry — runtime machinery of the row-27 surface, same deferral"
+        },
+        {
+          "name": "MessageKeyProvider",
+          "status": "excluded",
+          "detail": "runtime async machinery (PG reader port, debounce, cache) — its conformance surface is inventory row 27 message-key-provider; conversion deferred there, never silently dropped"
+        },
+        {
+          "name": "MessageKeyMaterial",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "MESSAGE_KEY_PART_A",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "activeMessageKeyProvider",
+          "status": "excluded",
+          "detail": "singleton registry backing field — same row-27 runtime machinery deferral"
         }
       ]
     }

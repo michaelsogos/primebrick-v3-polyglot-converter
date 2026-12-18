@@ -24,6 +24,14 @@ export interface ConversionTarget {
    * targetNamespace. Symbols absent here are unresolved by contract.
    */
   readonly symbols?: Readonly<Record<string, string>>;
+  /**
+   * Declared exclusions — exported symbols intentionally NOT converted in
+   * this target, each with its justification (e.g. runtime machinery whose
+   * conformance surface is a different inventory row). Exclusions are honest
+   * coverage entries — never silent drops: a symbol in neither symbols nor
+   * exclusions is unresolved by contract.
+   */
+  readonly exclusions?: Readonly<Record<string, string>>;
 }
 
 export interface ConversionManifest {
@@ -51,7 +59,7 @@ export function validateManifest(raw: unknown): ManifestValidation {
     errors.push("targets must be an array");
     return { ok: false, errors };
   }
-  const allowedTarget = new Set(["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols"]);
+  const allowedTarget = new Set(["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions"]);
   (raw["targets"] as unknown[]).forEach((t, i) => {
     if (!isRecord(t)) {
       errors.push(`targets[${i}] must be an object`);
