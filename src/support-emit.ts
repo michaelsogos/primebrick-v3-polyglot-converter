@@ -541,6 +541,219 @@ public sealed class ConflictPredicateFrame
     public global::System.Collections.Generic.List<KeyRefFrame> keyRefs = null!;
 }
 `,
+  TableNameOverrideFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ tableName?: string }</c> — mutable fields.</summary>
+public sealed class TableNameOverrideFrame
+{
+    /// <summary>Frame field tableName.</summary>
+    public string? tableName;
+}
+`,
+  TimeoutOverrideFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ timeoutMs?: number }</c> — mutable fields.</summary>
+public sealed class TimeoutOverrideFrame
+{
+    /// <summary>Frame field timeoutMs.</summary>
+    public int? timeoutMs;
+}
+`,
+  AuditActorPageFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ page?: number; page_size?: number; search?: string }</c> — snake_case wire names verbatim (D-CS5), mutable fields.</summary>
+public sealed class AuditActorPageFrame
+{
+    /// <summary>Frame field page.</summary>
+    public int? page;
+    /// <summary>Wire field page_size.</summary>
+    public int? page_size;
+    /// <summary>Frame field search.</summary>
+    public string? search;
+}
+`,
+  ActorFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ actor: string }</c> — mutable fields.</summary>
+public sealed class ActorFrame
+{
+    /// <summary>Frame field actor.</summary>
+    public string actor = null!;
+}
+`,
+  UuidFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ uuid: string }</c> — mutable fields.</summary>
+public sealed class UuidFrame
+{
+    /// <summary>Frame field uuid.</summary>
+    public string uuid = null!;
+}
+`,
+  SeqAllocateSpec: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ sequence_uuid: string; period_key: string; partition_key: string; count: number; step: bigint; start: bigint; actor: string }</c> — snake_case wire names verbatim (D-CS5), mutable fields.</summary>
+public sealed class SeqAllocateSpec
+{
+    /// <summary>Wire field sequence_uuid.</summary>
+    public string sequence_uuid = null!;
+    /// <summary>Wire field period_key.</summary>
+    public string period_key = null!;
+    /// <summary>Wire field partition_key.</summary>
+    public string partition_key = null!;
+    /// <summary>Frame field count.</summary>
+    public int count;
+    /// <summary>Frame field step.</summary>
+    public global::System.Numerics.BigInteger step;
+    /// <summary>Frame field start.</summary>
+    public global::System.Numerics.BigInteger start;
+    /// <summary>Frame field actor.</summary>
+    public string actor = null!;
+}
+`,
+  SeqSetSpec: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ seq: { uuid: string }; next: bigint; sez?: string | null; sez2?: string | null; sez3?: string | null; at?: Date; actor: string }</c> — nested frame member, mutable fields.</summary>
+public sealed class SeqSetSpec
+{
+    /// <summary>Frame field seq — nested uuid frame.</summary>
+    public UuidFrame seq = null!;
+    /// <summary>Frame field next.</summary>
+    public global::System.Numerics.BigInteger next;
+    /// <summary>Frame field sez.</summary>
+    public string? sez;
+    /// <summary>Frame field sez2.</summary>
+    public string? sez2;
+    /// <summary>Frame field sez3.</summary>
+    public string? sez3;
+    /// <summary>Frame field at.</summary>
+    public global::System.DateTimeOffset? at;
+    /// <summary>Frame field actor.</summary>
+    public string actor = null!;
+}
+`,
+  SeqAnalyzeSpec: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ seq: { uuid: string }; table?: string; column?: string; sez?: string | null; sez2?: string | null; sez3?: string | null; at?: Date }</c> — nested frame member, mutable fields.</summary>
+public sealed class SeqAnalyzeSpec
+{
+    /// <summary>Frame field seq — nested uuid frame.</summary>
+    public UuidFrame seq = null!;
+    /// <summary>Frame field table.</summary>
+    public string? table;
+    /// <summary>Frame field column.</summary>
+    public string? column;
+    /// <summary>Frame field sez.</summary>
+    public string? sez;
+    /// <summary>Frame field sez2.</summary>
+    public string? sez2;
+    /// <summary>Frame field sez3.</summary>
+    public string? sez3;
+    /// <summary>Frame field at.</summary>
+    public global::System.DateTimeOffset? at;
+}
+`,
+  SeqReviveSpec: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ actor: string; now?: Date; only_uuid?: string }</c> — snake_case wire names verbatim (D-CS5), mutable fields.</summary>
+public sealed class SeqReviveSpec
+{
+    /// <summary>Frame field actor.</summary>
+    public string actor = null!;
+    /// <summary>Frame field now.</summary>
+    public global::System.DateTimeOffset? now;
+    /// <summary>Wire field only_uuid.</summary>
+    public string? only_uuid;
+}
+`,
+  SeqAxesUpdateSpec: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ uuid: string; version: bigint; every?: string | null; grace?: string | null; expire_at: Date | null; switch_at: Date | null; bumpVersion: boolean; actor: string }</c> — snake_case wire names verbatim (D-CS5), mutable fields.</summary>
+public sealed class SeqAxesUpdateSpec
+{
+    /// <summary>Frame field uuid.</summary>
+    public string uuid = null!;
+    /// <summary>Frame field version.</summary>
+    public global::System.Numerics.BigInteger version;
+    /// <summary>Frame field every — undefined axis untouched, null revive off.</summary>
+    public string? every;
+    /// <summary>Frame field grace — undefined axis untouched, null immediate switch at expire.</summary>
+    public string? grace;
+    /// <summary>Wire field expire_at.</summary>
+    public global::System.DateTimeOffset? expire_at;
+    /// <summary>Wire field switch_at.</summary>
+    public global::System.DateTimeOffset? switch_at;
+    /// <summary>Frame field bumpVersion.</summary>
+    public bool bumpVersion;
+    /// <summary>Frame field actor.</summary>
+    public string actor = null!;
+}
+`,
+  TruncateOptionsFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ restartIdentity?: boolean; cascade?: boolean }</c> — mutable fields.</summary>
+public sealed class TruncateOptionsFrame
+{
+    /// <summary>Frame field restartIdentity.</summary>
+    public bool? restartIdentity;
+    /// <summary>Frame field cascade.</summary>
+    public bool? cascade;
+}
+`,
+  SeqAllocationFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ first: bigint; last: bigint }</c> — mutable fields.</summary>
+public sealed class SeqAllocationFrame
+{
+    /// <summary>Frame field first.</summary>
+    public global::System.Numerics.BigInteger first;
+    /// <summary>Frame field last.</summary>
+    public global::System.Numerics.BigInteger last;
+}
+`,
+  SeqCounterRowFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ counter_uuid: string; period_key: string; partition_key: string; counter: bigint }</c> — snake_case wire names verbatim (D-CS5), mutable fields.</summary>
+public sealed class SeqCounterRowFrame
+{
+    /// <summary>Wire field counter_uuid.</summary>
+    public string counter_uuid = null!;
+    /// <summary>Wire field period_key.</summary>
+    public string period_key = null!;
+    /// <summary>Wire field partition_key.</summary>
+    public string partition_key = null!;
+    /// <summary>Frame field counter.</summary>
+    public global::System.Numerics.BigInteger counter;
+}
+`,
+  SeqReviveResultFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ revived: Array&lt;{ from_uuid: string; to_uuid: string; name: string }&gt;; switched: string[] }</c> — nested frame array, mutable fields.</summary>
+public sealed class SeqReviveResultFrame
+{
+    /// <summary>Frame field revived.</summary>
+    public global::System.Collections.Generic.List<RevivedLinkFrame> revived = null!;
+    /// <summary>Frame field switched.</summary>
+    public global::System.Collections.Generic.List<string> switched = null!;
+}
+`,
+  AuditActorItemFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ value: string; label: string; group: number }</c> — mutable fields.</summary>
+public sealed class AuditActorItemFrame
+{
+    /// <summary>Frame field value.</summary>
+    public string value = null!;
+    /// <summary>Frame field label.</summary>
+    public string label = null!;
+    /// <summary>Frame field group.</summary>
+    public int group;
+}
+`,
+  AuditActorListFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ items: { value: string; label: string; group: number }[]; total: bigint }</c> — nested frame array, mutable fields.</summary>
+public sealed class AuditActorListFrame
+{
+    /// <summary>Frame field items.</summary>
+    public global::System.Collections.Generic.List<AuditActorItemFrame> items = null!;
+    /// <summary>Frame field total.</summary>
+    public global::System.Numerics.BigInteger total;
+}
+`,
+  SeqAnalysisFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ table: string; column: string; in_use: bigint; max_value: bigint | null; suggested_start: bigint; next_proposed: string | null; next_in_use: boolean; conflicts_above: bigint | null; partitions: { partition_key: string; in_use: bigint; max_value: bigint | null }[]; ambiguous: string[] }</c> — snake_case wire names verbatim (D-CS5), nested frame array, mutable fields.</summary>
+public sealed class SeqAnalysisFrame
+{
+    /// <summary>Frame field table.</summary>
+    public string table = null!;
+    /// <summary>Frame field column.</summary>
+    public string column = null!;
+    /// <summary>Wire field in_use.</summary>
+    public global::System.Numerics.BigInteger in_use;
+    /// <summary>Wire field max_value — nullable bigint.</summary>
+    public global::System.Numerics.BigInteger? max_value;
+    /// <summary>Wire field suggested_start.</summary>
+    public global::System.Numerics.BigInteger suggested_start;
+    /// <summary>Wire field next_proposed.</summary>
+    public string? next_proposed;
+    /// <summary>Wire field next_in_use.</summary>
+    public bool next_in_use;
+    /// <summary>Wire field conflicts_above — nullable bigint.</summary>
+    public global::System.Numerics.BigInteger? conflicts_above;
+    /// <summary>Frame field partitions.</summary>
+    public global::System.Collections.Generic.List<SeqPartitionFrame> partitions = null!;
+    /// <summary>Frame field ambiguous.</summary>
+    public global::System.Collections.Generic.List<string> ambiguous = null!;
+}
+`,
   BulkConflictPredicateFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ name: string; sql: string; keys: string[] }</c> — mutable fields, object-literal population.</summary>
 public sealed class BulkConflictPredicateFrame
 {

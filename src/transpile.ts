@@ -153,7 +153,7 @@ export function constName(name: string): string {
  * §6.4 row or a T2 idiom declared in this file.
  */
 export function mapType(typeText: string): string | null {
-  const t = typeText.replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
+  const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
   switch (t) {
     case "string": return "string";
     case "boolean": return "bool";
@@ -189,6 +189,23 @@ export function mapType(typeText: string): string | null {
     case "{ sqlName: string; ref: string }": return "KeyRefFrame";
     case "{ name: string; sql: string; keyRefs: { sqlName: string; ref: string }[] }": return "ConflictPredicateFrame";
     case "{ name: string; sql: string; keys: string[] }": return "BulkConflictPredicateFrame";
+    case "{ tableName?: string }": return "TableNameOverrideFrame";
+    case "{ timeoutMs?: number }": return "TimeoutOverrideFrame";
+    case "{ page?: number; page_size?: number; search?: string }": return "AuditActorPageFrame";
+    case "{ actor: string }": return "ActorFrame";
+    case "{ uuid: string }": return "UuidFrame";
+    case "{ sequence_uuid: string; period_key: string; partition_key: string; count: number; step: bigint; start: bigint; actor: string }": return "SeqAllocateSpec";
+    case "{ seq: { uuid: string }; next: bigint; sez?: string | null; sez2?: string | null; sez3?: string | null; at?: Date; actor: string }": return "SeqSetSpec";
+    case "{ seq: { uuid: string }; table?: string; column?: string; sez?: string | null; sez2?: string | null; sez3?: string | null; at?: Date }": return "SeqAnalyzeSpec";
+    case "{ actor: string; now?: Date; only_uuid?: string }": return "SeqReviveSpec";
+    case "{ uuid: string; version: bigint; every?: string | null; grace?: string | null; expire_at: Date | null; switch_at: Date | null; bumpVersion: boolean; actor: string }": return "SeqAxesUpdateSpec";
+    case "{ restartIdentity?: boolean; cascade?: boolean }": return "TruncateOptionsFrame";
+    case "{ first: bigint; last: bigint }": return "SeqAllocationFrame";
+    case "{ counter_uuid: string; period_key: string; partition_key: string; counter: bigint }": return "SeqCounterRowFrame";
+    case "{ revived: Array<{ from_uuid: string; to_uuid: string; name: string }>; switched: string[] }": return "SeqReviveResultFrame";
+    case "{ items: { value: string; label: string; group: number }[]; total: bigint }": return "AuditActorListFrame";
+    case "{ value: string; label: string; group: number }": return "AuditActorItemFrame";
+    case "{ table: string; column: string; in_use: bigint; max_value: bigint | null; suggested_start: bigint; next_proposed: string | null; next_in_use: boolean; conflicts_above: bigint | null; partitions: { partition_key: string; in_use: bigint; max_value: bigint | null }[]; ambiguous: string[] }": return "SeqAnalysisFrame";
     default:
       // nullable-union — `X | null` over reference types: the nullable
       // reference. multi-unions stay loud, never silently lossy. Function

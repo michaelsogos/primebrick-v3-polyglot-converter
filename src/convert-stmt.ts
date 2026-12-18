@@ -22,7 +22,7 @@ export function typeNodeToCs(typeText: string): string {
   // (`{\n  sqlName: string;\n}`) and the table keys are single-line:
   // without collapsing, multiline annotations never match. Same rule as
   // the public table, never a second normalization regime.
-  const t = typeText.replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
+  const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
   if (t === "string") return "string";
   if (t === "number") return "int"; // T2-numeric-narrowing — internal machinery
   if (t === "boolean") return "bool";
