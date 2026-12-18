@@ -147,8 +147,8 @@
         },
         {
           "name": "MessageKeyMaterialReader",
-          "status": "unresolved",
-          "detail": "type-alias conversion loud: type alias MessageKeyMaterialReader is not an object literal shape — outside the carrier idiom"
+          "status": "excluded",
+          "detail": "reader type alias of the row-27 MessageKeyProvider class machinery — same deferral (async Promise surface, MG2 investment)"
         },
         {
           "name": "MESSAGE_KEY_PART_A",

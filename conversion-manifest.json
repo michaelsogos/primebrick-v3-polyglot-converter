@@ -39,7 +39,8 @@
         "MessageKeyProvider": "runtime async machinery (PG reader port, debounce, cache) \u2014 its conformance surface is inventory row 27 message-key-provider; conversion deferred there, never silently dropped",
         "setMessageKeyProvider": "process-lifetime singleton registry \u2014 runtime machinery of the row-27 surface, same deferral",
         "getMessageKeyProvider": "process-lifetime singleton registry \u2014 runtime machinery of the row-27 surface, same deferral",
-        "activeMessageKeyProvider": "singleton registry backing field \u2014 same row-27 runtime machinery deferral"
+        "activeMessageKeyProvider": "singleton registry backing field \u2014 same row-27 runtime machinery deferral",
+        "MessageKeyMaterialReader": "reader type alias of the row-27 MessageKeyProvider class machinery \u2014 same deferral (async Promise surface, MG2 investment)"
       }
     },
     {
