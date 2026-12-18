@@ -22,6 +22,9 @@ import type { Expression, Node } from "ts-morph";
 import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr } from "./csharp-emit.js";
 import { csIdent, mapType } from "./transpile.js";
+// circular by design — recursive-descent mutual recursion, deferred use only
+// (neither module touches the partner's exports at initialization time).
+import { convertStatements } from "./convert-stmt.js";
 
 export class ConversionUnsupported extends Error {
   readonly construct: string;
@@ -131,7 +134,10 @@ function typeText(node: Node): string {
 
 function isStringTyped(node: Node): boolean {
   const f = node.getType().getFlags();
-  return (f & (ts.TypeFlags.String | ts.TypeFlags.StringLiteral)) !== 0 || typeText(node) === "string";
+  // template-literal types (`${string}-${string}`) ARE strings — the is-a
+  // relationship is exact in the TS type system (StringMapping/TemplateLiteral
+  // flags). uuid-shaped receivers must reach the string idiom table.
+  return (f & (ts.TypeFlags.String | ts.TypeFlags.StringLiteral | ts.TypeFlags.TemplateLiteral)) !== 0 || typeText(node) === "string";
 }
 
 function isNumberTyped(node: Node): boolean {
@@ -210,6 +216,32 @@ function convertStringMethod(recv: CsExpr, name: string, args: readonly Expressi
 }
 
 /**
+ * type-text fallback resolution — for type positions the static table does
+ * not cover: checker-inferred texts arrive import-qualified or undefined-
+ * unioned. Bounded: strip the qualifier noise, then verbatim simple type
+ * references (converted aliases/frames keep their names — missing types
+ * fail at the compile gate, never silently); anything structural is null
+ * (the caller decides loud).
+ */
+function resolveFallback(text: string): string {
+  let t = text.trim().replace(/^import\("[^"]*"\)\./, "").trim();
+  t = t.replace(/\s*\|\s*undefined$/, "").replace(/\s*\|\s*null$/, "").trim();
+  if (/^[A-Za-z_]\w*(<[^;{}]*>)?(\[\])?$/.test(t)) {
+    const arr = t.endsWith("[]");
+    const base = arr ? t.slice(0, -2) : t;
+    const mapped = mapType(base);
+    const resolved = mapped ?? (/^[A-Z]/.test(base) || /^[a-z]\w*$/.test(base) ? base : null);
+    if (resolved === null) throw new ConversionUnsupported(`type fallback '${text.slice(0, 50)}'`, "unresolvable type reference");
+    if (arr) {
+      const elMapped = mapType(base) ?? resolved;
+      return `global::System.Collections.Generic.List<${elMapped}>`;
+    }
+    return resolved;
+  }
+  throw new ConversionUnsupported(`type fallback '${text.slice(0, 50)}'`, "structural/anonymous type outside the frame registry");
+}
+
+/**
  * string-typed argument conversion — a 1-char string literal converts to a
  * char literal when the target overload is char-shaped (indexOf/Contains on
  * string receivers). The .NET overload set makes the semantics identical.
@@ -227,10 +259,44 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
 
   // ── literals ──
   if (kind === SyntaxKind.NumericLiteral) return raw(node.getText());
+  // bigint literals — D-CS13/§6.4 ratified representation: System.Numerics.
+  // BigInteger. Zero/One use the static members; other magnitudes parse
+  // from their decimal digits (compile-time exact, never approximate).
+  if (kind === SyntaxKind.BigIntLiteral) {
+    const text = node.getText();
+    const digits = text.slice(0, -1); // strip the n suffix
+    if (digits === "0") return raw("global::System.Numerics.BigInteger.Zero");
+    if (digits === "1") return raw("global::System.Numerics.BigInteger.One");
+    return raw(`new global::System.Numerics.BigInteger(${digits})`);
+  }
   if (kind === SyntaxKind.StringLiteral) return str((node as import("ts-morph").StringLiteral).getLiteralValue());
   if (kind === SyntaxKind.TrueKeyword) return raw("true");
   if (kind === SyntaxKind.FalseKeyword) return raw("false");
   if (kind === SyntaxKind.NullKeyword) return raw("null");
+
+  // regex literals — /source/flags materialize as Regex instances. Flags:
+  // i→IgnoreCase, m→Multiline, s→Singleline — exact semantic mirrors. g/y
+  // carry JS lastIndex-statefulness with no .NET counterpart — loud, since a
+  // silent drop would be a behavioral lie on reused regex objects. The
+  // pattern escapes into a C# string literal; dialect edge-divergence is
+  // judged empirically by the conformance oracle, never assumed.
+  if (kind === SyntaxKind.RegularExpressionLiteral) {
+    const litText = node.getText();
+    const m = litText.match(/^\/(.*)\/([a-z]*)$/s);
+    if (!m) throw new ConversionUnsupported(`regex literal malformed '${litText.slice(0, 40)}'`, "unparseable literal shape");
+    const source = m[1]!;
+    const flags = m[2] ?? "";
+    for (const f of flags) {
+      if (!"ims".includes(f)) throw new ConversionUnsupported(`regex flag '${f}'`, "g/y statefulness and unicode-mode have no exact .NET mirror — a conversion decision is required");
+    }
+    const escaped = source.replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
+    const optionParts: string[] = [];
+    if (flags.includes("i")) optionParts.push("global::System.Text.RegularExpressions.RegexOptions.IgnoreCase");
+    if (flags.includes("m")) optionParts.push("global::System.Text.RegularExpressions.RegexOptions.Multiline");
+    if (flags.includes("s")) optionParts.push("global::System.Text.RegularExpressions.RegexOptions.Singleline");
+    const optArg = optionParts.length > 0 ? `, ${optionParts.join(" | ")}` : "";
+    return raw(`new global::System.Text.RegularExpressions.Regex("${escaped}"${optArg})`);
+  }
 
   // ── template strings → interpolated strings ──
   if (kind === SyntaxKind.TemplateExpression) {
@@ -635,6 +701,39 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         return convertStringMethod(convertExpr(recvNode, ctx), methodName, args, ctx);
       }
 
+      // string.split(regex-literal) — .NET Regex.Split mirrors the JS
+      // semantics including capture-group inclusion (both keep captures in
+      // the output — aligned, unlike most of the regex surface). The array
+      // materializes into the List mirror like every array conversion.
+      if (methodName === "split" && isStringTyped(recvNode)) {
+        const patArg = args[0];
+        if (patArg?.getKind() === SyntaxKind.RegularExpressionLiteral) {
+          const regexExpr = convertExpr(patArg, ctx);
+          const recv = convertExpr(recvNode, ctx);
+          const splitCall = call(member(regexExpr, "Split"), [recv]);
+          return { kind: "new", typeName: "global::System.Collections.Generic.List<string>", args: [splitCall] };
+        }
+        // string-literal separator — .NET string.Split with the char/string
+        // overloads; single-char separators prefer the char overload.
+        if (patArg?.getKind() === SyntaxKind.StringLiteral) {
+          const v = (patArg as import("ts-morph").StringLiteral).getLiteralValue();
+          const recv = convertExpr(recvNode, ctx);
+          const sep: CsExpr = v.length === 1 ? { kind: "charlit", value: v } : str(v);
+          const splitCall = call(member(recv, "Split"), [sep]);
+          return { kind: "new", typeName: "global::System.Collections.Generic.List<string>", args: [splitCall] };
+        }
+        throw new ConversionUnsupported("split(non-literal)", "separator outside the bounded table");
+      }
+
+      // Date.toISOString() — wire-contract format: JS renders the instant in
+      // UTC with millisecond precision and the Z suffix, always. The mirror
+      // normalizes to universal time first — the rendering is byte-exact.
+      if (methodName === "toISOString" && recvNode.getType().getText() === "Date") {
+        const recv = convertExpr(recvNode, ctx);
+        const utc = call(member(recv, "ToUniversalTime"), []);
+        return call(member(utc, "ToString"), [str("yyyy-MM-dd'T'HH:mm:ss.fff'Z'"), member(ident("global::System.Globalization.CultureInfo"), "InvariantCulture")]);
+      }
+
       // string.replace(regex-literal/g, x) — bounded exact mirror: a regex
       // whose source is metachar-free with the global flag IS a replace-all
       // string operation, and .NET Replace replaces all by default. The
@@ -647,10 +746,35 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           const m = litText.match(/^\/(.*)\/([a-z]*)$/);
           const source = m?.[1] ?? "";
           const flags = m?.[2] ?? "";
-          if (flags === "g" && source.length > 0 && !/[\^$.|?*+()\[\]{}\\]/.test(source)) {
-            return call(member(convertExpr(recvNode, ctx), "Replace"), [str(source), convertExpr(args[1]!, ctx)]);
+          const repNode = args[1]!;
+          // replacement-dollar audit: JS and .NET share $& $$ $n $' $` —
+          // named groups diverge ($<name> vs ${name}) and are loud here.
+          const repText = repNode.getKind() === SyntaxKind.StringLiteral ? (repNode as import("ts-morph").StringLiteral).getLiteralValue() : null;
+          if (repText !== null && repText.includes("$<")) {
+            throw new ConversionUnsupported("replace replacement with $<name>", "named-group substitution syntax diverges JS/.NET — a conversion decision is required");
           }
-          throw new ConversionUnsupported(`replace(${litText}, ...)`, "only metachar-free global regex literals mirror to Replace — anything else is a conversion decision");
+          if (flags === "g" && source.length > 0 && !/[\^$.|?*+()\[\]{}\\]/.test(source)) {
+            return call(member(convertExpr(recvNode, ctx), "Replace"), [str(source), convertExpr(repNode, ctx)]);
+          }
+          // genuine regex semantics — the literal materializes as a Regex
+          // instance. g is OPERATION-level here (all vs first), never a
+          // property of the regex object: it strips before materialization,
+          // so the statefulness loudness does not apply. g → Replace(input,
+          // replacement) replaces all (exact); no-g is FIRST-occurrence in
+          // JS — the count-1 overload is the exact mirror.
+          const nonGFlags = flags.replace(/g/g, "");
+          const escapedSrc = source.replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
+          const optParts: string[] = [];
+          if (nonGFlags.includes("i")) optParts.push("global::System.Text.RegularExpressions.RegexOptions.IgnoreCase");
+          if (nonGFlags.includes("m")) optParts.push("global::System.Text.RegularExpressions.RegexOptions.Multiline");
+          if (nonGFlags.includes("s")) optParts.push("global::System.Text.RegularExpressions.RegexOptions.Singleline");
+          const optSuffix = optParts.length > 0 ? `, ${optParts.join(" | ")}` : "";
+          const regexExpr = raw(`new global::System.Text.RegularExpressions.Regex("${escapedSrc}"${optSuffix})`);
+          const recv = convertExpr(recvNode, ctx);
+          if (flags.includes("g")) {
+            return call(member(regexExpr, "Replace"), [recv, convertExpr(repNode, ctx)]);
+          }
+          return call(member(regexExpr, "Replace"), [recv, convertExpr(repNode, ctx), raw("1")]);
         }
         throw new ConversionUnsupported("replace(string-pattern, ...)", "JS first-occurrence string replace has no .NET mirror — a conversion decision is required");
       }
@@ -799,12 +923,27 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // API surface semantics. Type arguments map recursive; missing/exotic
     // instantiation is loud, never object-ish approximation.
     if (typeText2 === "Map") {
-      const typeArgs = ne.getTypeArguments().map((ta) => ta.getText());
+      let typeArgs = ne.getTypeArguments().map((ta) => ta.getText());
+      if (typeArgs.length === 0) {
+        // uninstantiated — the checker knows the contextual instantiation
+        // (`x.get(k) ?? new Map()` unifies through the coalescing). Extract
+        // the type arguments from the inferred type text, never guess.
+        const inferred = ne.getType().getText();
+        const m = /^Map<(.+),\s*(.+)>$/.exec(inferred);
+        if (!m) throw new ConversionUnsupported("new Map without type arguments", `contextual inference failed — inferred '${inferred.slice(0, 60)}'`);
+        typeArgs = [m[1]!, m[2]!];
+      }
       if (typeArgs.length !== 2) throw new ConversionUnsupported("new Map without type arguments", "the dictionary mirror requires the explicit instantiation");
-      const k = mapType(typeArgs[0]!);
-      const v = mapType(typeArgs[1]!);
-      if (k === null || v === null) throw new ConversionUnsupported(`new Map<${typeArgs.join(", ")}>`, "type arguments outside the mapping — a conversion decision is required");
+      const k = mapType(typeArgs[0]!) ?? resolveFallback(typeArgs[0]!);
+      const v = mapType(typeArgs[1]!) ?? resolveFallback(typeArgs[1]!);
       return { kind: "new", typeName: `global::System.Collections.Generic.Dictionary<${k}, ${v}>`, args };
+    }
+    // new Date() — zero-argument construction is the current instant; the
+    // ratified mirror (type-mapping shell precedent) is DateTimeOffset.UtcNow.
+    // Arguments (epoch-ms / string parsing) are conversion decisions — loud.
+    if (typeText2 === "Date") {
+      if (args.length === 0) return raw("global::System.DateTimeOffset.UtcNow");
+      throw new ConversionUnsupported("new Date(args)", "epoch/string construction is a conversion decision — zero-arg (now) only in the table");
     }
     // bare Error — the reference's internal invariant violations (never
     // contract errors, never wire-visible). The honest mirror is the base
@@ -828,11 +967,20 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
   if (kind === SyntaxKind.ArrowFunction || kind === SyntaxKind.FunctionExpression) {
     const arrow = node as import("ts-morph").ArrowFunction;
     const arrowBody = arrow.getBody();
+    const params = arrow.getParameters().map((pp) => pp.getName());
     if (arrowBody.getKind() !== SyntaxKind.Block) {
-      const params = arrow.getParameters().map((pp) => csIdent(pp.getName()));
-      return { kind: "lambda", parameters: params, body: convertExpr(arrowBody as Expression, ctx) };
+      return { kind: "lambda", parameters: params.map((p) => csIdent(p)), body: convertExpr(arrowBody as Expression, ctx) };
     }
-    throw new ConversionUnsupported("block-bodied closure in expression position", "expression-bodied arrows convert as lambdas; block bodies belong to the restructuring idiom");
+    // block-bodied — C# lambdas carry statement bodies natively, so the
+    // mirror is structural: parameters scope over the body through the
+    // standard machinery (rename resolution handles collisions), statements
+    // convert recursive via the circular-deferred import (recursive-descent
+    // pattern — convert-stmt imports this module symmetrically; both use the
+    // partner's exports strictly inside function bodies, never at init).
+    pushScope(ctx, params);
+    const stmts = convertStatements((arrowBody as import("ts-morph").Block).getStatements(), ctx);
+    popScope(ctx);
+    return { kind: "lambda", parameters: params.map((p) => csIdent(p)), bodyStmts: stmts };
   }
 
   // ── await — the exact mirror: C# await is the same construct over Task.

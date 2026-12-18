@@ -240,14 +240,54 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
       // entries unwrap: Object.entries(x) → x — pairs enumerate directly.
       const isEntriesCall = exprNode.getKind() === SyntaxKind.CallExpression
         && (exprNode as import("ts-morph").CallExpression).getExpression().getText() === "Object.entries";
-      if (!isEntriesCall) throw new ConversionUnsupported("for-of pair destructuring outside Object.entries", "the mirror requires dictionary pair enumeration");
-      const inner = (exprNode as import("ts-morph").CallExpression).getArguments()[0]!;
-      const names = elements.map((e) => csIdent(e.getText()));
-      return [{
-        kind: "foreach", typeName: "var", name: `(${names[0]}, ${names[1]})`,
-        iterable: convertExpr(inner, ctx),
-        body: convertBody(fo.getStatement(), ctx),
-      }];
+      if (isEntriesCall) {
+        const inner = (exprNode as import("ts-morph").CallExpression).getArguments()[0]!;
+        const names = elements.map((e) => csIdent(e.getText()));
+        return [{
+          kind: "foreach", typeName: "var", name: `(${names[0]}, ${names[1]})`,
+          iterable: convertExpr(inner, ctx),
+          body: convertBody(fo.getStatement(), ctx),
+        }];
+      }
+      // array.entries() — JS yields [index, element] pairs. The exact mirror
+      // is the indexed loop: same order, same index semantics, no lazy
+      // enumeration theater. The element binding prepends inside the body.
+      const isArrayEntries = exprNode.getKind() === SyntaxKind.CallExpression
+        && (exprNode as import("ts-morph").CallExpression).getExpression().getKind() === SyntaxKind.PropertyAccessExpression
+        && ((exprNode as import("ts-morph").CallExpression).getExpression() as import("ts-morph").PropertyAccessExpression).getName() === "entries"
+        && (((exprNode as import("ts-morph").CallExpression).getExpression() as import("ts-morph").PropertyAccessExpression).getExpression().getType().getText().endsWith("[]")
+          || ((exprNode as import("ts-morph").CallExpression).getExpression() as import("ts-morph").PropertyAccessExpression).getExpression().getType().getText().startsWith("Array<")
+          || ((exprNode as import("ts-morph").CallExpression).getExpression() as import("ts-morph").PropertyAccessExpression).getExpression().getType().getText().startsWith("readonly "));
+      if (isArrayEntries) {
+        const arrExpr = ((exprNode as import("ts-morph").CallExpression).getExpression() as import("ts-morph").PropertyAccessExpression).getExpression();
+        const idxName = csIdent(elements[0]!.getText());
+        const elemName = csIdent(elements[1]!.getText());
+        const arrCs = convertExpr(arrExpr, ctx);
+        const elemInit: import("./csharp-emit.js").CsStmt = {
+          kind: "decl", typeName: "var", name: elemName,
+          init: { kind: "index", obj: arrCs, index: { kind: "ident", name: idxName } },
+        };
+        return [{
+          kind: "for",
+          init: [{ kind: "decl", typeName: "var", name: idxName, init: { kind: "raw", text: "0" } }],
+          cond: { kind: "bin", op: "<", left: { kind: "ident", name: idxName }, right: { kind: "member", obj: arrCs, name: "Count" } },
+          inc: [{ kind: "un", op: "++", operand: { kind: "ident", name: idxName }, postfix: true }],
+          body: [elemInit, ...convertBody(fo.getStatement(), ctx)],
+        }];
+      }
+      // Map-typed iteration — TS Map iteration yields [key, value] pairs in
+      // insertion order; the Dictionary mirror enumerates KeyValuePair which
+      // deconstructs in the foreach head. Same shape as Object.entries.
+      const iterType = exprNode.getType().getText();
+      if (iterType.startsWith("Map<") || iterType.startsWith("ReadonlyMap<")) {
+        const names = elements.map((e) => csIdent(e.getText()));
+        return [{
+          kind: "foreach", typeName: "var", name: `(${names[0]}, ${names[1]})`,
+          iterable: convertExpr(exprNode, ctx),
+          body: convertBody(fo.getStatement(), ctx),
+        }];
+      }
+      throw new ConversionUnsupported("for-of pair destructuring outside Object.entries/Map/array.entries", `the mirror requires pair enumeration — receiver type '${iterType.slice(0, 50)}'`);
     }
     return [{
       kind: "foreach", typeName: "var", name: csIdent(decl.getName()),
@@ -270,18 +310,37 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
   if (kind === SyntaxKind.BreakStatement) return [{ kind: "break" }];
   if (kind === SyntaxKind.ContinueStatement) return [{ kind: "continue" }];
 
-  // try/catch — bare-catch idiom only: the reference uses catch purely as
-  // failure-domain mapping (crypto auth failure → contract exception), never
-  // inspecting the caught value. A binding would be a conversion decision.
+  // try/catch/finally — the structural mirror is exact: C# has the same
+  // three-clause construct. A catch binding converts to Exception-typed —
+  // in .NET only exceptions propagate through catch, so the binding type IS
+  // the honest mirror (JS throwability of non-Error values has no .NET
+  // counterpart — the reference never throws non-errors, contract errors
+  // already mirror as Exceptions).
   if (kind === SyntaxKind.TryStatement) {
     const tr = node as import("ts-morph").TryStatement;
     const catchClause = tr.getCatchClause();
-    if (!catchClause) throw new ConversionUnsupported("try/finally", "the idiom covers try/catch — finally is a conversion decision");
-    if (catchClause.getVariableDeclaration()) throw new ConversionUnsupported("catch with binding", "the idiom covers bare catch — binding inspection is a conversion decision");
+    const finallyBlock = tr.getFinallyBlock();
+    if (!catchClause && !finallyBlock) throw new ConversionUnsupported("bare try", "try without catch/finally is not a construct");
+    const binding = catchClause?.getVariableDeclaration();
+    let catchVar: string | undefined;
+    let catchStmts: readonly import("./csharp-emit.js").CsStmt[] | undefined;
+    if (catchClause) {
+      // the binding scopes over the catch block — the standard scope
+      // machinery handles collisions (rename resolution is automatic).
+      const names = binding ? [binding.getName()] : [];
+      pushScope(ctx, names);
+      // the head name is the rename resolution at push time — collisions
+      // rename consistently between head and body references.
+      if (binding) catchVar = csIdent(resolveIdent(ctx, binding.getName()));
+      catchStmts = convertStatements(catchClause.getBlock().getStatements(), ctx);
+      popScope(ctx);
+    }
     return [{
       kind: "try",
       body: convertStatements(tr.getTryBlock().getStatements(), ctx),
-      catchBody: convertStatements(catchClause.getBlock().getStatements(), ctx),
+      ...(catchStmts !== undefined ? { catchBody: catchStmts } : {}),
+      ...(catchVar !== undefined ? { catchVar } : {}),
+      ...(finallyBlock ? { finallyBody: convertStatements(finallyBlock.getStatements(), ctx) } : {}),
     }];
   }
 

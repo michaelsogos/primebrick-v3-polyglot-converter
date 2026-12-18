@@ -32,7 +32,7 @@ export type CsExpr =
   | { readonly kind: "listinit"; readonly items: readonly CsExpr[] } // [a, b] collection expression
   | { readonly kind: "objinit"; readonly typeName: string; readonly entries: readonly (readonly [string, CsExpr])[] } // new T { Key = v }
   | { readonly kind: "extobjinit"; readonly entries: readonly (readonly [string, CsExpr])[] } // new ExtJsonObject { ["k"] = v } — tree materialization
-  | { readonly kind: "lambda"; readonly parameters: readonly string[]; readonly body: CsExpr }
+  | { readonly kind: "lambda"; readonly parameters: readonly string[]; readonly body?: CsExpr; readonly bodyStmts?: readonly CsStmt[] }
   | { readonly kind: "spread"; readonly operand: CsExpr } // `.. x` inside collection expressions — the C# 12 exact mirror of TS spread
   | { readonly kind: "await"; readonly operand: CsExpr }; // await x — the exact mirror over Task
 
@@ -140,7 +140,16 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
     case "await": text = `await ${emitExpr(e.operand, 13)}`; break;
     case "lambda": {
       const ps = e.parameters.length === 1 ? e.parameters[0]! : `(${e.parameters.join(", ")})`;
-      text = `${ps} => ${emitExpr(e.body)}`;
+      if (e.bodyStmts !== undefined) {
+        // block-bodied — C# lambdas carry statement bodies natively. The
+        // emission inlines whitespace-insensitively (deterministic transform:
+        // newline+indent runs collapse to single spaces) — valid C# everywhere
+        // an expression lambda is legal.
+        const inline = emitStatements(e.bodyStmts, { indent: "  " }, 0).replace(/\n[ \t]*/g, " ").trim();
+        text = `${ps} => { ${inline}}`;
+      } else {
+        text = `${ps} => ${emitExpr(e.body!)}`;
+      }
       break;
     }
   }
@@ -158,7 +167,7 @@ export type CsStmt =
   | { readonly kind: "throw"; readonly expr: CsExpr }
   | { readonly kind: "break" }
   | { readonly kind: "continue" }
-  | { readonly kind: "try"; readonly body: readonly CsStmt[]; readonly catchBody: readonly CsStmt[] }
+  | { readonly kind: "try"; readonly body: readonly CsStmt[]; readonly catchBody?: readonly CsStmt[]; readonly catchVar?: string; readonly finallyBody?: readonly CsStmt[] }
   | { readonly kind: "block"; readonly body: readonly CsStmt[] };
 
 export interface EmitOptions {
@@ -218,7 +227,13 @@ function emitStatement(s: CsStmt, opt: EmitOptions, level: number, pad: string):
     case "throw": return `${pad}throw ${emitExpr(s.expr)};\n`;
     case "break": return `${pad}break;\n`;
     case "continue": return `${pad}continue;\n`;
-    case "try": return `${pad}try\n${pad}{\n${inner(s.body)}${pad}}\n${pad}catch\n${pad}{\n${inner(s.catchBody)}${pad}}\n`;
+    case "try": {
+      const catchPart = s.catchBody !== undefined
+        ? `\n${pad}${s.catchVar !== undefined ? `catch (global::System.Exception ${s.catchVar})` : "catch"}\n${pad}{\n${inner(s.catchBody)}${pad}}`
+        : "";
+      const fin = s.finallyBody !== undefined ? `\n${pad}finally\n${pad}{\n${inner(s.finallyBody)}${pad}}` : "";
+      return `${pad}try\n${pad}{\n${inner(s.body)}${pad}}${catchPart}${fin}\n`;
+    }
     case "block": return `${pad}{\n${inner(s.body)}${pad}}\n`;
   }
 }
