@@ -501,7 +501,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // starting with '{' — specific-before-generic ordering.
     const objTypeText = objNode.getType().getText();
     if (objTypeText.includes("i:") && objTypeText.startsWith("{")) {
-      return member(convertExpr(objNode, ctx), propName[0]!.toUpperCase() + propName.slice(1));
+      return member(convertExpr(objNode, ctx), propName); // verbatim — the box mirrors the TS frame member names
     }
 
     // carrier member access — every type shape that converts to a named
@@ -521,9 +521,11 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         (carrierMapped !== null && /^[A-Z]\w*$/.test(carrierMapped))
         || ctx.interfaceNames.has(normalized) || ctx.interfaceNames.has(simple);
       if (isCarrier) {
-        const pascal = propName[0]!.toUpperCase() + propName.slice(1);
+        // verbatim member names — D-CS5 'niente rename/DTO' applied to
+        // carrier fields: conversion never renames structure. (Methods keep
+        // the ratified PascalCase idiomatic surface; data members never.)
         const accessKind = pa.hasQuestionDotToken() ? "condmember" : "member";
-        return { kind: accessKind, obj: convertExpr(objNode, ctx), name: pascal } as CsExpr;
+        return { kind: accessKind, obj: convertExpr(objNode, ctx), name: propName } as CsExpr;
       }
     }
 

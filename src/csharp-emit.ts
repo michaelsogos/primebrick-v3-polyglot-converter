@@ -9,6 +9,13 @@
  * rules alone, never dropped "because they look redundant".
  */
 
+import { CS_KEYWORDS } from "./transpile.js";
+
+/** member-position identifier emission — keywords escape verbatim with @ (the identifier IS the same; @ is the escape mechanism, never a rename). */
+function csMember(name: string): string {
+  return CS_KEYWORDS.has(name) ? `@${name}` : name;
+}
+
 export type CsExpr =
   | { readonly kind: "raw"; readonly text: string } // transform-owned verbatim emission (literals already in C# form)
   | { readonly kind: "str"; readonly value: string } // emitter-escaped string literal
@@ -104,8 +111,8 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
         .join("");
       return `$"${body}"`;
     }
-    case "member": text = `${emitExpr(e.obj, 14)}.${e.name}`; break;
-    case "condmember": text = `${emitExpr(e.obj, 14)}?.${e.name}`; break;
+    case "member": text = `${emitExpr(e.obj, 14)}.${csMember(e.name)}`; break;
+    case "condmember": text = `${emitExpr(e.obj, 14)}?.${csMember(e.name)}`; break;
     case "index": text = `${emitExpr(e.obj, 14)}[${emitExpr(e.index)}]`; break;
     case "call": text = `${emitExpr(e.target, 14)}(${e.args.map((a) => emitExpr(a)).join(", ")})`; break;
     case "new": text = `new ${e.typeName}(${e.args.map((a) => emitExpr(a)).join(", ")})`; break;
@@ -128,7 +135,7 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
     case "cast": text = `(${e.typeName})${emitExpr(e.expr, 13)}`; break;
     case "listinit": text = `[${e.items.map((i) => emitExpr(i)).join(", ")}]`; break;
     case "objinit": {
-      const body = e.entries.map(([k, v]) => `${k[0]!.toUpperCase()}${k.slice(1)} = ${emitExpr(v)}`).join(", ");
+      const body = e.entries.map(([k, v]) => `${csMember(k)} = ${emitExpr(v)}`).join(", ");
       text = `new ${e.typeName} { ${body} }`;
       break;
     }

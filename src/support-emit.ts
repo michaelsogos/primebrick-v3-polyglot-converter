@@ -126,7 +126,7 @@ export const ENGINE_HELPERS = `    private static object? __MaterializeNative(st
 /** the mutation-box idiom support — { i: number } counters (private). */
 export const INT_BOX_TYPE = `    private sealed class IntBox
     {
-        public int I;
+        public int i; // verbatim member — the mutation box mirrors a TS { i } frame, never renames
     }
 `;
 
@@ -143,10 +143,10 @@ export function convertInterfaceToClass(iface: InterfaceDeclaration): string {
   lines.push(`    private sealed class ${iface.getName()}\n    {\n`);
   for (const prop of iface.getProperties()) {
     const name = prop.getName();
-    const fieldName = name[0]!.toUpperCase() + name.slice(1);
+    const fieldName = name; // verbatim — D-CS5 niente rename: carrier data members never rename
     const typeText = prop.getTypeNode()?.getText() ?? "unknown";
     const optional = prop.hasQuestionToken();
-    lines.push(`        public ${mapInterfaceMemberType(typeText, optional)} ${fieldName}${fieldName === "St" || typeText.includes("|") ? " = \"\";" : ";"}\n`);
+    lines.push(`        public ${mapInterfaceMemberType(typeText, optional)} ${fieldName}${fieldName === "st" || typeText.includes("|") ? " = \"\";" : ";"}\n`);
   }
   lines.push(`    }\n`);
   return lines.join("");
@@ -195,7 +195,7 @@ export function convertPublicInterface(iface: InterfaceDeclaration): string {
   lines.push(`public sealed class ${iface.getName()}\n{\n`);
   for (const prop of iface.getProperties()) {
     const name = prop.getName();
-    const fieldName = name[0]!.toUpperCase() + name.slice(1);
+    const fieldName = name; // verbatim — D-CS5 niente rename: carrier data members never rename
     const typeText = prop.getTypeNode()?.getText() ?? "unknown";
     const optional = prop.hasQuestionToken();
     const mapped = mapPublicMemberType(typeText, optional);
@@ -318,12 +318,12 @@ export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): str
   lines.push(`public sealed class ${name} : global::System.Exception`);
   lines.push("{");
   for (const f of readonlyFields) {
-    const fieldName = f.name[0]!.toUpperCase() + f.name.slice(1);
+    const fieldName = f.name; // verbatim — contract-error fields never rename
     lines.push(`    /// <summary>The stable machine-readable failure code.</summary>`);
     lines.push(`    public ${f.csType} ${fieldName} { get; } = "${f.initText.replace(/"/g, '\\"')}";`);
   }
   for (const pp of assignments) {
-    const propName = pp.name[0]!.toUpperCase() + pp.name.slice(1);
+    const propName = pp.name; // verbatim — contract-error details never rename
     lines.push(`    /// <summary>Structured details carried by the violation.</summary>`);
     lines.push(`    public ${pp.csType} ${propName} { get; }`);
   }
@@ -334,8 +334,8 @@ export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): str
     lines.push(`    public ${name}(${paramList}) : base(${messageExpr})`);
     lines.push("    {");
     for (const pp of assignments) {
-      const propName = pp.name[0]!.toUpperCase() + pp.name.slice(1);
-      lines.push(`        ${propName} = ${pp.name};`);
+      const propName = pp.name; // verbatim — contract-error details never rename
+      lines.push(`        this.${propName} = ${pp.name};`);
     }
     lines.push("    }");
   }
@@ -418,70 +418,142 @@ export const FRAME_CARRIERS: Record<string, string> = {
 public sealed class EntitySchemaMeta
 {
     /// <summary>Wire field tableSchema.</summary>
-    public string? TableSchema;
+    public string? tableSchema;
     /// <summary>Wire field tableName.</summary>
-    public string? TableName;
+    public string? tableName;
 }
 `,
   SchemaDomainViolationDetails: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ entity?: string; schema?: string; allowed?: string[] }</c> — mutable fields, object-literal population.</summary>
 public sealed class SchemaDomainViolationDetails
 {
     /// <summary>Wire field entity.</summary>
-    public string? Entity;
+    public string? entity;
     /// <summary>Wire field schema.</summary>
-    public string? Schema;
+    public string? schema;
     /// <summary>Wire field allowed.</summary>
-    public global::System.Collections.Generic.List<string>? Allowed;
+    public global::System.Collections.Generic.List<string>? allowed;
 }
 `,
   SqlColumnRef: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ sqlName: string; propertyKey: string }</c> — mutable fields, object-literal population.</summary>
 public sealed class SqlColumnRef
 {
     /// <summary>Wire field sqlName.</summary>
-    public string SqlName = null!;
+    public string sqlName = null!;
     /// <summary>Wire field propertyKey.</summary>
-    public string PropertyKey = null!;
+    public string propertyKey = null!;
 }
 `,
   SqlLiteralPair: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ sqlName: string; value: string | null }</c> — mutable fields, object-literal population.</summary>
 public sealed class SqlLiteralPair
 {
     /// <summary>Wire field sqlName.</summary>
-    public string SqlName = null!;
+    public string sqlName = null!;
     /// <summary>Wire field value.</summary>
-    public string? Value;
+    public string? value;
 }
 `,
   ReturningClauseFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ clause: string; visibleKeys: string[]; rowKeyToSqlName: Map&lt;string, string&gt; }</c> — mutable fields, object-literal population.</summary>
 public sealed class ReturningClauseFrame
 {
     /// <summary>Wire field clause.</summary>
-    public string Clause = null!;
+    public string clause = null!;
     /// <summary>Wire field visibleKeys.</summary>
-    public global::System.Collections.Generic.List<string> VisibleKeys = null!;
+    public global::System.Collections.Generic.List<string> visibleKeys = null!;
     /// <summary>Wire field rowKeyToSqlName.</summary>
-    public global::System.Collections.Generic.Dictionary<string, string> RowKeyToSqlName = null!;
+    public global::System.Collections.Generic.Dictionary<string, string> rowKeyToSqlName = null!;
 }
 `,
   ReturningRowFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ visibleKeys: string[]; rowKeyToSqlName: Map&lt;string, string&gt; }</c> — mutable fields, object-literal population.</summary>
 public sealed class ReturningRowFrame
 {
     /// <summary>Wire field visibleKeys.</summary>
-    public global::System.Collections.Generic.List<string> VisibleKeys = null!;
+    public global::System.Collections.Generic.List<string> visibleKeys = null!;
     /// <summary>Wire field rowKeyToSqlName.</summary>
-    public global::System.Collections.Generic.Dictionary<string, string> RowKeyToSqlName = null!;
+    public global::System.Collections.Generic.Dictionary<string, string> rowKeyToSqlName = null!;
 }
 `,
   VersionExtractionFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ expectedVersion: bigint; remainingPayload: Record&lt;string, unknown&gt; }</c> — mutable fields, object-literal population.</summary>
 public sealed class VersionExtractionFrame
 {
     /// <summary>Wire field expectedVersion.</summary>
-    public global::System.Numerics.BigInteger ExpectedVersion;
+    public global::System.Numerics.BigInteger expectedVersion;
     /// <summary>Wire field remainingPayload.</summary>
-    public global::System.Collections.Generic.Dictionary<string, object?> RemainingPayload = null!;
+    public global::System.Collections.Generic.Dictionary<string, object?> remainingPayload = null!;
+}
+`,
+  SeqGroupFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ dir: SequenceDirective | null; idxs: number[] }</c> — mutable fields, object-literal population.</summary>
+public sealed class SeqGroupFrame
+{
+    /// <summary>Frame field dir — SequenceDirective is dependency-web, resolves when the web converts.</summary>
+    public SequenceDirective? dir;
+    /// <summary>Frame field idxs.</summary>
+    public global::System.Collections.Generic.List<int> idxs = null!;
+}
+`,
+  SeqPartitionFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ partition_key: string; in_use: bigint; max_value: bigint | null }</c> — snake_case wire names verbatim (D-CS5), mutable fields.</summary>
+public sealed class SeqPartitionFrame
+{
+    /// <summary>Wire field partition_key.</summary>
+    public string partition_key = null!;
+    /// <summary>Wire field in_use.</summary>
+    public global::System.Numerics.BigInteger in_use;
+    /// <summary>Wire field max_value — nullable bigint.</summary>
+    public global::System.Numerics.BigInteger? max_value;
+}
+`,
+  RevivedLinkFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ from_uuid: string; to_uuid: string; name: string }</c> — snake_case wire names verbatim (D-CS5), mutable fields.</summary>
+public sealed class RevivedLinkFrame
+{
+    /// <summary>Wire field from_uuid.</summary>
+    public string from_uuid = null!;
+    /// <summary>Wire field to_uuid.</summary>
+    public string to_uuid = null!;
+    /// <summary>Wire field name.</summary>
+    public string name = null!;
+}
+`,
+  EqualityLiteralFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ sqlName: string; literalSql: string }</c> — mutable fields, object-literal population.</summary>
+public sealed class EqualityLiteralFrame
+{
+    /// <summary>Frame field sqlName.</summary>
+    public string sqlName = null!;
+    /// <summary>Frame field literalSql.</summary>
+    public string literalSql = null!;
+}
+`,
+  KeyRefFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ sqlName: string; ref: string }</c> — mutable fields, object-literal population.</summary>
+public sealed class KeyRefFrame
+{
+    /// <summary>Frame field sqlName.</summary>
+    public string sqlName = null!;
+    /// <summary>Frame field ref.</summary>
+    public string @ref = null!;
+}
+`,
+  ConflictPredicateFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ name: string; sql: string; keyRefs: { sqlName: string; ref: string }[] }</c> — nested frame array, mutable fields.</summary>
+public sealed class ConflictPredicateFrame
+{
+    /// <summary>Frame field name.</summary>
+    public string name = null!;
+    /// <summary>Frame field sql.</summary>
+    public string sql = null!;
+    /// <summary>Frame field keyRefs.</summary>
+    public global::System.Collections.Generic.List<KeyRefFrame> keyRefs = null!;
+}
+`,
+  BulkConflictPredicateFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ name: string; sql: string; keys: string[] }</c> — mutable fields, object-literal population.</summary>
+public sealed class BulkConflictPredicateFrame
+{
+    /// <summary>Frame field name.</summary>
+    public string name = null!;
+    /// <summary>Frame field sql.</summary>
+    public string sql = null!;
+    /// <summary>Frame field keys.</summary>
+    public global::System.Collections.Generic.List<string> keys = null!;
 }
 `,
 };
+
 
 /**
  * Object-shaped exported type aliases convert as carriers — identical shape
@@ -515,7 +587,7 @@ export function convertTypeAliasCarrier(alias: import("ts-morph").TypeAliasDecla
     }
     const prop = memberItem as import("ts-morph").PropertySignature;
     const propName = prop.getName();
-    const fieldName = propName[0]!.toUpperCase() + propName.slice(1);
+    const fieldName = propName; // verbatim — carrier data members never rename (D-CS5)
     const typeText = prop.getTypeNode()?.getText() ?? "unknown";
     const optional = prop.hasQuestionToken();
     const mapped = mapPublicMemberType(typeText, optional);

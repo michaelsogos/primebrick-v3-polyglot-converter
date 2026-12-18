@@ -283,8 +283,7 @@
         },
         {
           "name": "buildReturningClause",
-          "status": "unresolved",
-          "detail": "unsupported construct: block-bodied closure in expression position — expression-bodied arrows convert as lambdas; block bodies belong to the restructuring idiom — no fragment ledger entry for structural hash 2c543dbf6bd9ee77"
+          "status": "converted"
         },
         {
           "name": "pickReturningRow",
@@ -297,22 +296,22 @@
         {
           "name": "Repository",
           "status": "unresolved",
-          "detail": "class outside the error-class idiom and not excluded — a conversion decision is required"
+          "detail": "instance-class emitted with 46 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent: unsupported construct: parameter 'evt' of emitEntityEvent; bulkBegin: unsupported construct: parameter 'options' of bulkBegin; obliviateRows: unsupported construct: parameter 'targets' of obliviateRows; fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findById: unsupported construct: parame"
         },
         {
           "name": "Queryable",
-          "status": "unresolved",
-          "detail": "type-alias conversion loud: type alias Queryable is not an object literal shape — outside the carrier idiom"
+          "status": "excluded",
+          "detail": "driver-boundary seam — hand-written native shell per the ratified MG2 design (recording fake in testee, Npgsql thin shell live); the generated references resolve to the shell type verbatim"
         },
         {
           "name": "REPO_INTERNAL",
-          "status": "unresolved",
-          "detail": "const initializer kind 'CallExpression' outside the deterministic-data table"
+          "status": "converted",
+          "detail": "unique-symbol construction token — static readonly object, reference-identity gate"
         },
         {
           "name": "noopLogger",
-          "status": "unresolved",
-          "detail": "const initializer kind 'ObjectLiteralExpression' outside the deterministic-data table"
+          "status": "excluded",
+          "detail": "LoggerPort engine-port binding — the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
         }
       ]
     }

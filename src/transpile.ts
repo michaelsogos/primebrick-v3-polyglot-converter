@@ -110,7 +110,7 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
 // ── naming — deterministic, never improvised per call site ──────────────────
 
 /** C# keywords needing verbatim escaping — deterministic, exhaustive. */
-const CS_KEYWORDS = new Set([
+export const CS_KEYWORDS = new Set([
   "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char",
   "checked", "class", "const", "continue", "decimal", "default", "delegate",
   "do", "double", "else", "enum", "event", "explicit", "extern", "false",
@@ -182,6 +182,13 @@ export function mapType(typeText: string): string | null {
     case "{ clause: string; visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }": return "ReturningClauseFrame";
     case "{ visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }": return "ReturningRowFrame";
     case "{ expectedVersion: bigint; remainingPayload: Record<string, unknown> }": return "VersionExtractionFrame";
+    case "{ dir: SequenceDirective | null; idxs: number[] }": return "SeqGroupFrame";
+    case "{ partition_key: string; in_use: bigint; max_value: bigint | null }": return "SeqPartitionFrame";
+    case "{ from_uuid: string; to_uuid: string; name: string }": return "RevivedLinkFrame";
+    case "{ sqlName: string; literalSql: string }": return "EqualityLiteralFrame";
+    case "{ sqlName: string; ref: string }": return "KeyRefFrame";
+    case "{ name: string; sql: string; keyRefs: { sqlName: string; ref: string }[] }": return "ConflictPredicateFrame";
+    case "{ name: string; sql: string; keys: string[] }": return "BulkConflictPredicateFrame";
     default:
       // nullable-union — `X | null` over reference types: the nullable
       // reference. multi-unions stay loud, never silently lossy. Function
@@ -206,7 +213,7 @@ export function mapType(typeText: string): string | null {
       // arrays — the collection mirror is recursive over ANY convertible
       // element type, never a per-element-type table row. Element types that
       // don't map keep the whole array loud.
-      if (t.endsWith("[]") && !t.includes(" ")) {
+      if (t.endsWith("[]") && (!t.includes(" ") || (t.startsWith("{") && t.slice(0, -2).trimEnd().endsWith("}")))) {
         const inner = mapType(t.slice(0, -2));
         if (inner !== null) return `global::System.Collections.Generic.List<${inner}>`;
       }
