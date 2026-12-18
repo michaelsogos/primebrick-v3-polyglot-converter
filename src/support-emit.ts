@@ -387,6 +387,28 @@ public sealed class OrderedSet<T> : global::System.Collections.Generic.IEnumerab
 `;
 
 /**
+ * Spread-merge support — the JS object-spread override semantics over
+ * record-frame row data: later operands override earlier keys while
+ * first-insertion positions hold. The copy+index-assign reproduces both
+ * exactly (an index-assignment on an existing key updates in place, never
+ * reorders). Emitted scan-driven — single consumer per assembly today.
+ */
+export const SPREAD_TYPE = `/// <summary>JS object-spread merge semantics over record frames — later operands override, insertion positions hold (copy + in-place index assignment).</summary>
+public static class Spread
+{
+    /// <summary>Merge two record frames — the exact {...a, ...b} mirror.</summary>
+    public static global::System.Collections.Generic.Dictionary<string, object?> Merge(
+        global::System.Collections.Generic.Dictionary<string, object?> first,
+        global::System.Collections.Generic.Dictionary<string, object?> second)
+    {
+        var merged = new global::System.Collections.Generic.Dictionary<string, object?>(first);
+        foreach (var kv in second) merged[kv.Key] = kv.Value;
+        return merged;
+    }
+}
+`;
+
+/**
  * Curated frame carriers — the deterministic-named classes behind the
  * anonymous-frame type registry. Emitted when the module conversion
  * references them (scan-driven, dead support impossible by construction).

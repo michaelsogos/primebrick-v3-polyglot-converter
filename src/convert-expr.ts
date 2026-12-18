@@ -956,6 +956,20 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     if (/^[A-Z]\w*Error$/.test(typeText2)) {
       return { kind: "new", typeName: typeText2, args };
     }
+    // self-construction and cross-references to converted types — a class
+    // undergoing conversion keeps its exact name (Repository → Repository),
+    // so constructor calls pass verbatim. Bounded: only names the checker
+    // resolves to a class/interface declared in THIS module — foreign
+    // constructors stay loud, never assumed convertible.
+    if (/^[A-Z]\w*$/.test(typeText2)) {
+      const ownFile = node.getSourceFile().getFilePath();
+      const sym = ne.getExpression().getType().getSymbol() ?? ne.getExpression().getSymbol();
+      const decls = sym?.getDeclarations() ?? [];
+      const isLocalType = decls.some((d) => d.getSourceFile().getFilePath() === ownFile);
+      if (isLocalType) {
+        return { kind: "new", typeName: typeText2, args };
+      }
+    }
     throw new ConversionUnsupported(`new ${typeText2}(...)`, "no target type in the constructor table");
   }
 
@@ -1075,17 +1089,62 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
   // spread+assignments are copy-then-mutate semantics with no expression-
   // level mirror — loud, a conversion decision.
   const props = ol.getProperties();
-  if (props.length === 1 && props[0]!.getKind() === SyntaxKind.SpreadAssignment) {
-    const operand = (props[0] as import("ts-morph").SpreadAssignment).getExpression();
-    const opText = operand.getType().getText();
-    if (opText.startsWith("Record<string,") || opText === "Record<string, unknown>") {
+  const hasSpread = props.some((p) => p.getKind() === SyntaxKind.SpreadAssignment);
+  if (hasSpread) {
+    // spread semantics — uniform in-order processing: consecutive property
+    // assignments coalesce into one record-frame operand, each spread is an
+    // operand; the fold left-to-right mirrors the JS override order exactly
+    // (later keys win, first-insertion positions hold — the copy+index-
+    // assign helper reproduces both). Single pure spread collapses to the
+    // copy constructor. Bounded: spread operands must be Record-shaped row
+    // data — frame-carrier spreads would type-lie as dictionaries, loud.
+    const operands: CsExpr[] = [];
+    let pendingEntries: [string, CsExpr][] = [];
+    const flushPending = () => {
+      if (pendingEntries.length > 0) {
+        operands.push({ kind: "dictinit", entries: pendingEntries });
+        pendingEntries = [];
+      }
+    };
+    for (const prop of props) {
+      if (prop.getKind() === SyntaxKind.SpreadAssignment) {
+        flushPending();
+        const operand = (prop as import("ts-morph").SpreadAssignment).getExpression();
+        const opText = operand.getType().getText();
+        const isRecordShaped = opText.startsWith("Record<string,") || opText === "Record<string, unknown>" || opText === "any" || opText === "unknown";
+        if (!isRecordShaped) {
+          throw new ConversionUnsupported(`spread operand '${opText.slice(0, 40)}'`, "the merge machinery covers Record-shaped row data only — frame-carrier spreads are a conversion decision");
+        }
+        operands.push(convertExpr(operand, ctx));
+        continue;
+      }
+      if (prop.getKind() === SyntaxKind.ShorthandPropertyAssignment) {
+        const spa = prop as import("ts-morph").ShorthandPropertyAssignment;
+        pendingEntries.push([spa.getName(), convertExpr(spa.getNameNode() as unknown as Expression, ctx)]);
+        continue;
+      }
+      if (prop.getKind() === SyntaxKind.PropertyAssignment) {
+        const pa = prop as import("ts-morph").PropertyAssignment;
+        pendingEntries.push([pa.getName(), convertExpr(pa.getInitializerOrThrow(), ctx)]);
+        continue;
+      }
+      throw new ConversionUnsupported(`object literal member ${prop.getKindName()}`, "only plain property assignments convert");
+    }
+    flushPending();
+    if (operands.length === 1) {
+      const only = operands[0]!;
+      if (only.kind === "dictinit") return only;
       return {
         kind: "new",
         typeName: "global::System.Collections.Generic.Dictionary<string, object?>",
-        args: [convertExpr(operand, ctx)],
+        args: [only],
       };
     }
-    throw new ConversionUnsupported(`spread-copy over '${opText.slice(0, 40)}'`, "the copy-constructor idiom covers Record-shaped operands only");
+    let merged = operands[0]!;
+    for (let i = 1; i < operands.length; i++) {
+      merged = call(member(ident("Spread"), "Merge"), [merged, operands[i]!]);
+    }
+    return merged;
   }
 
   const entries: [string, CsExpr][] = [];

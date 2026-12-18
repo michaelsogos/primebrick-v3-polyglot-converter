@@ -13,7 +13,8 @@ import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton
 import { convertFunctionBody, restructureClosures, internalSignature } from "./convert-module.js";
 import { convertInstanceClass } from "./convert-class.js";
 import { ConversionUnsupported } from "./convert-expr.js";
-import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE, FRAME_CARRIERS } from "./support-emit.js";
+import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
+  SPREAD_TYPE, FRAME_CARRIERS } from "./support-emit.js";
 import { emitStatements } from "./csharp-emit.js";
 import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
 
@@ -424,6 +425,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   // it. The duplication the compile gate condemned (CS0101) is impossible
   // again by construction.
   if (target.orderedSetOwner === true && scanText.includes("OrderedSet<")) supportTypes.push(ORDERED_SET_TYPE);
+  if (scanText.includes("Spread.Merge")) supportTypes.push(SPREAD_TYPE);
   for (const [frameName, frameText] of Object.entries(FRAME_CARRIERS)) {
     if (scanText.includes(frameName)) supportTypes.push(frameText);
   }

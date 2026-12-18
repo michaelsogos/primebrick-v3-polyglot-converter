@@ -32,6 +32,7 @@ export type CsExpr =
   | { readonly kind: "listinit"; readonly items: readonly CsExpr[] } // [a, b] collection expression
   | { readonly kind: "objinit"; readonly typeName: string; readonly entries: readonly (readonly [string, CsExpr])[] } // new T { Key = v }
   | { readonly kind: "extobjinit"; readonly entries: readonly (readonly [string, CsExpr])[] } // new ExtJsonObject { ["k"] = v } — tree materialization
+  | { readonly kind: "dictinit"; readonly entries: readonly (readonly [string, CsExpr])[] } // new Dictionary<string,object?> { ["k"] = v } — record-frame materialization
   | { readonly kind: "lambda"; readonly parameters: readonly string[]; readonly body?: CsExpr; readonly bodyStmts?: readonly CsStmt[] }
   | { readonly kind: "spread"; readonly operand: CsExpr } // `.. x` inside collection expressions — the C# 12 exact mirror of TS spread
   | { readonly kind: "await"; readonly operand: CsExpr }; // await x — the exact mirror over Task
@@ -129,6 +130,11 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
     case "objinit": {
       const body = e.entries.map(([k, v]) => `${k[0]!.toUpperCase()}${k.slice(1)} = ${emitExpr(v)}`).join(", ");
       text = `new ${e.typeName} { ${body} }`;
+      break;
+    }
+    case "dictinit": {
+      const body = e.entries.map(([k, v]) => `[${JSON.stringify(k)}] = ${emitExpr(v)}`).join(", ");
+      text = `new global::System.Collections.Generic.Dictionary<string, object?> { ${body} }`;
       break;
     }
     case "extobjinit": {
