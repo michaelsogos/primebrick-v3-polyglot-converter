@@ -17,6 +17,10 @@ export interface ConversionTarget {
   readonly targetFile: string;
   /** Target C# repo key, e.g. "core-cs". */
   readonly targetRepo: string;
+  /** Member-type mapping semantics for carriers: "wire" (default — number maps
+   *  double, the exact TS mirror) vs "internal" (dal machinery — number narrows
+   *  to int per the T2 internal precedent). */
+  readonly memberSemantics?: "wire" | "internal";
   /**
    * Exported-symbol placement map (§6.4: extJsonParse → ExtJson.Parse only when
    * the manifest declares it). Key: TS exported symbol name; value: the C#
@@ -74,7 +78,7 @@ export function validateManifest(raw: unknown): ManifestValidation {
     errors.push("targets must be an array");
     return { ok: false, errors };
   }
-  const allowedTarget = new Set(["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions", "supportOwner", "orderedSetOwner"]);
+  const allowedTarget = new Set(["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions", "supportOwner", "orderedSetOwner", "memberSemantics"]);
   (raw["targets"] as unknown[]).forEach((t, i) => {
     if (!isRecord(t)) {
       errors.push(`targets[${i}] must be an object`);

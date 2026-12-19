@@ -25,6 +25,7 @@ export interface ModuleAnalysis {
   readonly imports: readonly ImportInfo[];
   /** exported object-shaped type aliases — public carrier conversion input. */
   readonly typeAliases: readonly TypeAliasDeclaration[];
+  readonly enums: readonly import("ts-morph").EnumDeclaration[];
 }
 
 export interface ModuleConst {
@@ -62,6 +63,7 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
   const moduleConsts: ModuleConst[] = [];
   const imports: ImportInfo[] = [];
   const typeAliases: TypeAliasDeclaration[] = [];
+  const enums: import("ts-morph").EnumDeclaration[] = [];
 
   for (const imp of sf.getImportDeclarations()) {
     const spec = imp.getModuleSpecifierValue();
@@ -74,6 +76,7 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
     (fn.isExported() ? exportedFunctions : internalFunctions).push(fn);
   }
   for (const iface of sf.getInterfaces()) interfaces.push(iface);
+  for (const en of sf.getEnums()) { if (en.isExported()) enums.push(en); }
   for (const ta of sf.getTypeAliases()) {
     // object-shaped exported aliases convert as carriers; anything else is
     // never silently dropped — the coverage gate measures them unresolved.
@@ -104,7 +107,7 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
       });
     }
   }
-  return { exportedFunctions, internalFunctions, interfaces, classes, moduleConsts, imports, typeAliases };
+  return { exportedFunctions, internalFunctions, interfaces, classes, moduleConsts, imports, typeAliases, enums };
 }
 
 // ── naming — deterministic, never improvised per call site ──────────────────
@@ -220,6 +223,25 @@ export function mapType(typeText: string): string | null {
       if (/\w+ is \w+/.test(t)) return "bool";
       // converted-interface types — the public wire-shape class carries the same name.
       if (/^[A-Z]\w+$/.test(t)) return t;
+      // string-literal union aliases + string enums — type positions are
+      // string; literals/const-members at use sites convert verbatim (D-W5).
+      if (t === "WithDeletedRecords" || t === "OnConflictMode" || t === "VectorDistanceOp" || t === "AuditAction") return "string";
+      // keyof positions — a key name is a string at runtime; the constraint
+      // is compile-time-only even in the reference (behaviorally lossless).
+      if (/^keyof \w+ & string$/.test(t)) return "string";
+      // generic applications on converted carrier names — verbatim name,
+      // arguments recursive. Bounded: single uppercase-led identifier head.
+      const carrierGapp = t.match(/^([A-Z]\w*)<(.+)>$/);
+      if (carrierGapp && !t.startsWith("Array<") && !t.startsWith("Record<") && !t.startsWith("Promise<") && !t.startsWith("ReadonlyArray<") && !t.startsWith("Map<") && !t.startsWith("Set<")) {
+        const head = carrierGapp[1];
+        const args = (carrierGapp[2] ?? "").split(",").map((a) => {
+          const inner = a.trim();
+          if (inner === "any" || inner === "unknown") return "object?";
+          if (inner === "TEntity" || inner === "TResult" || /^T[A-Z]\w*$/.test(inner)) return inner;
+          return mapType(inner) ?? "object?";
+        });
+        return `${head}<${args.join(", ")}>`;
+      }
       // undefined-union — symmetric to the null-union: absence over reference
       // types is the nullable mirror. (null/undefined stay distinct in the
       // wire-semantics layer; type-space both narrow to nullable.)

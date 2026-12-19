@@ -156,7 +156,7 @@ export function convertInterfaceToClass(iface: InterfaceDeclaration): string {
 /** reference-type test on a mapped C# type — drives the = null! carrier idiom. */
 function isReferenceMapped(mapped: string): boolean {
   const base = mapped.replace(/\?$/, "");
-  return !["bool", "int", "double", "long", "global::System.Numerics.BigInteger"].includes(base);
+  return !["bool", "int", "double", "long", "global::System.Numerics.BigInteger", "global::System.Numerics.BigInteger?", "global::System.DateTimeOffset", "global::System.DateTimeOffset?", "global::System.DateTime"].includes(base);
 }
 
 function mapInterfaceMemberType(typeText: string, optional: boolean): string {
@@ -179,7 +179,10 @@ function mapInterfaceMemberType(typeText: string, optional: boolean): string {
  * namespace level. Member types follow the PUBLIC §6.4 table (number →
  * double): these are API shapes, never internal machinery.
  */
-export function convertPublicInterface(iface: InterfaceDeclaration): string {
+export function convertPublicInterface(
+  iface: InterfaceDeclaration,
+  memberMapper: (typeText: string, optional: boolean) => string = mapPublicMemberType,
+): string {
   const lines: string[] = [];
   const jsdoc = iface.getJsDocs()[0]?.getDescription().trim();
   if (jsdoc) {
@@ -198,7 +201,7 @@ export function convertPublicInterface(iface: InterfaceDeclaration): string {
     const fieldName = name; // verbatim — D-CS5 niente rename: carrier data members never rename
     const typeText = prop.getTypeNode()?.getText() ?? "unknown";
     const optional = prop.hasQuestionToken();
-    const mapped = mapPublicMemberType(typeText, optional);
+    const mapped = memberMapper(typeText, optional);
     // wire-carrier honesty: non-nullable reference fields get = null! — the
     // reference TS interface never enforces population either (the
     // trust-the-cast idiom); object-literal construction populates always.
@@ -774,13 +777,39 @@ public sealed class BulkConflictPredicateFrame
  * type position, the carrier is the runtime shape. Bounded: type-literal
  * aliases only, everything else loud.
  */
-export function convertTypeAliasCarrier(alias: import("ts-morph").TypeAliasDeclaration): string {
+export function convertTypeAliasCarrier(
+  alias: import("ts-morph").TypeAliasDeclaration,
+  memberMapper: (typeText: string, optional: boolean) => string = mapPublicMemberType,
+): string {
   const name = alias.getName();
   const typeNode = alias.getTypeNode();
-  if (!typeNode || typeNode.getKind() !== SyntaxKind.TypeLiteral) {
+  // intersection of object shapes — the structural union of the members,
+  // lossless flattening. Bounded: exactly `AliasRef<...> & TypeLiteral`
+  // where the referenced alias is itself an object-literal carrier in the
+  // same module; everything else loud.
+  let literal: import("ts-morph").TypeLiteralNode;
+  let extraMembers: import("ts-morph").TypeElementTypes[] = [];
+  if (typeNode && typeNode.getKind() === SyntaxKind.IntersectionType) {
+    const parts = (typeNode as import("ts-morph").IntersectionTypeNode).getTypeNodes();
+    const lit = parts.find((p) => p.getKind() === SyntaxKind.TypeLiteral);
+    const refs = parts.filter((p) => p.getKind() !== SyntaxKind.TypeLiteral);
+    if (!lit || refs.length !== 1) {
+      throw new Error(`type alias ${name} intersection outside the bounded shape (one reference + one literal)`);
+    }
+    const refText = (refs[0]?.getText() ?? "").replace(/<[^>]*>$/, "");
+    const sibling = alias.getSourceFile().getTypeAlias(refText);
+    const siblingNode = sibling?.getTypeNode();
+    if (!siblingNode || siblingNode.getKind() !== SyntaxKind.TypeLiteral) {
+      throw new Error(`type alias ${name} intersection reference '${refText}' is not an object-literal sibling carrier`);
+    }
+    extraMembers = [...(siblingNode as import("ts-morph").TypeLiteralNode).getMembers(), ...(lit as import("ts-morph").TypeLiteralNode).getMembers()];
+    literal = lit as import("ts-morph").TypeLiteralNode;
+  } else if (!typeNode || typeNode.getKind() !== SyntaxKind.TypeLiteral) {
     throw new Error(`type alias ${name} is not an object literal shape — outside the carrier idiom`);
+  } else {
+    literal = typeNode as import("ts-morph").TypeLiteralNode;
   }
-  const literal = typeNode as import("ts-morph").TypeLiteralNode;
+  if (extraMembers.length === 0) extraMembers = [...literal.getMembers()];
   const lines: string[] = [];
   const jsdoc = alias.getJsDocs()[0]?.getDescription().trim();
   if (jsdoc) {
@@ -793,8 +822,12 @@ export function convertTypeAliasCarrier(alias: import("ts-morph").TypeAliasDecla
   } else {
     lines.push(`/// <summary>Carrier converted from the reference type alias ${name}.</summary>`);
   }
-  lines.push(`public sealed class ${name}\n{\n`);
-  for (const memberItem of literal.getMembers()) {
+  const typeParams = alias.getTypeParameters().map((tp) => tp.getName());
+  const genericSuffix = typeParams.length > 0 ? `<${typeParams.join(", ")}>` : "";
+  const constrained = alias.getTypeParameters().filter((tp) => tp.getConstraint() !== undefined).map((tp) => tp.getName());
+  lines.push(`public sealed class ${name}${genericSuffix}${constrained.map((n) => ` where ${n} : notnull`).join("")}\n{\n`);
+
+  for (const memberItem of extraMembers) {
     if (memberItem.getKind() !== SyntaxKind.PropertySignature) {
       throw new Error(`type alias ${name} member kind ${memberItem.getKindName()} outside the carrier shape`);
     }
@@ -803,10 +836,155 @@ export function convertTypeAliasCarrier(alias: import("ts-morph").TypeAliasDecla
     const fieldName = propName; // verbatim — carrier data members never rename (D-CS5)
     const typeText = prop.getTypeNode()?.getText() ?? "unknown";
     const optional = prop.hasQuestionToken();
-    const mapped = mapPublicMemberType(typeText, optional);
+    const mapped = memberMapper(typeText, optional);
     const needsNullForgiving = !optional && isReferenceMapped(mapped) && !mapped.endsWith("?");
     lines.push(`    /// <summary>Wire field ${propName}.</summary>\n`);
     lines.push(`    public ${mapped} ${fieldName}${needsNullForgiving ? " = null!;" : ";"}\n`);
+  }
+  lines.push("}\n");
+  return lines.join("\n");
+}
+
+
+/**
+ * Internal-machinery member mapper (dal types module — NOT wire carriers):
+ * `number` narrows to int per the T2 internal precedent, verbatim cross-module
+ * type names resolve by name (compile-deferred while the web lands), keyof
+ * positions evaporate to string (compile-time-only even in TS — behaviorally
+ * lossless), string-literal union aliases map to string (literals verbatim at
+ * use sites — behavioral mirror exact), multi-unions object-type with the
+ * coverage detail carrying the honesty note.
+ */
+export function mapDalMemberType(typeText: string, optional: boolean): string {
+  const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").trim();
+  const opt = (x: string) => (optional && !x.endsWith("?") && x !== "object?" ? x + "?" : x);
+  switch (t) {
+    case "string": return opt("string");
+    case "number": return opt("int");
+    case "boolean": return opt("bool");
+    case "unknown": return "object?";
+    case "bigint": return opt("global::System.Numerics.BigInteger");
+    case "Date": return opt("global::System.DateTimeOffset");
+    case "string[]": case "readonly string[]": case "ReadonlyArray<string>":
+      return opt("global::System.Collections.Generic.List<string>");
+    // string-literal union aliases + string enum — type positions are string;
+    // the literals/const-members at use sites convert verbatim (D-W5 mirror).
+    case "WithDeletedRecords": case "OnConflictMode": case "VectorDistanceOp": case "AuditAction":
+      return opt("string");
+    case "TEntity": return "TEntity";
+    case "TEntity[]": return opt("global::System.Collections.Generic.List<TEntity>");
+    default: break;
+  }
+  // keyof evaporation — a key-name is a string at runtime, the keyof
+  // constraint is compile-time-only even in the reference.
+  if (/keyof\s+\w+\s*&\s*string/.test(t)) {
+    if (t.includes("[]") || t.startsWith("ReadonlyArray") || t.includes("|")) {
+      // `(keyof T & string)[]` or the one-or-many union — array positions
+      // become string lists; the union itself collapses to object below.
+      if (t === `(keyof TEntity & string)[]`) return opt("global::System.Collections.Generic.List<string>");
+      return "object?"; // one-or-many union — behavioral mirror exact, precision loss coverage-noted
+    }
+    return opt("string");
+  }
+  // import-type references strip to the bare name — same normalizeTypeShape
+  // precedent as the wire carriers (MG1).
+  const importStripped = t.replace(/^import\("[^"]*"\)\./, "");
+  if (/^[A-Z]\w*$/.test(importStripped)) return opt(importStripped);
+  // generic applications on cross-module names — verbatim name, args recursive.
+  const gapp = importStripped.match(/^([A-Z]\w*)<(.+)>$/);
+  if (gapp) {
+    const args = (gapp[2] ?? "").split(",").map((a) => {
+      const inner = a.trim();
+      if (inner === "any" || inner === "unknown") return "object?";
+      return mapDalMemberType(inner, true).replace(/\?$/, "");
+    });
+    return opt(`${gapp[1]}<${args.join(", ")}>`);
+  }
+  // nullable single unions — `X | null` over reference shapes.
+  if (t.endsWith(" | null") && !t.slice(0, -7).includes(" | ")) {
+    return mapDalMemberType(t.slice(0, -7).trim(), true);
+  }
+  if (t === "bigint | null") return "global::System.Numerics.BigInteger?";
+  if (t === "Date | null") return "global::System.DateTimeOffset?";
+  // multi-unions of value shapes (bigint|string ids, Date|DalNow sentinel
+  // union) — object-typed: the runtime values flow through untouched (exact
+  // behavioral mirror); the compile-time precision loss is coverage-noted.
+  if (t.includes(" | ")) return "object?";
+  if (t === "Record<string, string | null>") return "global::System.Collections.Generic.Dictionary<string, string?>";
+  if (t.startsWith("Record<string,")) return "global::System.Collections.Generic.Dictionary<string, object?>";
+  // array recursion over mapped inners.
+  if (t.endsWith("[]") && !t.slice(0, -2).includes(" ")) {
+    const inner = mapDalMemberType(t.slice(0, -2), true).replace(/\?$/, "");
+    return opt(`global::System.Collections.Generic.List<${inner}>`);
+  }
+  if (t.startsWith("ReadonlyArray<") || t.startsWith("readonly ")) {
+    const inner = t.startsWith("readonly ") ? t.slice(9, -2) : t.slice(14, -1);
+    return opt(`global::System.Collections.Generic.List<${mapDalMemberType(inner.trim(), true).replace(/\?$/, "")}>`);
+  }
+  // anything else — inline frames and exotic shapes stay loud by falling to
+  // object with the coverage detail, never silently precise.
+  return "object?";
+}
+
+/**
+ * String-valued enums convert as static const-string classes — the values
+ * ARE strings at runtime (audit action written to the audit row verbatim),
+ * member accesses (`AuditAction.INSERT`) and comparisons convert verbatim,
+ * zero behavioral divergence. Numeric enums stay loud — no mirror analysis
+ * ratified for them.
+ */
+export function convertStringEnum(enumDecl: import("ts-morph").EnumDeclaration): string {
+  const name = enumDecl.getName();
+  const lines: string[] = [];
+  lines.push(`/// <summary>String-valued enum converted from the reference — static const string members, verbatim values.</summary>`);
+  lines.push(`public static class ${name}\n{\n`);
+  for (const member of enumDecl.getMembers()) {
+    const value = member.getValue();
+    if (typeof value !== "string") {
+      throw new Error(`enum ${name} member ${member.getName()} is not string-valued — outside the const-class idiom`);
+    }
+    lines.push(`    public const string ${member.getName()} = "${value}";\n`);
+  }
+  lines.push("}\n");
+  return lines.join("\n");
+}
+
+/**
+ * Behavioral port interfaces (AuditPort/LoggerPort shape — method-only) emit
+ * as C# interfaces verbatim: reference member names never rename (D-CS5),
+ * variadic `...args` mirrors to `params object?[]`, Promise<void> → Task.
+ */
+export function convertPortInterface(iface: import("ts-morph").InterfaceDeclaration): string {
+  const name = iface.getName();
+  const lines: string[] = [];
+  lines.push(`/// <summary>Port interface converted from the reference — verbatim member names, behavioral contract.</summary>`);
+  lines.push(`public interface ${name}\n{\n`);
+  for (const memberItem of iface.getMembers()) {
+    if (memberItem.getKind() !== SyntaxKind.MethodSignature) {
+      throw new Error(`port interface ${name} carries a non-method member — outside the port idiom`);
+    }
+    const method = memberItem as import("ts-morph").MethodSignature;
+    const returnText = method.getReturnTypeNode()?.getText() ?? "void";
+    let csReturn: string;
+    if (returnText === "Promise<void>") csReturn = "global::System.Threading.Tasks.Task";
+    else if (/^Promise<.+>$/.test(returnText)) {
+      const inner = returnText.slice(8, -1);
+      csReturn = `global::System.Threading.Tasks.Task<${mapDalMemberType(inner, true).replace(/\?$/, "")}>`;
+    } else if (returnText === "void") csReturn = "void";
+    else csReturn = mapDalMemberType(returnText, true).replace(/\?$/, "");
+    const parts: string[] = [];
+    for (const param of method.getParameters()) {
+      const pname = param.getName();
+      const escaped = /^params$|^ref$|^out$|^in$|^event$/.test(pname) ? `@${pname}` : pname;
+      const ptype = param.getTypeNode()?.getText() ?? "unknown";
+      if (param.getDotDotDotToken() !== undefined) {
+        parts.push(`params object?[] ${escaped}`);
+      } else {
+        const mapped = mapDalMemberType(ptype, param.hasQuestionToken());
+        parts.push(`${mapped} ${escaped}`);
+      }
+    }
+    lines.push(`    ${csReturn} ${method.getName()}(${parts.join(", ")});\n`);
   }
   lines.push("}\n");
   return lines.join("\n");

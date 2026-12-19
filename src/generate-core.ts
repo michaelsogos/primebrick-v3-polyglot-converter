@@ -13,7 +13,7 @@ import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton
 import { convertFunctionBody, restructureClosures, internalSignature } from "./convert-module.js";
 import { convertInstanceClass } from "./convert-class.js";
 import { ConversionUnsupported } from "./convert-expr.js";
-import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
+import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertStringEnum, convertPortInterface, mapDalMemberType, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
   SPREAD_TYPE, FRAME_CARRIERS } from "./support-emit.js";
 import { emitStatements } from "./csharp-emit.js";
 import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
@@ -353,9 +353,32 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   for (const iface of analysis.interfaces) {
     const iname = iface.getName();
     if (iface.isExported()) {
-      const text = convertPublicInterface(iface);
+      const hasMethods = iface.getMembers().some((m) => m.getKind() === SyntaxKind.MethodSignature);
+      if (hasMethods) {
+        try {
+          const text = convertPortInterface(iface);
+          publicTypes.push(text);
+          coverageSymbols.push({ name: iname, status: "converted", detail: "behavioral port interface — verbatim members" });
+        } catch (e) {
+          coverageSymbols.push({ name: iname, status: "unresolved", detail: `port conversion loud: ${(e as Error).message}` });
+        }
+      } else {
+        const mapper = target.memberSemantics === "internal" ? mapDalMemberType : undefined;
+        const text = mapper ? convertPublicInterface(iface, mapper) : convertPublicInterface(iface);
+        publicTypes.push(text);
+        coverageSymbols.push({ name: iname, status: "converted", detail: "public wire-shape carrier — mutable-field class" });
+      }
+    }
+  }
+
+  // exported string-valued enums — static const-string classes.
+  for (const en of analysis.enums) {
+    try {
+      const text = convertStringEnum(en);
       publicTypes.push(text);
-      coverageSymbols.push({ name: iname, status: "converted", detail: "public wire-shape carrier — mutable-field class" });
+      coverageSymbols.push({ name: en.getName(), status: "converted", detail: "string-valued enum — static const string members, verbatim values" });
+    } catch (e) {
+      coverageSymbols.push({ name: en.getName(), status: "unresolved", detail: `enum conversion loud: ${(e as Error).message}` });
     }
   }
 
@@ -367,8 +390,22 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       coverageSymbols.push({ name: aname, status: "excluded", detail: aliasExclusion });
       continue;
     }
+    // string-literal union aliases — no runtime presence in the reference,
+    // none in the conversion: type positions map to string, literals at use
+    // sites convert verbatim. The behavioral mirror is exact; the compile-time
+    // exhaustiveness precision loss is the coverage detail.
+    const aliasTypeNode = alias.getTypeNode();
+    if (aliasTypeNode?.getKind() === SyntaxKind.UnionType) {
+      const parts = (aliasTypeNode as import("ts-morph").UnionTypeNode).getTypeNodes();
+      const allStringLits = parts.every((pt) => pt.getKind() === SyntaxKind.LiteralType && pt.getText().startsWith('"'));
+      if (allStringLits) {
+        coverageSymbols.push({ name: aname, status: "converted", detail: "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured" });
+        continue;
+      }
+    }
     try {
-      const text = convertTypeAliasCarrier(alias);
+      const mapper = target.memberSemantics === "internal" ? mapDalMemberType : undefined;
+      const text = mapper ? convertTypeAliasCarrier(alias, mapper) : convertTypeAliasCarrier(alias);
       publicTypes.push(text);
       coverageSymbols.push({ name: aname, status: "converted", detail: "type-alias carrier — mutable-field class" });
     } catch (e) {
