@@ -37,11 +37,11 @@
         "deriveMessageKey": "MessageKeyDerivation.DeriveMessageKey"
       },
       "exclusions": {
-        "MessageKeyProvider": "runtime async machinery (PG reader port, debounce, cache) \u2014 its conformance surface is inventory row 27 message-key-provider; conversion deferred there, never silently dropped",
-        "setMessageKeyProvider": "process-lifetime singleton registry \u2014 runtime machinery of the row-27 surface, same deferral",
-        "getMessageKeyProvider": "process-lifetime singleton registry \u2014 runtime machinery of the row-27 surface, same deferral",
-        "activeMessageKeyProvider": "singleton registry backing field \u2014 same row-27 runtime machinery deferral",
-        "MessageKeyMaterialReader": "reader type alias of the row-27 MessageKeyProvider class machinery \u2014 same deferral (async Promise surface, MG2 investment)"
+        "MessageKeyProvider": "runtime async machinery (PG reader port, debounce, cache) — its conformance surface is inventory row 27 message-key-provider; conversion deferred there, never silently dropped",
+        "setMessageKeyProvider": "process-lifetime singleton registry — runtime machinery of the row-27 surface, same deferral",
+        "getMessageKeyProvider": "process-lifetime singleton registry — runtime machinery of the row-27 surface, same deferral",
+        "activeMessageKeyProvider": "singleton registry backing field — same row-27 runtime machinery deferral",
+        "MessageKeyMaterialReader": "reader type alias of the row-27 MessageKeyProvider class machinery — same deferral (async Promise surface, MG2 investment)"
       }
     },
     {
@@ -72,8 +72,8 @@
         "finalizeReturningRow": "RepositoryOps.FinalizeReturningRow"
       },
       "exclusions": {
-        "Queryable": "driver-boundary seam \u2014 hand-written native shell per the ratified MG2 design (recording fake in testee, Npgsql thin shell live); the generated references resolve to the shell type verbatim",
-        "noopLogger": "LoggerPort engine-port binding \u2014 the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
+        "Queryable": "driver-boundary seam — hand-written native shell per the ratified MG2 design (recording fake in testee, Npgsql thin shell live); the generated references resolve to the shell type verbatim",
+        "noopLogger": "LoggerPort engine-port binding — the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
       }
     },
     {
@@ -84,6 +84,16 @@
       "targetRepo": "dal-cs",
       "symbols": {},
       "memberSemantics": "internal"
+    },
+    {
+      "source": "src/query/dsl.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/QueryDsl.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "field": "Dsl.Field"
+      }
     }
   ]
 }

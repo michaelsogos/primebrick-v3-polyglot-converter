@@ -185,6 +185,9 @@ export function mapType(typeText: string): string | null {
     case "{ sqlName: string; propertyKey: string }": return "SqlColumnRef";
     case "{ sqlName: string; value: string | null }": return "SqlLiteralPair";
     case "{ clause: string; visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }": return "ReturningClauseFrame";
+    case "{ as: string; sql: string }": return "AsSqlFrame";
+    case "{ castRightTo?: string; castLeftTo?: string; rightExpr?: string }": return "JoinOptionsFrame";
+    case "{ castRightTo?: string; castLeftTo?: string; rightExpr?: string; alias?: string; display?: { as: string; sql: string }; projections?: { as: string; sql: string }[] }": return "JoinOptionsInputFrame";
     case "{ visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }": return "ReturningRowFrame";
     case "{ expectedVersion: bigint; remainingPayload: Record<string, unknown> }": return "VersionExtractionFrame";
     case "{ dir: SequenceDirective | null; idxs: number[] }": return "SeqGroupFrame";
@@ -223,11 +226,13 @@ export function mapType(typeText: string): string | null {
       // type predicates (x is T) are type theater over the wire — the
       // runtime semantics is a plain boolean test.
       if (/\w+ is \w+/.test(t)) return "bool";
-      // converted-interface types — the public wire-shape class carries the same name.
-      if (/^[A-Z]\w+$/.test(t)) return t;
       // string-literal union aliases + string enums — type positions are
       // string; literals/const-members at use sites convert verbatim (D-W5).
-      if (t === "WithDeletedRecords" || t === "OnConflictMode" || t === "VectorDistanceOp" || t === "AuditAction") return "string";
+      // BEFORE the uppercase-verbatim rule: these names are uppercase-led too.
+      if (t === "WithDeletedRecords" || t === "OnConflictMode" || t === "VectorDistanceOp" || t === "AuditAction" || t === "SqlOperator" || t === "SqlSortDirection" || t === "SqlJoinType" || t === "SqlExpressionOperand") return "string";
+      if (t === "EntityClass") return "global::System.Type"; // constructor token — the reified class mirror (decorator-metadata reflection seam)
+      // converted-interface types — the public wire-shape class carries the same name.
+      if (/^[A-Z]\w+$/.test(t)) return t;
       // keyof positions — a key name is a string at runtime; the constraint
       // is compile-time-only even in the reference (behaviorally lossless).
       if (/^keyof \w+ & string$/.test(t)) return "string";

@@ -39,10 +39,11 @@ export interface ConvertedFunction {
 export interface ConversionExtras {
   readonly importedSymbols?: ReadonlyMap<string, string>;
   readonly interfaceMembers?: ReadonlyMap<string, readonly string[]>;
+  readonly genericCarriers?: ReadonlyMap<string, number>;
 }
 
 export function buildCtx(allInternal: ReadonlySet<string>, moduleConsts: ReadonlySet<string>, closureMethods: ReadonlySet<string>, interfaceNames: ReadonlySet<string> = new Set(), extras: ConversionExtras = {}): ConversionContext {
-  return { internalFunctions: allInternal, moduleConsts, closureMethods, interfaceNames, scopes: [], renameCounters: new Map(), ...(extras.importedSymbols ? { importedSymbols: extras.importedSymbols } : {}), ...(extras.interfaceMembers ? { interfaceMembers: extras.interfaceMembers } : {}) };
+  return { internalFunctions: allInternal, moduleConsts, closureMethods, interfaceNames, scopes: [], renameCounters: new Map(), ...(extras.importedSymbols ? { importedSymbols: extras.importedSymbols } : {}), ...(extras.interfaceMembers ? { interfaceMembers: extras.interfaceMembers } : {}), ...(extras.genericCarriers ? { genericCarriers: extras.genericCarriers } : {}) };
 }
 
 // ── T2-closures restructuring ───────────────────────────────────────────────

@@ -33,6 +33,8 @@ export function typeNodeToCs(typeText: string): string {
   if (t === "string[]") return "global::System.Collections.Generic.List<string>";
   if (t === "Scope[]") return "global::System.Collections.Generic.List<Scope>";
   if (t === "{ i: number }") return "IntBox";
+  if (t === "EntityClass") return "global::System.Type";
+  if (t === "SqlOperator" || t === "SqlSortDirection" || t === "SqlJoinType" || t === "SqlExpressionOperand") return "string";
   if (t === "Buffer") return "byte[]";
   if (t === "Buffer | null") return "byte[]?";
   if (t === "Uint8Array") return "byte[]"; // Web Crypto era byte buffer — same mirror as Buffer

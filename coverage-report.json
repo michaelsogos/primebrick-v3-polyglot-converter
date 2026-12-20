@@ -420,6 +420,96 @@
           "detail": "type-alias carrier — mutable-field class"
         }
       ]
+    },
+    {
+      "source": "src/query/dsl.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/QueryDsl.cs",
+      "symbols": [
+        {
+          "name": "field",
+          "status": "converted"
+        },
+        {
+          "name": "SqlOperator",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "ExprOperand",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "SqlSortDirection",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "SqlJoinType",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "SqlExpressionOperand",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "FieldRef",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "FilterExpr",
+          "status": "converted",
+          "detail": "discriminated-union flattened carrier — case fields nullable, kind tag verbatim (behaviorally exact); compile-time case precision coverage-noted"
+        },
+        {
+          "name": "SortingExpr",
+          "status": "converted",
+          "detail": "discriminated-union flattened carrier — case fields nullable, kind tag verbatim (behaviorally exact); compile-time case precision coverage-noted"
+        },
+        {
+          "name": "GroupByOperand",
+          "status": "converted",
+          "detail": "discriminated-union flattened carrier — case fields nullable, kind tag verbatim (behaviorally exact); compile-time case precision coverage-noted"
+        },
+        {
+          "name": "JoinExpr",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "FieldProjector",
+          "status": "converted",
+          "detail": "discriminated-union flattened carrier — case fields nullable, kind tag verbatim (behaviorally exact); compile-time case precision coverage-noted"
+        },
+        {
+          "name": "Filter",
+          "status": "converted",
+          "detail": "namespace const → static class (5 methods)"
+        },
+        {
+          "name": "Sort",
+          "status": "converted",
+          "detail": "namespace const → static class (3 methods)"
+        },
+        {
+          "name": "GroupBy",
+          "status": "converted",
+          "detail": "namespace const → static class (1 methods)"
+        },
+        {
+          "name": "Join",
+          "status": "converted",
+          "detail": "namespace const → static class (1 methods)"
+        },
+        {
+          "name": "Project",
+          "status": "converted",
+          "detail": "namespace const → static class (2 methods)"
+        }
+      ]
     }
   ]
 }

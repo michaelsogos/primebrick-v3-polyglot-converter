@@ -70,6 +70,13 @@ export interface ConversionContext {
   readonly importedSymbols?: ReadonlyMap<string, string>;
   /** Converted-interface member keysets — object-literal shape resolution. */
   readonly interfaceMembers?: ReadonlyMap<string, readonly string[]>;
+  /** Generic converted carriers — arity by name. Object-literal construction
+   *  fills every type argument with object? — the evaporation doctrine: type
+   *  parameters are compile-time precision with zero runtime presence (erased
+   *  in TS exactly as in C#), and the object?-fill is the unique choice
+   *  consistent with consumer positions (C# generic invariance admits no
+   *  other uniformly-assignable fill). */
+  readonly genericCarriers?: ReadonlyMap<string, number>;
 }
 
 export interface ScopeFrame {
@@ -329,6 +336,11 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
   // ── identifiers ──
   if (kind === SyntaxKind.Identifier) {
     const name = (node as import("ts-morph").Identifier).getText();
+    // undefined is an identifier in the TS grammar, never a keyword — the
+    // ratified absence collapse (undefined≡null in the C# mirror) applies at
+    // every value position. The reference never relies on the undefined/null
+    // distinction (the doctrine verified across the converted surfaces).
+    if (name === "undefined") return raw("null");
     if (ctx.moduleConsts.has(name)) return ident(constEmissionName(name));
     return ident(csIdent(resolveIdent(ctx, name)));
   }
@@ -1200,6 +1212,14 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
   // wins when applicable). Ledgered conversion decision.
   if (entries.length === 0) return { kind: "extobjinit", entries };
 
+  // generic-carrier construction fill — type args evaporate to object? per
+  // the doctrine on the context field: runtime-erased in both languages, and
+  // the object?-fill is the unique invariance-consistent choice.
+  const filled = (carrierName: string): string => {
+    const arity = ctx.genericCarriers?.get(carrierName) ?? 0;
+    return arity > 0 ? `${carrierName}<${Array.from({ length: arity }, () => "object?").join(", ")}>` : carrierName;
+  };
+
   // contextual-type direction first — the checker answers what shape the
   // literal flows into: assignments, initializers, argument positions.
   // Nullable unions strip to the carrier. Type-direction is the most
@@ -1212,7 +1232,14 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
       const carrierName = mapped !== null && !mapped.includes("?") && /^[A-Z]\w*$/.test(mapped) ? mapped
         : /^[A-Z]\w*$/.test(ctxText) ? ctxText : null;
       if (carrierName !== null && carrierName !== "Object" && carrierName !== "ExtJsonObject") {
-        return { kind: "objinit", typeName: carrierName, entries };
+        return { kind: "objinit", typeName: filled(carrierName), entries };
+      }
+      // generic applications on converted carriers — the head resolves, the
+      // args evaporate (the checker text arrives import-qualified or
+      // type-parameterized; either way the runtime shape is the carrier).
+      const ghead = ctxText.match(/^([A-Z]\w*)</)?.[1];
+      if (ghead && ctx.interfaceMembers?.has(ghead)) {
+        return { kind: "objinit", typeName: filled(ghead), entries };
       }
     }
   }
@@ -1223,7 +1250,7 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
   if (ctx.interfaceMembers) {
     for (const [iface, members] of ctx.interfaceMembers) {
       if ([...members].sort().join(",") === names) {
-        return { kind: "objinit", typeName: iface, entries };
+        return { kind: "objinit", typeName: filled(iface), entries };
       }
     }
     // subset match — carriers whose members are ALL optional (the error
@@ -1235,7 +1262,7 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
       if (keys.length > 0 && keys.every((k) => members.includes(k))) subsetMatches.push(iface);
     }
     if (subsetMatches.length === 1) {
-      return { kind: "objinit", typeName: subsetMatches[0]!, entries };
+      return { kind: "objinit", typeName: filled(subsetMatches[0]!), entries };
     }
   }
 
