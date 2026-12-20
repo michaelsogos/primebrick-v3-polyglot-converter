@@ -297,7 +297,7 @@
         {
           "name": "Repository",
           "status": "unresolved",
-          "detail": "instance-class emitted with 34 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent: unsupported construct: parameter 'evt' of emitEntityEvent; bulkBegin: unsupported construct: return type of bulkBegin; obliviateRows: unsupported construct: parameter 'targets' of obliviateRows; fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findById: unsupported construct: parameter 'id'"
+          "detail": "instance-class emitted with 35 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent: unsupported construct: parameter 'evt' of emitEntityEvent; bulkBegin: unsupported construct: return type of bulkBegin; obliviateRows: unsupported construct: parameter 'targets' of obliviateRows; fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findById: unsupported construct: parameter 'id'"
         },
         {
           "name": "Queryable",

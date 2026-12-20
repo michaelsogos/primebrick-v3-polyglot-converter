@@ -107,7 +107,21 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
       // `global::X` inside a hole is a compile error without parens — the
       // documented workaround, semantically neutral.
       const body = e.parts
-        .map((p) => (typeof p === "string" ? p.replace(/\\/g, "\\\\").replace(/"/g, "\\\"").replace(/\{/g, "{{").replace(/\}/g, "}}") : `{(${emitExpr(p)})}`))
+        .map((p) =>
+          typeof p === "string"
+            ? p
+                .replace(/\\/g, "\\\\")
+                .replace(/"/g, "\\\"")
+                .replace(/\{/g, "{{")
+                .replace(/\}/g, "}}")
+                // regular interpolated strings never span lines — the
+                // multiline SQL templates carry real newlines. The escape
+                // is byte-exact: the content newline IS \n either way.
+                .replace(/\r/g, "\\r")
+                .replace(/\n/g, "\\n")
+                .replace(/\t/g, "\\t")
+            : `{(${emitExpr(p)})}`,
+        )
         .join("");
       return `$"${body}"`;
     }

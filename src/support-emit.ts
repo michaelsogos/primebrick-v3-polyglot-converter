@@ -477,6 +477,21 @@ public static class Spread
 `;
 
 /**
+ * XML-doc enforcement: the carrier docs embed the reference TypeScript type
+ * shape inside <c> elements — shapes like Record<string, string | number>
+ * carry raw angle brackets, which are tag-openers to the XML parser and
+ * break the doc comment (CS1570, parse phase). The <c> CONTENT is escaped
+ * here — enforcement at construction, never a review hope: any future
+ * carrier shape is safe by construction. The tags themselves (<c>,
+ * <summary>) are structural and pass through.
+ */
+export function escapeCarrierDocXml(carrierText: string): string {
+  return carrierText.replace(/<c>([\s\S]*?)<\/c>/g, (_whole, inner: string) =>
+    `<c>${inner.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</c>`,
+  );
+}
+
+/**
  * Curated frame carriers — the deterministic-named classes behind the
  * anonymous-frame type registry. Emitted when the module conversion
  * references them (scan-driven, dead support impossible by construction).
@@ -549,7 +564,7 @@ public sealed class IndexDeclFrame
     /// <summary>Wire field columns.</summary>
     public global::System.Collections.Generic.List<string> columns = null!;
     /// <summary>Wire field using.</summary>
-    public string using = null!;
+    public string @using = null!;
     /// <summary>Wire field opclass.</summary>
     public string? opclass;
     /// <summary>Wire field where.</summary>
@@ -604,7 +619,7 @@ public sealed class IndexGroupFrame
     /// <summary>Wire field cols.</summary>
     public global::System.Collections.Generic.List<IndexGroupColFrame> cols = null!;
     /// <summary>Wire field using.</summary>
-    public string using = null!;
+    public string @using = null!;
     /// <summary>Wire field opclass.</summary>
     public string? opclass;
     /// <summary>Wire field where.</summary>

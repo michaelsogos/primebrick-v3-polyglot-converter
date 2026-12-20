@@ -122,6 +122,45 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
   const vs = node as import("ts-morph").VariableStatement;
   const out: CsStmt[] = [];
   for (const decl of vs.getDeclarations()) {
+    const nameNode = decl.getNameNode();
+    // object destructuring — `var { a, b: x } = spec` has no C# mirror
+    // syntax; the exact behavioral mirror is member extraction, one decl
+    // per binding, same evaluation order. Bounded: plain and renamed
+    // bindings convert; defaults (undefined-triggered, type-directed
+    // nullability) and rest elements (remainder-object construction is
+    // type-directed spread machinery) stay loud rather than leak verbatim.
+    if (nameNode.getKind() === SyntaxKind.ObjectBindingPattern) {
+      const init = decl.getInitializer();
+      if (!init) throw new ConversionUnsupported("object destructuring without initializer", "cannot extract members from nothing");
+      const csInit = convertExpr(init, ctx);
+      for (const el of (nameNode as import("ts-morph").ObjectBindingPattern).getElements()) {
+        const binding = el as import("ts-morph").BindingElement;
+        if (binding.getDotDotDotToken()) {
+          throw new ConversionUnsupported(
+            "object destructuring rest element",
+            "the remainder-object construction is type-directed spread machinery — loud, never verbatim",
+          );
+        }
+        if (binding.getInitializer()) {
+          throw new ConversionUnsupported(
+            "object destructuring default value",
+            "undefined-triggered defaults are type-directed nullability machinery — loud, never verbatim",
+          );
+        }
+        const localName = binding.getName();
+        if (binding.getNameNode().getKind() !== SyntaxKind.Identifier) {
+          throw new ConversionUnsupported("nested binding pattern", "nested destructuring is composition machinery — loud, never verbatim");
+        }
+        const propNode = binding.getPropertyNameNode();
+        const propName = propNode ? propNode.getText() : localName;
+        const emittedName = csIdent(resolveIdent(ctx, localName));
+        out.push({
+          kind: "decl", typeName: "var", name: emittedName,
+          init: { kind: "member", obj: csInit, name: propName },
+        });
+      }
+      continue;
+    }
     const name = decl.getName();
     const init = decl.getInitializer();
     const typeName = declType(decl);
@@ -295,7 +334,7 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
         && (exprNode as import("ts-morph").CallExpression).getExpression().getText() === "Object.entries";
       if (isEntriesCall) {
         const inner = (exprNode as import("ts-morph").CallExpression).getArguments()[0]!;
-        const names = elements.map((e) => csIdent(e.getText()));
+        const names = elements.map((e) => { const t = e.getText(); return t.length > 0 ? csIdent(t) : "_"; });
         return [{
           kind: "foreach", typeName: "var", name: `(${names[0]}, ${names[1]})`,
           iterable: convertExpr(inner, ctx),
@@ -333,7 +372,7 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
       // deconstructs in the foreach head. Same shape as Object.entries.
       const iterType = exprNode.getType().getText();
       if (iterType.startsWith("Map<") || iterType.startsWith("ReadonlyMap<")) {
-        const names = elements.map((e) => csIdent(e.getText()));
+        const names = elements.map((e) => { const t = e.getText(); return t.length > 0 ? csIdent(t) : "_"; });
         return [{
           kind: "foreach", typeName: "var", name: `(${names[0]}, ${names[1]})`,
           iterable: convertExpr(exprNode, ctx),
