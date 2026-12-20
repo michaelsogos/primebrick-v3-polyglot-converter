@@ -1391,6 +1391,37 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
   // precedent as the wire carriers (MG1).
   const importStripped = t.replace(/^import\("[^"]*"\)\./, "");
   if (/^[A-Z]\w*$/.test(importStripped)) return opt(importStripped);
+  // Omit<X, keys> — compile-time-only field subtraction with zero runtime
+  // presence: the runtime shape is identical to X (the omitted fields are
+  // simply never populated — the draft-envelope idiom). The mirror is X
+  // itself; compile-time precision loss coverage-noted. MUST precede the
+  // generic-application branch — Omit is an uppercase-led generic head too.
+  {
+    const omitMatch = importStripped.match(/^Omit<([A-Z]\w*),\s*.+>$/);
+    if (omitMatch) return opt(mapDalMemberType(omitMatch[1]!, false).replace(/\?$/, ""));
+  }
+  // Record<K, V> recursion — MUST precede the generic-application branch:
+  // Record is an uppercase-led generic head too, and verbatim re-emission is
+  // a type that does not exist in the mirror world (the batch-11 census
+  // leak). Depth-aware top-level comma — nested generic arguments carry
+  // commas of their own. The recursion reproduces every previously curated
+  // output exactly: unknown/any values → object?, nullable inners keep
+  // their nullability, frame shapes resolve to their carriers.
+  if (importStripped.startsWith("Record<") && importStripped.endsWith(">")) {
+    const innerArgs = importStripped.slice("Record<".length, -1);
+    let depth = 0; let commaAt = -1;
+    for (let ci = 0; ci < innerArgs.length; ci++) {
+      const ch = innerArgs[ci];
+      if (ch === "<") depth++;
+      else if (ch === ">") depth--;
+      else if (ch === "," && depth === 0) { commaAt = ci; break; }
+    }
+    if (commaAt > 0) {
+      const k = mapDalMemberType(innerArgs.slice(0, commaAt).trim(), false).replace(/\?$/, "");
+      const v = mapDalMemberType(innerArgs.slice(commaAt + 1).trim(), true);
+      return opt(`global::System.Collections.Generic.Dictionary<${k}, ${v}>`);
+    }
+  }
   // generic applications on cross-module names — verbatim name, args recursive.
   const gapp = importStripped.match(/^([A-Z]\w*)<(.+)>$/);
   if (gapp) {
@@ -1478,6 +1509,7 @@ export function convertStringEnum(enumDecl: import("ts-morph").EnumDeclaration):
     if (typeof value !== "string") {
       throw new Error(`enum ${name} member ${member.getName()} is not string-valued — outside the const-class idiom`);
     }
+    lines.push(`    /// <summary>Enum member ${member.getName()} — verbatim string value.</summary>`);
     lines.push(`    public const string ${member.getName()} = "${value}";\n`);
   }
   lines.push("}\n");
@@ -1518,6 +1550,17 @@ export function convertPortInterface(iface: import("ts-morph").InterfaceDeclarat
         const mapped = mapDalMemberType(ptype, param.hasQuestionToken());
         parts.push(`${mapped} ${escaped}`);
       }
+    }
+    const mJsdoc = method.getJsDocs()[0]?.getDescription().trim();
+    if (mJsdoc) {
+      lines.push(`    /// <summary>`);
+      for (const jl of mJsdoc.split("\n")) {
+        const clean = jl.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        if (clean) lines.push(`    /// ${clean}`);
+      }
+      lines.push(`    /// </summary>`);
+    } else {
+      lines.push(`    /// <summary>Port member ${method.getName()} — behavioral contract member converted verbatim.</summary>`);
     }
     lines.push(`    ${csReturn} ${method.getName()}(${parts.join(", ")});\n`);
   }

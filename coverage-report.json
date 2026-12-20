@@ -423,6 +423,56 @@
       ]
     },
     {
+      "source": "src/entity/events.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/EntityEvents.cs",
+      "symbols": [
+        {
+          "name": "entityEventsEnabled",
+          "status": "converted"
+        },
+        {
+          "name": "EntityEventEnvelope",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "EntityEvent",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "EntityEventDraft",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "EntityEventPort",
+          "status": "converted",
+          "detail": "behavioral port interface — verbatim members"
+        },
+        {
+          "name": "EntityWriteAction",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "EntityEventsConfig",
+          "status": "excluded",
+          "detail": "false | {except?} mixed union — compile-time-only type with zero runtime presence; bool-or-frame has no static mirror, type positions collapse to object? exactly as the EntityPersistenceMeta.events field already emits (batch-9 consistent); the behavioral logic lives in entityEventsEnabled which converts"
+        },
+        {
+          "name": "ENTITY_EVENT_SCHEMA",
+          "status": "excluded",
+          "detail": "wire-documentation JSON-schema document — consumed only through the barrel re-export (index.ts) by the downstream endpoints layer; nothing inside the dal runtime perimeter reads it. Conversion belongs to the endpoints-layer era, never hand-copied here."
+        },
+        {
+          "name": "ENTITY_EVENT_SCHEMA",
+          "status": "excluded",
+          "detail": "wire-documentation JSON-schema document — consumed only through the barrel re-export (index.ts) by the downstream endpoints layer; nothing inside the dal runtime perimeter reads it. Conversion belongs to the endpoints-layer era, never hand-copied here."
+        }
+      ]
+    },
+    {
       "source": "src/query/dsl.ts",
       "targetFile": "src/PrimeBrick.Dal.Pg/Generated/QueryDsl.cs",
       "symbols": [

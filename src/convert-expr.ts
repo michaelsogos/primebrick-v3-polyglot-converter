@@ -420,6 +420,29 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       }
     }
 
+    // strict boolean-literal equality — `x === false` / `x !== true`. The
+    // general == emission is reference equality on object receivers, and a
+    // boxed boolean is never reference-equal to the literal — silently wrong.
+    // The constant pattern `is false` is the exact value-semantics mirror on
+    // object?-collapsed unions AND plain bools alike; a value-typed non-bool
+    // operand fails compilation loud (the compile gate is the net). Strict
+    // tokens only — loose == carries coercion semantics outside this mirror.
+    const strictEq = opToken === SyntaxKind.EqualsEqualsEqualsToken;
+    const strictNeq = opToken === SyntaxKind.ExclamationEqualsEqualsToken;
+    if (strictEq || strictNeq) {
+      const boolLit = (n: import("ts-morph").Node): string | null =>
+        n.getKind() === SyntaxKind.TrueKeyword ? "true"
+          : n.getKind() === SyntaxKind.FalseKeyword ? "false" : null;
+      const lBool = boolLit(leftNode);
+      const rBool = boolLit(rightNode);
+      const lit = lBool ?? rBool;
+      if (lit !== null) {
+        const otherNode = lBool !== null ? rightNode : leftNode;
+        const isExpr: CsExpr = { kind: "is", expr: convertExpr(otherNode, ctx), pattern: lit };
+        return strictEq ? isExpr : { kind: "un", op: "!", operand: isExpr, postfix: false };
+      }
+    }
+
     // `key in record` — the dictionary membership test. Exact mirror for
     // Record-shaped receivers: ContainsKey. Prototype-chain semantics of
     // `in` never applies to freshly-built literal records — the reference
@@ -581,7 +604,24 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // reads are missing-key-tolerant exactly like the record-access idiom.
     if (objNode.getType().getText().trimStart().startsWith("{")) {
       const casted: CsExpr = { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject", expr: convertExpr(objNode, ctx) };
-      return { kind: "call", target: { kind: "member", obj: casted, name: "GetOrNull" }, args: [str(propName)] };
+      const getCall: CsExpr = { kind: "call", target: { kind: "member", obj: casted, name: "GetOrNull" }, args: [str(propName)] };
+      // type-directed narrowing cast — the checker knows the member's array
+      // shape at the access site; the stored mirror value IS the typed List
+      // (arrays materialize as Lists in the mirror world). Without it the
+      // object?-typed access poisons downstream typing (?? picks object).
+      const memberSym = objNode.getType().getProperty(propName);
+      if (memberSym) {
+        const memberTypeText = memberSym.getTypeAtLocation(objNode).getText().replace(/import\("[^"]*"\)\./g, "");
+        const arrMatch = memberTypeText.match(/^(?:readonly\s+)?(.+?)\[\](?:\s*\|\s*undefined)?$/)
+          ?? memberTypeText.match(/^ReadonlyArray<(.+?)>(?:\s*\|\s*undefined)?$/);
+        if (arrMatch) {
+          const elMapped = mapType(arrMatch[1]!.trim()) ?? (/^[A-Z]\w*$/.test(arrMatch[1]!.trim()) ? arrMatch[1]!.trim() : null);
+          if (elMapped) {
+            return { kind: "cast", typeName: `global::System.Collections.Generic.List<${elMapped}>?`, expr: getCall };
+          }
+        }
+      }
+      return getCall;
     }
 
     return member(convertExpr(objNode, ctx), propName);
@@ -844,6 +884,11 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         const recv = convertExpr(recvNode, ctx);
         const mapped = call(member(ident("global::System.Linq.Enumerable"), "Select"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
         return call(member(ident("global::System.Linq.Enumerable"), "ToList"), [mapped]);
+      }
+      if (methodName === "includes" && isArrayTyped(recvNode)) {
+        // array membership — same mirror as the string family: Contains.
+        const recv = convertExpr(recvNode, ctx);
+        return call(member(recv, "Contains"), args.map((a) => convertExpr(a, ctx)));
       }
       if (methodName === "join") {
         // receiver array-literal of a single spread — copy-theater unwrap.
