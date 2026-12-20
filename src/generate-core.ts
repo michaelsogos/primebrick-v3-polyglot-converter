@@ -14,7 +14,7 @@ import { convertFunctionBody, restructureClosures, internalSignature } from "./c
 import { convertInstanceClass } from "./convert-class.js";
 import { ConversionUnsupported } from "./convert-expr.js";
 import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertUnionFlattenedCarrier, convertStringEnum, convertPortInterface, mapDalMemberType, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
-  SPREAD_TYPE, FRAME_CARRIERS, MAP_ACCESS_TYPE } from "./support-emit.js";
+  SPREAD_TYPE, FRAME_CARRIERS, MAP_ACCESS_TYPE, escapeCarrierDocXml } from "./support-emit.js";
 import { emitStatements } from "./csharp-emit.js";
 import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
 
@@ -719,7 +719,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       }
     }
   }
-  for (const frameName of selectedFrames) supportTypes.push(FRAME_CARRIERS[frameName]!);
+  for (const frameName of selectedFrames) supportTypes.push(escapeCarrierDocXml(FRAME_CARRIERS[frameName]!));
   const helperTypes: string[] = [];
   for (const iface of analysis.interfaces) {
     if (!iface.isExported() && scanText.includes(iface.getName())) helperTypes.push(convertInterfaceToClass(iface));

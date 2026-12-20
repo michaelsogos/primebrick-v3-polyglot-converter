@@ -1223,7 +1223,48 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
   if (kind === SyntaxKind.ArrowFunction || kind === SyntaxKind.FunctionExpression) {
     const arrow = node as import("ts-morph").ArrowFunction;
     const arrowBody = arrow.getBody();
-    const params = arrow.getParameters().map((pp) => pp.getName());
+    // destructured parameters — `([k, v]) => ...` has no C# lambda mirror
+    // (deconstruction never binds in lambda parameter position). The exact
+    // behavioral mirror is prologue extraction: a single synthesized pair
+    // parameter, bindings extracted inside the body. Consistent with the
+    // ratified entries mirror (foreach machinery: KeyValuePair deconstructs)
+    // — .Key/.Value are that mirror's members. Bounded to the 2-element
+    // entries pair; wider destructuring is loud, never verbatim.
+    const rawParams = arrow.getParameters();
+    const destructured = rawParams.filter((pp) => pp.getNameNode().getKind() === SyntaxKind.ArrayBindingPattern);
+    if (destructured.length > 0) {
+      if (rawParams.length !== 1 || destructured.length !== 1) {
+        throw new ConversionUnsupported("destructured lambda parameter among several", "the prologue-extraction mirror covers the single-pair entries idiom only");
+      }
+      const elements = (destructured[0]!.getNameNode() as import("ts-morph").ArrayBindingPattern).getElements();
+      if (elements.length !== 2) {
+        throw new ConversionUnsupported("destructured lambda parameter arity ≠ 2", "the prologue-extraction mirror covers the entries pair only");
+      }
+      const pairName = "__pair";
+      const prologue: import("./csharp-emit.js").CsStmt[] = [];
+      const bindingNames: string[] = [];
+      const access = ["Key", "Value"];
+      elements.forEach((el, i) => {
+        const t = el.getText();
+        if (t.length === 0) return; // omitted element — the discard needs no extraction
+        const local = csIdent(t);
+        bindingNames.push(t);
+        prologue.push({
+          kind: "decl", typeName: "var", name: local,
+          init: { kind: "member", obj: { kind: "ident", name: pairName }, name: access[i]! },
+        });
+      });
+      pushScope(ctx, [pairName, ...bindingNames]);
+      let bodyStmts: readonly import("./csharp-emit.js").CsStmt[];
+      if (arrowBody.getKind() !== SyntaxKind.Block) {
+        bodyStmts = [...prologue, { kind: "return", expr: convertExpr(arrowBody as Expression, ctx) }];
+      } else {
+        bodyStmts = [...prologue, ...convertStatements((arrowBody as import("ts-morph").Block).getStatements(), ctx)];
+      }
+      popScope(ctx);
+      return { kind: "lambda", parameters: [pairName], bodyStmts };
+    }
+    const params = rawParams.map((pp) => pp.getName());
     if (arrowBody.getKind() !== SyntaxKind.Block) {
       return { kind: "lambda", parameters: params.map((p) => csIdent(p)), body: convertExpr(arrowBody as Expression, ctx) };
     }

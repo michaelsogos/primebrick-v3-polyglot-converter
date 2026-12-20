@@ -115,6 +115,7 @@ function harvestParseErrorsUncached(): Harvest {
     if (!m) continue;
     totalErrors += 1;
     const [, file, line, code, message] = m;
+    if (!file || !line || !code || !message) continue;
     if (PARSE_CODES.has(code)) {
       parseErrors.push({ file, line: Number(line), code, message: message.trim() });
     }
