@@ -35,6 +35,8 @@ export function typeNodeToCs(typeText: string): string {
   if (t === "{ i: number }") return "IntBox";
   if (t === "Buffer") return "byte[]";
   if (t === "Buffer | null") return "byte[]?";
+  if (t === "Uint8Array") return "byte[]"; // Web Crypto era byte buffer — same mirror as Buffer
+  if (t === "Uint8Array | null") return "byte[]?";
   // nullable-union normalization — `X | null` over reference types converts
   // to the nullable reference; multi-unions stay loud (never silently lossy).
   if (t.endsWith(" | null") && !t.slice(0, -7).includes(" | ")) {
@@ -299,7 +301,28 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
   if (kind === SyntaxKind.ReturnStatement) {
     const rs = node as import("ts-morph").ReturnStatement;
     const expr = rs.getExpression();
-    return [{ kind: "return", expr: expr ? convertExpr(expr, ctx) : null }];
+    if (!expr) return [{ kind: "return", expr: null }];
+    let converted = convertExpr(expr, ctx);
+    // async flattening mirror — TS `return promise` inside an async function
+    // flattens the promise into the async return; the C# mirror must await
+    // explicitly (returning Task<T> where T is expected never compiles).
+    // Detection is exact: the nearest enclosing function-like is async AND
+    // the expression type is a Promise — never a guess, never double-await
+    // (an awaited operand is already unwrapped by the checker).
+    if (converted.kind !== "await") {
+      const funcLike = rs.getFirstAncestor((a) =>
+        a.getKind() === SyntaxKind.FunctionDeclaration ||
+        a.getKind() === SyntaxKind.MethodDeclaration ||
+        a.getKind() === SyntaxKind.ArrowFunction ||
+        a.getKind() === SyntaxKind.FunctionExpression);
+      const asyncEnclosing = funcLike !== undefined && "isAsync" in funcLike &&
+        typeof (funcLike as { isAsync?: unknown }).isAsync === "function" &&
+        (funcLike as import("ts-morph").FunctionDeclaration).isAsync();
+      if (asyncEnclosing && expr.getType().getText().startsWith("Promise<")) {
+        converted = { kind: "await", operand: converted };
+      }
+    }
+    return [{ kind: "return", expr: converted }];
   }
 
   if (kind === SyntaxKind.ThrowStatement) {

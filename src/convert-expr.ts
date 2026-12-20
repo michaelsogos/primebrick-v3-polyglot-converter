@@ -790,6 +790,19 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         return call(member(convertExpr(recvNode, ctx), NODE_CRYPTO_METHODS[methodName]!), filtered);
       }
 
+      // TextEncoder/TextDecoder — Web Crypto era utf8 codecs (R.26). The
+      // constructor is stateless and utf8-only in both engines; the fold is
+      // exact — no encoding argument exists in the reference use sites.
+      if (recvNode.getKind() === SyntaxKind.NewExpression) {
+        const neCallee = (recvNode as import("ts-morph").NewExpression).getExpression().getText();
+        if (neCallee === "TextEncoder" && methodName === "encode") {
+          return call(member(ident("global::System.Text.Encoding.UTF8"), "GetBytes"), args.map((a) => convertExpr(a, ctx)));
+        }
+        if (neCallee === "TextDecoder" && methodName === "decode") {
+          return call(member(ident("global::System.Text.Encoding.UTF8"), "GetString"), args.map((a) => convertExpr(a, ctx)));
+        }
+      }
+
       // Buffer instance methods — byte[] receiver idioms, encoding-exact.
       if (isBufferTyped(recvNode)) {
         const recv = convertExpr(recvNode, ctx);
@@ -825,6 +838,11 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       const cryptoFactory = Object.prototype.hasOwnProperty.call(NODE_CRYPTO_FACTORIES, name) ? NODE_CRYPTO_FACTORIES[name] : undefined;
       if (cryptoFactory) {
         return call(member(ident("global::PrimeBrick.Sdk.Native.NativeCrypto"), cryptoFactory), args.map((a) => convertExpr(a, ctx)));
+      }
+      // Web Crypto era shell seams — module-function imports of engine-binding
+      // modules resolve to the hand-written shell (never converted modules).
+      if (Object.prototype.hasOwnProperty.call(SHELL_SEAM_CALLS, name) && !ctx.internalFunctions.has(name)) {
+        return call(ident(SHELL_SEAM_CALLS[name]!), args.map((a) => convertExpr(a, ctx)));
       }
       if (ctx.internalFunctions.has(name)) {
         return call(ident(pascal(name)), args.map((a) => convertExpr(a, ctx)));
@@ -1247,6 +1265,25 @@ const NODE_CRYPTO_METHODS: Record<string, string> = {
   final: "Final",
   getAuthTag: "GetAuthTag",
   setAuthTag: "SetAuthTag",
+};
+
+/**
+ * Web Crypto era shell seams (R.26 node-purge) — module-level functions the
+ * reference imports from crypto/aes-gcm.js and crypto/random-web.js. Those
+ * modules are pure engine bindings (class-B by construction: subtle crypto,
+ * CSPRNG, byte codecs) — they are NOT converted; the hand-written sdk-cs
+ * shell mirrors their exact operational shape and the oracle proves it.
+ */
+const SHELL_SEAM_CALLS: Record<string, string> = {
+  aesGcmSeal: "global::PrimeBrick.Sdk.Native.NativeCrypto.AesGcmSeal",
+  hmacSha256Web: "global::PrimeBrick.Sdk.Native.NativeCrypto.HmacSha256Web",
+  aesGcmOpen: "global::PrimeBrick.Sdk.Native.NativeCrypto.AesGcmOpen",
+  randomBytesWeb: "global::PrimeBrick.Sdk.Native.NativeCrypto.RandomBytes",
+  bytesToBase64url: "global::PrimeBrick.Sdk.Native.ByteBuf.ToBase64Url",
+  base64ToBytes: "global::PrimeBrick.Sdk.Native.ByteBuf.FromBase64Url",
+  bytesToHex: "global::PrimeBrick.Sdk.Native.ByteBuf.ToHex",
+  hexToBytes: "global::PrimeBrick.Sdk.Native.ByteBuf.FromHex",
+  bytesToBase64: "global::System.Convert.ToBase64String",
 };
 
 /** receiver typed as node Buffer — the byte[] conversion target type. */
