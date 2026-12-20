@@ -8,12 +8,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { Project, SyntaxKind } from "ts-morph";
 import type { ConversionManifest, ConversionTarget } from "./manifest.js";
-import { analyzeModule, mapType, resolveTypeViaChecker } from "./transpile.js";
+import { analyzeModule, mapType, resolveTypeViaChecker, csIdent } from "./transpile.js";
 import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature } from "./convert-module.js";
 import { convertInstanceClass } from "./convert-class.js";
 import { ConversionUnsupported } from "./convert-expr.js";
-import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertStringEnum, convertPortInterface, mapDalMemberType, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
+import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertUnionFlattenedCarrier, convertStringEnum, convertPortInterface, mapDalMemberType, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
   SPREAD_TYPE, FRAME_CARRIERS } from "./support-emit.js";
 import { emitStatements } from "./csharp-emit.js";
 import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
@@ -131,8 +131,41 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   // the object-literal direction exactly like declared carriers.
   interfaceMembers.set("EntitySchemaMeta", ["tableSchema", "tableName"]);
   interfaceMembers.set("SchemaDomainViolationDetails", ["entity", "schema", "allowed"]);
+  interfaceMembers.set("AsSqlFrame", ["as", "sql"]);
+  interfaceMembers.set("JoinOptionsFrame", ["castRightTo", "castLeftTo", "rightExpr"]);
+  interfaceMembers.set("JoinOptionsInputFrame", ["castRightTo", "castLeftTo", "rightExpr", "alias", "display", "projections"]);
+  // discriminated-union flattened carriers — the subset-match direction uses
+  // the UNION of all case members: any case literal subset-matches its own
+  // union carrier. Sibling-carrier reference cases contribute their members.
+  for (const alias of analysis.typeAliases) {
+    const atn = alias.getTypeNode();
+    if (atn?.getKind() !== SyntaxKind.UnionType) continue;
+    const parts = (atn as import("ts-morph").UnionTypeNode).getTypeNodes();
+    if (!parts.every((pt) => pt.getKind() === SyntaxKind.TypeLiteral || pt.getKind() === SyntaxKind.TypeReference)) continue;
+    const allMembers = new Set<string>();
+    for (const pt of parts) {
+      let ms: readonly import("ts-morph").TypeElementTypes[] = [];
+      if (pt.getKind() === SyntaxKind.TypeLiteral) ms = (pt as import("ts-morph").TypeLiteralNode).getMembers();
+      else {
+        const refText = pt.getText().replace(/<[^>]*>$/, "").trim();
+        const sib = sf.getTypeAlias(refText)?.getTypeNode();
+        if (sib?.getKind() === SyntaxKind.TypeLiteral) ms = (sib as import("ts-morph").TypeLiteralNode).getMembers();
+      }
+      for (const m of ms) if (m.getKind() === SyntaxKind.PropertySignature) allMembers.add((m as import("ts-morph").PropertySignature).getName());
+    }
+    if (allMembers.size > 0) interfaceMembers.set(alias.getName(), [...allMembers]);
+  }
+  const genericCarriers = new Map<string, number>();
+  for (const alias of analysis.typeAliases) {
+    const arity = alias.getTypeParameters().length;
+    if (arity > 0) genericCarriers.set(alias.getName(), arity);
+  }
+  for (const iface of analysis.interfaces) {
+    const arity = iface.getTypeParameters().length;
+    if (arity > 0) genericCarriers.set(iface.getName(), arity);
+  }
   const ifaceNamesWithAliases = new Set([...ifaceNames, ...analysis.typeAliases.map((ta) => ta.getName())]);
-  const extras = { importedSymbols, interfaceMembers };
+  const extras = { importedSymbols, interfaceMembers, genericCarriers };
   const ledger = loadLedger(converterRoot);
   const auxTypes: string[] = [];
   const internalMethods: string[] = [];
@@ -181,9 +214,25 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       continue;
     }
     const parameters: { name: string; csType: string; optional: boolean; defaultValue?: string | undefined; prologue?: string | undefined }[] = [];
+    // exported-function type parameters — the evaporation doctrine generalizes
+    // the extJsonParse precedent: type params are compile-time precision with
+    // zero runtime presence (erased in both languages), so every occurrence in
+    // parameter/return type texts substitutes to object?. extJsonParse<T>'s
+    // theater-drop is the same outcome (T→object? ≡ unknown→object?); the
+    // structural generics (field<TEntity, K> — the params flow into the
+    // carrier application) evaporate consistently instead of failing to
+    // resolve. C# generic invariance makes object? the unique consistent fill.
+    const fnTypeParams = fn.getTypeParameters().map((tp) => tp.getName());
+    const evaporateTypeParams = (text: string): string => {
+      let out = text;
+      for (const tpName of fnTypeParams) {
+        out = out.replace(new RegExp(`\\b${tpName}\\b`, "g"), "unknown");
+      }
+      return out;
+    };
     let paramsResolved = true;
     for (const p of fn.getParameters()) {
-      let typeText = p.getTypeNode()?.getText() ?? "unknown";
+      let typeText = evaporateTypeParams(p.getTypeNode()?.getText() ?? "unknown");
       // untyped-with-default parameters — TS infers the type from the
       // initializer literal (`fallback = "public"` → string). The inference
       // is compiler semantics, never a guess: the literal's type IS the
@@ -241,8 +290,12 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     // return type: TS generics with defaults (extJsonParse<T = unknown>) are
     // type theater over the dynamic wire tree — the ratified value model is
     // object?; the generic is dropped, ledgered as a conversion decision.
+    // return type: type parameters evaporate through the same substitution —
+    // extJsonParse<T>'s theater-drop outcome is preserved exactly (T→unknown≡
+    // object?), while structural applications (FieldRef<TEntity, K>) keep
+    // their carrier shape with evaporated args.
     const returnText = fn.getReturnTypeNode()?.getText() ?? "unknown";
-    const effectiveReturn = fn.getTypeParameters().length > 0 ? "unknown" : returnText;
+    const effectiveReturn = evaporateTypeParams(returnText);
     let returnType = mapType(effectiveReturn);
     if (!returnType && fn.getReturnTypeNode() !== undefined) {
       const resolved = resolveTypeViaChecker(fn.getReturnTypeNode()!);
@@ -402,6 +455,21 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
         coverageSymbols.push({ name: aname, status: "converted", detail: "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured" });
         continue;
       }
+      // discriminated object-literal unions — the flattened-carrier idiom
+      // (design ledgered: runtime objects with a tag, python oracle precedent).
+      const allObjectCases = parts.every((pt) => pt.getKind() === SyntaxKind.TypeLiteral || pt.getKind() === SyntaxKind.TypeReference);
+      if (allObjectCases) {
+        try {
+          const umapper = target.memberSemantics === "internal" ? mapDalMemberType : undefined;
+          const utext = umapper ? convertUnionFlattenedCarrier(alias, umapper) : convertUnionFlattenedCarrier(alias);
+          publicTypes.push(utext);
+          coverageSymbols.push({ name: aname, status: "converted", detail: "discriminated-union flattened carrier — case fields nullable, kind tag verbatim (behaviorally exact); compile-time case precision coverage-noted" });
+          continue;
+        } catch (ue) {
+          coverageSymbols.push({ name: aname, status: "unresolved", detail: "union carrier loud: " + (ue as Error).message });
+          continue;
+        }
+      }
     }
     try {
       const mapper = target.memberSemantics === "internal" ? mapDalMemberType : undefined;
@@ -410,6 +478,99 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       coverageSymbols.push({ name: aname, status: "converted", detail: "type-alias carrier — mutable-field class" });
     } catch (e) {
       coverageSymbols.push({ name: aname, status: "unresolved", detail: `type-alias conversion loud: ${(e as Error).message}` });
+    }
+  }
+
+  // ── namespace consts — exported object literals whose members are ALL
+  // method shorthand (the fluent DSL shape: Filter/Sort/GroupBy/Join/Project)
+  // convert to static classes, method names verbatim (D-CS5). Bounded:
+  // string-literal defaults and plain optional params only — loud elsewhere.
+  for (const vs of sf.getVariableStatements()) {
+    if (!vs.isExported()) continue;
+    for (const decl of vs.getDeclarations()) {
+      const init = decl.getInitializer();
+      if (init?.getKind() !== SyntaxKind.ObjectLiteralExpression) continue;
+      const cname = decl.getName();
+      const constExclusion2 = target.exclusions?.[cname];
+      if (constExclusion2) {
+        coverageSymbols.push({ name: cname, status: "excluded", detail: constExclusion2 });
+        continue;
+      }
+      const nsProps = (init as import("ts-morph").ObjectLiteralExpression).getProperties();
+      if (nsProps.length === 0 || !nsProps.every((pp) => pp.getKind() === SyntaxKind.MethodDeclaration)) {
+        coverageSymbols.push({ name: cname, status: "unresolved", detail: "object-literal const members outside the method-shorthand namespace shape" });
+        continue;
+      }
+      try {
+        const methodTexts: string[] = [];
+        for (const mp of nsProps) {
+          const method = mp as import("ts-morph").MethodDeclaration;
+          const mname = method.getName();
+          const nsParams: string[] = [];
+          const prologues: string[] = [];
+          for (const p of method.getParameters()) {
+            const ptt = p.getTypeNode()?.getText() ?? "unknown";
+            let pcs = mapType(ptt);
+            if (!pcs && p.getTypeNode() !== undefined) {
+              const resolved = resolveTypeViaChecker(p.getTypeNode()!);
+              if (resolved !== null) pcs = mapType(resolved);
+            }
+            if (!pcs) throw new ConversionUnsupported(`namespace param '${p.getName()}' type '${ptt}'`, "no mapping in the type table");
+            let pcsFinal = pcs;
+            let defaultSuffix = "";
+            const pinit = p.getInitializer();
+            if (pinit) {
+              if (pinit.getKind() === SyntaxKind.StringLiteral) {
+                defaultSuffix = ` = "${(pinit as import("ts-morph").StringLiteral).getLiteralValue().replace(/\\/g, "\\\\").replace(/"/g, "\\\"")}"`;
+              } else if (pinit.getKind() === SyntaxKind.UndefinedKeyword) {
+                if (!pcsFinal.endsWith("?") && !["double", "bool", "int", "long"].includes(pcsFinal)) pcsFinal += "?";
+                defaultSuffix = " = null";
+              } else {
+                throw new ConversionUnsupported(`namespace param '${p.getName()}' default kind '${pinit.getKindName()}'`, "outside the literal table");
+              }
+            } else if (p.hasQuestionToken()) {
+              if (!pcsFinal.endsWith("?")) pcsFinal += pcsFinal === "object?" ? "" : "?";
+              defaultSuffix = " = null";
+            }
+            nsParams.push(`${pcsFinal} ${csIdent(p.getName())}${defaultSuffix}`);
+            void prologues;
+          }
+          const retText = method.getReturnTypeNode()?.getText() ?? "void";
+          let retCs = mapType(retText);
+          if (!retCs && method.getReturnTypeNode() !== undefined) {
+            const resolved = resolveTypeViaChecker(method.getReturnTypeNode()!);
+            if (resolved !== null) retCs = mapType(resolved);
+          }
+          if (!retCs) throw new ConversionUnsupported(`namespace method '${mname}' return '${retText}'`, "no mapping in the type table");
+          const mBody = convertFunctionBody(method as unknown as import("ts-morph").FunctionDeclaration, constNames, internalNames, ifaceNamesWithAliases, extras);
+          const mBodyText = emitStatements(mBody, { indent: "    " }, 3);
+          // TSDoc carriage — verbatim contract text.
+          const docLines: string[] = [];
+          const mJsdoc = method.getJsDocs()[0]?.getDescription().trim();
+          if (mJsdoc) {
+            docLines.push("      /// <summary>");
+            for (const dl of mJsdoc.split("\n")) {
+              const clean = dl.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+              if (clean) docLines.push(`      /// ${clean}`);
+            }
+            docLines.push("      /// </summary>");
+          } else {
+            // undocumented-in-the-reference fallback — the exact exported-
+            // function precedent: the target repo standard (XML docs, warnings
+            // -as-errors) is stricter than the reference; the synthesized line
+            // invents no semantics, it states the conversion fact.
+            docLines.push("      /// <summary>");
+            docLines.push(`      /// Converted from the reference namespace member ${cname}.${mname} — undocumented in the reference source.`);
+            docLines.push("      /// </summary>");
+          }
+          methodTexts.push(`${docLines.length > 0 ? docLines.join("\n") + "\n" : ""}      public static ${retCs} ${csIdent(mname)}(${nsParams.join(", ")})\n      {\n${mBodyText}      }\n`);
+          bodyTextScan.push(mBodyText);
+        }
+        publicTypes.push(`/// <summary>Fluent DSL namespace converted from the reference const ${cname} — static methods verbatim.</summary>\npublic static class ${cname}\n{\n${methodTexts.join("\n")}}\n`);
+        coverageSymbols.push({ name: cname, status: "converted", detail: `namespace const → static class (${nsProps.length} methods)` });
+      } catch (nsErr) {
+        coverageSymbols.push({ name: cname, status: "unresolved", detail: `namespace conversion loud: ${(nsErr as Error).message}` });
+      }
     }
   }
 
@@ -422,6 +583,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       coverageSymbols.push({ name: c.name, status: "excluded", detail: constExclusion });
       continue;
     }
+    if (c.initializerKind === "ObjectLiteralExpression") continue; // the namespace pass owns object-literal consts — never double-count
     if (c.initializerKind === "NumericLiteral" || c.initializerKind === "StringLiteral") {
       coverageSymbols.push({ name: c.name, status: "converted", detail: "deterministic data const" });
     } else if (c.isMutable && c.initializerKind === "NullKeyword") {

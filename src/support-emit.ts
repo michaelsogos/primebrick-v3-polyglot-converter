@@ -7,6 +7,7 @@
  */
 import type { InterfaceDeclaration } from "ts-morph";
 import { SyntaxKind } from "ts-morph";
+import { csIdent } from "./transpile.js";
 
 /** the ordered object node — the ratified value-model type (public API). */
 export const EXT_JSON_OBJECT_TYPE = `/// <summary>
@@ -207,23 +208,29 @@ export function convertPublicInterface(
     // trust-the-cast idiom); object-literal construction populates always.
     const needsNullForgiving = !optional && isReferenceMapped(mapped) && !mapped.endsWith("?");
     lines.push(`    /// <summary>Wire field ${name}.</summary>\n`);
-    lines.push(`    public ${mapped} ${fieldName}${needsNullForgiving ? " = null!;" : ";"}\n`);
+    lines.push(`    public ${mapped} ${csIdent(fieldName)}${needsNullForgiving ? " = null!;" : ";"}\n`);
   }
   lines.push("}\n");
   return lines.join("\n");
 }
 
 function mapPublicMemberType(typeText: string, optional: boolean): string {
-  const t = typeText.trim();
+  const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
   switch (t) {
     case "string": return optional ? "string?" : "string";
     case "number": return optional ? "double?" : "double";
     case "boolean": return optional ? "bool?" : "bool";
     case "unknown": return "object?";
+    case "any": return "object?";
+    case "unknown[]": return optional ? "global::System.Collections.Generic.List<object?>?" : "global::System.Collections.Generic.List<object?>";
     case "string[]": return "global::System.Collections.Generic.List<string>";
     case "ReadonlySet<string>": case "Set<string>": return "OrderedSet<string>";
     case "{ tableSchema?: string; tableName?: string }": return "EntitySchemaMeta";
     case "{ entity?: string; schema?: string; allowed?: string[] }": return optional ? "SchemaDomainViolationDetails?" : "SchemaDomainViolationDetails";
+    case "{ as: string; sql: string }": return optional ? "AsSqlFrame?" : "AsSqlFrame";
+    case "{ castRightTo?: string; castLeftTo?: string; rightExpr?: string }": return optional ? "JoinOptionsFrame?" : "JoinOptionsFrame";
+    case "{ castRightTo?: string; castLeftTo?: string; rightExpr?: string; alias?: string; display?: { as: string; sql: string }; projections?: { as: string; sql: string }[] }": return optional ? "JoinOptionsInputFrame?" : "JoinOptionsInputFrame";
+    case "{ as: string; sql: string }[]": return optional ? "global::System.Collections.Generic.List<AsSqlFrame>?" : "global::System.Collections.Generic.List<AsSqlFrame>";
     case "Record<string, string>": return "object?"; // wire honesty: the value IS the tree node at runtime — the reference only type-asserts it (ledgered decision)
     default:
       // typeof-queries on numeric consts (enc: typeof ENVELOPE_MARKER) — the
@@ -234,8 +241,33 @@ function mapPublicMemberType(typeText: string, optional: boolean): string {
         const inner = mapPublicMemberType(t.slice(0, -7).trim(), true);
         return inner.endsWith("?") ? inner : inner + "?";
       }
+      // string-literal union aliases — type positions are string, literals verbatim.
+      if (t === "SqlOperator" || t === "SqlSortDirection" || t === "SqlJoinType" || t === "SqlExpressionOperand" || t === "WithDeletedRecords" || t === "OnConflictMode" || t === "VectorDistanceOp" || t === "AuditAction") return optional ? "string?" : "string";
+      // constructor token — the reified class mirror.
+      if (t === "EntityClass") return "global::System.Type";
+      // generic applications on converted carriers — verbatim head, args recursive.
+      const gapp = t.match(/^([A-Z]\w*)<(.+)>$/);
+      if (gapp && !t.startsWith("Record<") && !t.startsWith("Array<") && !t.startsWith("ReadonlyArray<") && !t.startsWith("Promise<") && !t.startsWith("Map<") && !t.startsWith("Set<")) {
+        const gargs = (gapp[2] ?? "").split(",").map((a) => {
+          const inner = a.trim();
+          if (inner === "any" || inner === "unknown") return "object?";
+          if (/^T[A-Z]?\w*$/.test(inner)) return inner;
+          return mapPublicMemberType(inner, false);
+        });
+        const applied = gapp[1] + "<" + gargs.join(", ") + ">";
+        return optional ? applied + "?" : applied;
+      }
       // converted carriers by name — interfaces/type-aliases emit same-named classes.
       if (/^[A-Z]\w*$/.test(t)) return optional ? t + "?" : t;
+      // arrays of mappable element types — recursive over the element exactly
+      // like the transpile collection mirror (FilterExpr[] self-reference et
+      // al.). Elements that stay object? still list — the runtime value IS a
+      // list, the element typing is the honesty note.
+      if (t.endsWith("[]") && !t.includes(" | ")) {
+        const inner = mapPublicMemberType(t.slice(0, -2).trim(), false).replace(/\?$/, "");
+        const list = `global::System.Collections.Generic.List<${inner}>`;
+        return optional ? list + "?" : list;
+      }
       return "object?";
   }
 }
@@ -453,6 +485,43 @@ public sealed class SqlLiteralPair
     public string sqlName = null!;
     /// <summary>Wire field value.</summary>
     public string? value;
+}
+`,
+  AsSqlFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ as: string; sql: string }</c> — mutable fields, object-literal population.</summary>
+public sealed class AsSqlFrame
+{
+    /// <summary>Wire field as.</summary>
+    public string @as = null!;
+    /// <summary>Wire field sql.</summary>
+    public string sql = null!;
+}
+`,
+  JoinOptionsFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ castRightTo?: string; castLeftTo?: string; rightExpr?: string }</c> — mutable fields, object-literal population.</summary>
+public sealed class JoinOptionsFrame
+{
+    /// <summary>Wire field castRightTo.</summary>
+    public string? castRightTo;
+    /// <summary>Wire field castLeftTo.</summary>
+    public string? castLeftTo;
+    /// <summary>Wire field rightExpr.</summary>
+    public string? rightExpr;
+}
+`,
+  JoinOptionsInputFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ castRightTo?: string; castLeftTo?: string; rightExpr?: string; alias?: string; display?: AsSqlFrame; projections?: AsSqlFrame[] }</c> — mutable fields, object-literal population.</summary>
+public sealed class JoinOptionsInputFrame
+{
+    /// <summary>Wire field castRightTo.</summary>
+    public string? castRightTo;
+    /// <summary>Wire field castLeftTo.</summary>
+    public string? castLeftTo;
+    /// <summary>Wire field rightExpr.</summary>
+    public string? rightExpr;
+    /// <summary>Wire field alias.</summary>
+    public string? alias;
+    /// <summary>Wire field display.</summary>
+    public AsSqlFrame? display;
+    /// <summary>Wire field projections.</summary>
+    public global::System.Collections.Generic.List<AsSqlFrame>? projections;
 }
 `,
   ReturningClauseFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ clause: string; visibleKeys: string[]; rowKeyToSqlName: Map&lt;string, string&gt; }</c> — mutable fields, object-literal population.</summary>
@@ -824,7 +893,7 @@ export function convertTypeAliasCarrier(
   }
   const typeParams = alias.getTypeParameters().map((tp) => tp.getName());
   const genericSuffix = typeParams.length > 0 ? `<${typeParams.join(", ")}>` : "";
-  const constrained = alias.getTypeParameters().filter((tp) => tp.getConstraint() !== undefined).map((tp) => tp.getName());
+  const constrained = alias.getTypeParameters().filter((tp) => { const c = tp.getConstraint()?.getText(); return c !== undefined && c.trim() === "object"; }).map((tp) => tp.getName());
   lines.push(`public sealed class ${name}${genericSuffix}${constrained.map((n) => ` where ${n} : notnull`).join("")}\n{\n`);
 
   for (const memberItem of extraMembers) {
@@ -838,13 +907,156 @@ export function convertTypeAliasCarrier(
     const optional = prop.hasQuestionToken();
     const mapped = memberMapper(typeText, optional);
     const needsNullForgiving = !optional && isReferenceMapped(mapped) && !mapped.endsWith("?");
+    // bare type-parameter fields (the carrier's own generics) — null is not a
+    // universally valid zero (the compile gate CS0403-verified: the parameter
+    // could instantiate as a value type); default! carries the same
+    // object-initializer-population semantics type-correctly.
+    const zeroInit = typeParams.includes(mapped) ? " = default!;" : needsNullForgiving ? " = null!;" : ";";
     lines.push(`    /// <summary>Wire field ${propName}.</summary>\n`);
-    lines.push(`    public ${mapped} ${fieldName}${needsNullForgiving ? " = null!;" : ";"}\n`);
+    lines.push(`    public ${mapped} ${csIdent(fieldName)}${zeroInit}\n`);
   }
   lines.push("}\n");
   return lines.join("\n");
 }
 
+
+/**
+ * Discriminated-union flattened carrier — closed unions of object-literal
+ * cases (the FilterExpr/SortingExpr/FieldProjector family). DESIGN LEDGERED:
+ * the runtime truth in the reference is a plain object with a tag — TS union
+ * narrowing is compile-time theater over runtime tag checks; python's green
+ * oracle port mirrors the same shapes as flat tag-first tuples. The flattened
+ * carrier is the behaviorally exact mirror: every case field becomes a
+ * nullable member (absent-in-case IS the runtime truth), the kind
+ * discriminator stays a plain string field, construction converts verbatim.
+ * Cost measured in coverage: compile-time case precision — regeneration is
+ * cheap if the sealed-record direction is ever preferred (§6.4 tension,
+ * surfaced to the user).
+ * Fields typed differently across cases flatten to object? — the honest
+ * common representation; kind-directed consumption casts are consumption-side
+ * machinery (the query-builder conversion batch).
+ * Bounded: cases are TypeLiterals, or same-module type references whose
+ * target is itself an object-literal alias (members inlined, generic args
+ * stripped — GroupByOperand's FieldRef case). Anything else loud.
+ */
+export function convertUnionFlattenedCarrier(
+  alias: import("ts-morph").TypeAliasDeclaration,
+  memberMapper: (typeText: string, optional: boolean) => string = mapPublicMemberType,
+): string {
+  const name = alias.getName();
+  const typeNode = alias.getTypeNode();
+  if (!typeNode || typeNode.getKind() !== SyntaxKind.UnionType) {
+    throw new Error(`union carrier ${name} is not a union type`);
+  }
+  const cases = (typeNode as import("ts-morph").UnionTypeNode).getTypeNodes();
+  interface Merged { types: Set<string>; inCases: number; question: boolean }
+  const merged = new Map<string, Merged>();
+  const order: string[] = [];
+  let caseCount = 0;
+  for (const c of cases) {
+    let members: readonly import("ts-morph").TypeElementTypes[] = [];
+    let substitution: Map<string, string> | undefined;
+    if (c.getKind() === SyntaxKind.TypeLiteral) {
+      members = (c as import("ts-morph").TypeLiteralNode).getMembers();
+    } else if (c.getKind() === SyntaxKind.TypeReference) {
+      const caseText = c.getText();
+      const refText = caseText.replace(/<[^>]*>$/, "").trim();
+      const sibling = alias.getSourceFile().getTypeAlias(refText);
+      const siblingNode = sibling?.getTypeNode();
+      if (!siblingNode || siblingNode.getKind() !== SyntaxKind.TypeLiteral) {
+        throw new Error(`union carrier ${name} case reference '${refText}' is not an object-literal sibling alias`);
+      }
+      members = (siblingNode as import("ts-morph").TypeLiteralNode).getMembers();
+      // generic-argument substitution — the inlined members speak the sibling's
+      // type parameters (FieldRef's K) which mean nothing inside the flattened
+      // non-generic carrier. The case reference carries the actual arguments
+      // (FieldRef<any, any>): substitute positionally, exact whole-text matches
+      // only — compound positions (K[] et al.) never occur in the converted
+      // family and stay loud through the member mapper's object? fallback.
+      const argsMatch = caseText.match(/<([^>]*)>$/);
+      if (argsMatch && sibling) {
+        const caseArgs = argsMatch[1]!.split(",").map((a) => a.trim());
+        const sibParams = sibling.getTypeParameters().map((tp) => tp.getName());
+        substitution = new Map();
+        for (let si = 0; si < sibParams.length; si++) {
+          if (caseArgs[si] !== undefined) substitution.set(sibParams[si]!, caseArgs[si]!);
+        }
+      }
+    } else {
+      throw new Error(`union carrier ${name} case kind ${c.getKindName()} outside the bounded shape (literal or sibling-carrier reference)`);
+    }
+    caseCount++;
+    for (const m of members) {
+      if (m.getKind() !== SyntaxKind.PropertySignature) {
+        throw new Error(`union carrier ${name} member kind ${m.getKindName()} outside the carrier shape`);
+      }
+      const prop = m as import("ts-morph").PropertySignature;
+      const pn = prop.getName();
+      let tt = (prop.getTypeNode()?.getText() ?? "unknown").replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").trim();
+      // sibling-carrier generic substitution — exact whole-text matches only:
+      // the member type IS the type parameter in the converted family (K key).
+      if (substitution !== undefined && substitution.has(tt)) tt = substitution.get(tt)!;
+      const cur = merged.get(pn);
+      if (cur) {
+        cur.types.add(tt);
+        cur.inCases++;
+        cur.question = cur.question || prop.hasQuestionToken();
+      } else {
+        merged.set(pn, { types: new Set([tt]), inCases: 1, question: prop.hasQuestionToken() });
+        order.push(pn);
+      }
+    }
+  }
+  const lines: string[] = [];
+  const jsdoc = alias.getJsDocs()[0]?.getDescription().trim();
+  if (jsdoc) {
+    lines.push("/// <summary>");
+    for (const l of jsdoc.split("\n")) {
+      const clean = l.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      if (clean) lines.push(`/// ${clean}`);
+    }
+    lines.push("/// </summary>");
+  } else {
+    lines.push(`/// <summary>Flattened discriminated-union carrier converted from the reference type alias ${name} — every case field nullable, kind tag verbatim (behaviorally exact mirror of the runtime object shape).</summary>`);
+  }
+  const typeParams = alias.getTypeParameters().map((tp) => tp.getName());
+  const genericSuffix = typeParams.length > 0 ? `<${typeParams.join(", ")}>` : "";
+  lines.push(`public sealed class ${name}${genericSuffix}\n{\n`);
+  for (const pn of order) {
+    const info = merged.get(pn)!;
+    // type resolution: single distinct type keeps it; conflicting types across
+    // cases flatten to object? — the honest common representation. kind tags
+    // are string-literal types per case — the literal union widens to string.
+    const distinctTypes = [...info.types];
+    let mapped: string;
+    if (distinctTypes.length === 1) {
+      const tt = distinctTypes[0]!;
+      mapped = /^".*"$/.test(tt) ? "string" : memberMapper(tt, true).replace(/\?$/, "");
+    } else if (distinctTypes.every((tt) => /^".*"$/.test(tt))) {
+      // differing string literals across cases (the kind discriminator) — the
+      // tag is a string at runtime in every case: widen, never flatten to object.
+      mapped = "string";
+    } else {
+      mapped = "object?";
+    }
+    // nullability mirrors the runtime truth exactly: a field present in EVERY
+    // case and never optional always carries a value at runtime (whichever case
+    // the object is) — non-nullable. Absent-in-some-case or question-optional →
+    // nullable. Type divergence across cases affects the TYPE mapping (widen/
+    // flatten), never nullability — the widened kind tag is a genuine string in
+    // every case.
+    const nullable = info.question || info.inCases < caseCount;
+    const finalType = nullable && !mapped.endsWith("?") && mapped !== "object?" ? mapped + "?" : mapped;
+    // wire-carrier honesty: non-nullable reference fields get = null! — the
+    // same idiom as the interface carriers (object-literal construction
+    // populates always; the reference never enforces population either).
+    const needsNullForgiving = !nullable && isReferenceMapped(finalType) && !finalType.endsWith("?");
+    lines.push(`    /// <summary>Union case field ${pn}.</summary>\n`);
+    lines.push(`    public ${finalType} ${csIdent(pn)}${needsNullForgiving ? " = null!;" : ";"}\n`);
+  }
+  lines.push("}\n");
+  return lines.join("\n");
+}
 
 /**
  * Internal-machinery member mapper (dal types module — NOT wire carriers):
@@ -856,20 +1068,23 @@ export function convertTypeAliasCarrier(
  * coverage detail carrying the honesty note.
  */
 export function mapDalMemberType(typeText: string, optional: boolean): string {
-  const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").trim();
+  const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
   const opt = (x: string) => (optional && !x.endsWith("?") && x !== "object?" ? x + "?" : x);
   switch (t) {
     case "string": return opt("string");
     case "number": return opt("int");
     case "boolean": return opt("bool");
     case "unknown": return "object?";
+    case "unknown[]": return opt("global::System.Collections.Generic.List<object?>");
+    case "any": return "object?";
     case "bigint": return opt("global::System.Numerics.BigInteger");
     case "Date": return opt("global::System.DateTimeOffset");
+    case "EntityClass": return opt("global::System.Type");
     case "string[]": case "readonly string[]": case "ReadonlyArray<string>":
       return opt("global::System.Collections.Generic.List<string>");
     // string-literal union aliases + string enum — type positions are string;
     // the literals/const-members at use sites convert verbatim (D-W5 mirror).
-    case "WithDeletedRecords": case "OnConflictMode": case "VectorDistanceOp": case "AuditAction":
+    case "WithDeletedRecords": case "OnConflictMode": case "VectorDistanceOp": case "AuditAction": case "SqlOperator": case "SqlSortDirection": case "SqlJoinType": case "SqlExpressionOperand":
       return opt("string");
     case "TEntity": return "TEntity";
     case "TEntity[]": return opt("global::System.Collections.Generic.List<TEntity>");
