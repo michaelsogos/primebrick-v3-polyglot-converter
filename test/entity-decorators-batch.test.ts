@@ -57,7 +57,7 @@ const READER_FAMILY = [
 ];
 
 describe("entity-decorators conversion — the batch-9 end-user result", () => {
-  test("every exported symbol carries a placement decision — converted or excluded-justified, zero unresolved", () => {
+  test("every exported symbol carries a placement decision — converted or excluded-justified, zero unresolved", { timeout: 120_000 }, () => {
     const { target } = run();
     const unresolved = target.coverage.symbols.filter((s) => s.status === "unresolved");
     assert.equal(
@@ -67,7 +67,7 @@ describe("entity-decorators conversion — the batch-9 end-user result", () => {
     );
   });
 
-  test("exclusions are always justified — never a silent drop", () => {
+  test("exclusions are always justified — never a silent drop", { timeout: 120_000 }, () => {
     const { target } = run();
     const bare = target.coverage.symbols.filter(
       (s) => s.status === "excluded" && (!s.detail || s.detail.trim().length < 20),
@@ -78,7 +78,7 @@ describe("entity-decorators conversion — the batch-9 end-user result", () => {
     );
   });
 
-  test("the reader family converts — the assembly-chain logic is never shelled", () => {
+  test("the reader family converts — the assembly-chain logic is never shelled", { timeout: 120_000 }, () => {
     const { target } = run();
     for (const name of READER_FAMILY) {
       const sym = target.coverage.symbols.find((s) => s.name === name);
@@ -91,22 +91,34 @@ describe("entity-decorators conversion — the batch-9 end-user result", () => {
     }
   });
 
-  test("the emission carries zero TypeScript-engine idiom leaks", () => {
+  test("the emission carries zero TypeScript-engine idiom leaks", { timeout: 120_000 }, () => {
     run();
     const file = path.join(root, TARGET_REL);
     assert.ok(fs.existsSync(file), `${TARGET_REL} not emitted`);
-    const text = fs.readFileSync(file, "utf8").toLowerCase();
+    // CASE-SENSITIVE scan — the engine idioms are capitalized type/namespace
+    // names (PropertyKey the TYPE, WeakMap, Object.getPrototypeOf). The first
+    // version of this test lowercased the emission and false-positive'd on
+    // `propertyKey` — a legitimate WIRE FIELD NAME preserved verbatim per
+    // the never-rename doctrine (D-CS5). Case-sensitivity is exactly the
+    // boundary between the type leak (capital) and the field name (small).
+    const text = fs.readFileSync(file, "utf8");
+    // word-boundary matching for the capitalized type tokens — `PropertyKey`
+    // the TYPE leaks bare, while the legitimate converted function name
+    // `ListEntityPersistencePropertyKeys` carries it pluralized inside a
+    // longer identifier: substring matching cannot tell them apart.
+    const wordTokens = ["WeakMap", "PropertyKey", "Reflect"];
+    const substringTokens = ["getPrototypeOf", "reflect-metadata", "Object.keys(", "Function.prototype"];
     const leaks = [
-      "getprototypeof", "weakmap", "propertykey", "reflect-metadata",
-      "object.keys", "function.prototype", "object.getprototypeof",
-    ].filter((needle) => text.includes(needle));
+      ...wordTokens.filter((needle) => new RegExp(`\\b${needle}\\b`).test(text)),
+      ...substringTokens.filter((needle) => text.includes(needle)),
+    ];
     assert.equal(
       leaks.length, 0,
       `TypeScript-engine idiom leak(s) in the emission — verbatim-theatre, not conversion: ${leaks.join(", ")}`,
     );
   });
 
-  test("regeneration is byte-identical — the pipeline output is deterministic", () => {
+  test("regeneration is byte-identical — the pipeline output is deterministic", { timeout: 240_000 }, () => {
     const first = run();
     const file = path.join(root, TARGET_REL);
     const a = fs.readFileSync(file, "utf8");

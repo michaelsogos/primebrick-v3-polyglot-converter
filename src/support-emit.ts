@@ -8,6 +8,7 @@
 import type { InterfaceDeclaration } from "ts-morph";
 import { SyntaxKind } from "ts-morph";
 import { csIdent } from "./transpile.js";
+import { COLUMN_META_SHAPE } from "./megaframe-keys.js";
 
 /** the ordered object node — the ratified value-model type (public API). */
 export const EXT_JSON_OBJECT_TYPE = `/// <summary>
@@ -385,6 +386,20 @@ export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): str
  * hashset sidecar, ordering the entry list — exact mirror of ExtJsonObject's
  * ordered-object architecture.
  */
+/** Map-access extension — the missing-key-tolerant lookup mirror. JS Map.get
+ *  yields undefined for absent keys where the strict C# indexer throws; the
+ *  extension collapses absence to default (null for reference-typed values)
+ *  exactly like the record-access GetOrNull doctrine. Scan-driven emission,
+ *  dead support impossible by construction. */
+export const MAP_ACCESS_TYPE = `/// <summary>Missing-key-tolerant dictionary access — the JS Map.get/undefined collapse mirror.</summary>
+public static class MapAccess
+{
+    /// <summary>Get the value or null/default when the key is absent — the exact Map.get mirror.</summary>
+    public static V? MapGetOrNull<K, V>(this global::System.Collections.Generic.Dictionary<K, V> map, K key) where K : notnull
+        => map.TryGetValue(key, out var v) ? v : default;
+}
+`;
+
 export const ORDERED_SET_TYPE = `/// <summary>Insertion-ordered set — JS Set iteration semantics (insertion order is the contract); membership hashed, ordering by entry list.</summary>
 public sealed class OrderedSet<T> : global::System.Collections.Generic.IEnumerable<T>
 {
@@ -440,6 +455,24 @@ public static class Spread
         foreach (var kv in second) merged[kv.Key] = kv.Value;
         return merged;
     }
+
+    /// <summary>Materialize any object's own enumerable properties into a record frame — the exact runtime mirror of spreading an opaque (compile-time-object?) value: dictionaries pass through, carrier/POCO values enumerate public instance fields and properties (the converted carriers are field-shaped). Compile-time precision is lost by the object? collapse upstream; runtime behavior is exact.</summary>
+    public static global::System.Collections.Generic.Dictionary<string, object?> Enumerate(object? source)
+    {
+        var result = new global::System.Collections.Generic.Dictionary<string, object?>();
+        if (source is null) return result;
+        if (source is global::System.Collections.Generic.IDictionary<string, object?> dict)
+        {
+            foreach (var kv in dict) result[kv.Key] = kv.Value;
+            return result;
+        }
+        var type = source.GetType();
+        foreach (var field in type.GetFields(global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.Public))
+            result[field.Name] = field.GetValue(source);
+        foreach (var prop in type.GetProperties(global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.Public))
+            if (prop.CanRead) result[prop.Name] = prop.GetValue(source);
+        return result;
+    }
 }
 `;
 
@@ -449,6 +482,242 @@ public static class Spread
  * references them (scan-driven, dead support impossible by construction).
  */
 export const FRAME_CARRIERS: Record<string, string> = {
+  ReasonVocabularyOfFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ ownerTable: string; parentField: string }</c> — mutable fields, object-literal population.</summary>
+public sealed class ReasonVocabularyOfFrame
+{
+    /// <summary>Wire field ownerTable.</summary>
+    public string ownerTable = null!;
+    /// <summary>Wire field parentField.</summary>
+    public string parentField = null!;
+}
+`,
+  CalculatedMetaFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ propertyKey: string; sqlName: string; expr: string; pgType?: string; nullable?: boolean }</c> — mutable fields, object-literal population.</summary>
+public sealed class CalculatedMetaFrame
+{
+    /// <summary>Wire field propertyKey.</summary>
+    public string propertyKey = null!;
+    /// <summary>Wire field sqlName.</summary>
+    public string sqlName = null!;
+    /// <summary>Wire field expr.</summary>
+    public string expr = null!;
+    /// <summary>Wire field pgType.</summary>
+    public string? pgType;
+    /// <summary>Wire field nullable.</summary>
+    public bool? nullable;
+}
+`,
+  PartitionDeclFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ column: string; interval: string; keepTable: boolean; premake?: number }</c> — mutable fields, object-literal population.</summary>
+public sealed class PartitionDeclFrame
+{
+    /// <summary>Wire field column.</summary>
+    public string column = null!;
+    /// <summary>Wire field interval.</summary>
+    public string interval = null!;
+    /// <summary>Wire field keepTable.</summary>
+    public bool keepTable;
+    /// <summary>Wire field premake.</summary>
+    public int? premake;
+}
+`,
+  RetentionDeclFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ column: string; duration: string }</c> — mutable fields, object-literal population.</summary>
+public sealed class RetentionDeclFrame
+{
+    /// <summary>Wire field column.</summary>
+    public string column = null!;
+    /// <summary>Wire field duration.</summary>
+    public string duration = null!;
+}
+`,
+  PartitionChildOfDeclFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ parentTable: string; parentSchema: string; refColumn: string; parentRefColumn: string }</c> — mutable fields, object-literal population.</summary>
+public sealed class PartitionChildOfDeclFrame
+{
+    /// <summary>Wire field parentTable.</summary>
+    public string parentTable = null!;
+    /// <summary>Wire field parentSchema.</summary>
+    public string parentSchema = null!;
+    /// <summary>Wire field refColumn.</summary>
+    public string refColumn = null!;
+    /// <summary>Wire field parentRefColumn.</summary>
+    public string parentRefColumn = null!;
+}
+`,
+  IndexDeclFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ name: string; columns: string[]; using: IndexMethod; opclass?: string; where?: string; sort?: ("asc" | "desc")[]; nulls?: ("first" | "last")[]; with?: Record<string, string | number>; expressions?: string[]; isUnique?: boolean }</c> — mutable fields, object-literal population.</summary>
+public sealed class IndexDeclFrame
+{
+    /// <summary>Wire field name.</summary>
+    public string name = null!;
+    /// <summary>Wire field columns.</summary>
+    public global::System.Collections.Generic.List<string> columns = null!;
+    /// <summary>Wire field using.</summary>
+    public string using = null!;
+    /// <summary>Wire field opclass.</summary>
+    public string? opclass;
+    /// <summary>Wire field where.</summary>
+    public string? where;
+    /// <summary>Wire field sort.</summary>
+    public global::System.Collections.Generic.List<string>? sort;
+    /// <summary>Wire field nulls.</summary>
+    public global::System.Collections.Generic.List<string>? nulls;
+    /// <summary>Wire field with.</summary>
+    public global::System.Collections.Generic.Dictionary<string, object?>? with;
+    /// <summary>Wire field expressions.</summary>
+    public global::System.Collections.Generic.List<string>? expressions;
+    /// <summary>Wire field isUnique.</summary>
+    public bool? isUnique;
+}
+`,
+  ForeignKeyDeclFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ column: string; refSchema: string; refTable: string; refColumn: string; onDelete: ForeignKeyAction; onUpdate: ForeignKeyAction; name: string }</c> — mutable fields, object-literal population.</summary>
+public sealed class ForeignKeyDeclFrame
+{
+    /// <summary>Wire field column.</summary>
+    public string column = null!;
+    /// <summary>Wire field refSchema.</summary>
+    public string refSchema = null!;
+    /// <summary>Wire field refTable.</summary>
+    public string refTable = null!;
+    /// <summary>Wire field refColumn.</summary>
+    public string refColumn = null!;
+    /// <summary>Wire field onDelete.</summary>
+    public string onDelete = null!;
+    /// <summary>Wire field onUpdate.</summary>
+    public string onUpdate = null!;
+    /// <summary>Wire field name.</summary>
+    public string name = null!;
+}
+`,
+  IndexGroupColFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ sqlName: string; order: number; sort?: "asc" | "desc"; nulls?: "first" | "last" }</c> — mutable fields, object-literal population.</summary>
+public sealed class IndexGroupColFrame
+{
+    /// <summary>Wire field sqlName.</summary>
+    public string sqlName = null!;
+    /// <summary>Wire field order.</summary>
+    public int order;
+    /// <summary>Wire field sort.</summary>
+    public string? sort;
+    /// <summary>Wire field nulls.</summary>
+    public string? nulls;
+}
+`,
+  IndexGroupFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ cols: { sqlName: string; order: number; sort?: "asc" | "desc"; nulls?: "first" | "last" }[]; using: IndexMethod; opclass?: string; where?: string; with?: Record<string, string | number> }</c> — mutable fields, object-literal population.</summary>
+public sealed class IndexGroupFrame
+{
+    /// <summary>Wire field cols.</summary>
+    public global::System.Collections.Generic.List<IndexGroupColFrame> cols = null!;
+    /// <summary>Wire field using.</summary>
+    public string using = null!;
+    /// <summary>Wire field opclass.</summary>
+    public string? opclass;
+    /// <summary>Wire field where.</summary>
+    public string? where;
+    /// <summary>Wire field with.</summary>
+    public global::System.Collections.Generic.Dictionary<string, object?>? with;
+}
+`,
+  UniqueMembershipFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ name: string; order: number }</c> — mutable fields, object-literal population.</summary>
+public sealed class UniqueMembershipFrame
+{
+    /// <summary>Wire field name.</summary>
+    public string name = null!;
+    /// <summary>Wire field order.</summary>
+    public int order;
+}
+`,
+  RetentionOptsFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ duration: string }</c> — mutable fields, object-literal population.</summary>
+public sealed class RetentionOptsFrame
+{
+    /// <summary>Wire field duration.</summary>
+    public string duration = null!;
+}
+`,
+  EntityPersistenceColumnMeta: `/// <summary>Frame carrier converted from the reference anonymous type — the per-column persistence meta inside <c>EntityPersistenceMeta.columns</c> (indexed-access resolved shape, probe-exact). Enum-typed members mirror the const-class string values; jsType/seqBound collapse to object? — mixed-union/cross-repo shapes, opaque flow coverage-noted.</summary>
+public sealed class EntityPersistenceColumnMeta
+{
+    /// <summary>Wire field propertyKey.</summary>
+    public string propertyKey = null!;
+    /// <summary>Wire field sqlName.</summary>
+    public string sqlName = null!;
+    /// <summary>Wire field isKey.</summary>
+    public bool isKey;
+    /// <summary>Wire field isUnique.</summary>
+    public bool isUnique;
+    /// <summary>Wire field uniques.</summary>
+    public global::System.Collections.Generic.List<UniqueMembershipFrame>? uniques;
+    /// <summary>Wire field nullable.</summary>
+    public bool? nullable;
+    /// <summary>Wire field nullableAuthored.</summary>
+    public bool? nullableAuthored;
+    /// <summary>Wire field pgType.</summary>
+    public string? pgType;
+    /// <summary>Wire field jsType — mixed string|constructor union, opaque flow.</summary>
+    public object? jsType;
+    /// <summary>Wire field defaultSql.</summary>
+    public string? defaultSql;
+    /// <summary>Wire field length.</summary>
+    public int? length;
+    /// <summary>Wire field precision.</summary>
+    public int? precision;
+    /// <summary>Wire field scale.</summary>
+    public int? scale;
+    /// <summary>Wire field inferredPgType.</summary>
+    public string inferredPgType = null!;
+    /// <summary>Wire field usePostgresIdentity.</summary>
+    public bool usePostgresIdentity;
+    /// <summary>Wire field isAuditable.</summary>
+    public bool? isAuditable;
+    /// <summary>Wire field auditableType — const-class string mirror.</summary>
+    public string? auditableType;
+    /// <summary>Wire field isDeletable.</summary>
+    public bool? isDeletable;
+    /// <summary>Wire field deletableType — const-class string mirror.</summary>
+    public string? deletableType;
+    /// <summary>Wire field isSynchronizable.</summary>
+    public bool? isSynchronizable;
+    /// <summary>Wire field synchronizableType — const-class string mirror.</summary>
+    public string? synchronizableType;
+    /// <summary>Wire field isClone.</summary>
+    public bool? isClone;
+    /// <summary>Wire field cloneType — const-class string mirror.</summary>
+    public string? cloneType;
+    /// <summary>Wire field refEntity.</summary>
+    public string? refEntity;
+    /// <summary>Wire field seqBound — cross-repo intersection, opaque flow until the sequence module converts.</summary>
+    public object? seqBound;
+    /// <summary>Wire field ianaOf.</summary>
+    public string? ianaOf;
+    /// <summary>Wire field reasonOf.</summary>
+    public string? reasonOf;
+    /// <summary>Wire field writeMode — inline string-literal union mirror.</summary>
+    public string? writeMode;
+    /// <summary>Wire field fieldSecured.</summary>
+    public bool? fieldSecured;
+    /// <summary>Wire field securedHot.</summary>
+    public bool? securedHot;
+    /// <summary>Wire field personalData.</summary>
+    public bool? personalData;
+    /// <summary>Wire field ownershipEdge.</summary>
+    public string? ownershipEdge;
+    /// <summary>Wire field castInJoin.</summary>
+    public string? castInJoin;
+    /// <summary>Wire field isPartition.</summary>
+    public bool? isPartition;
+    /// <summary>Wire field partitionOpts.</summary>
+    public PartitionOptions? partitionOpts;
+    /// <summary>Wire field retentionOpts.</summary>
+    public RetentionOptsFrame? retentionOpts;
+}
+`,
+  ReasonCompanionOfFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ ownerTable: string; parentField: string; kind: "vocab" | "graph" }</c> — mutable fields, object-literal population.</summary>
+public sealed class ReasonCompanionOfFrame
+{
+    /// <summary>Wire field ownerTable.</summary>
+    public string ownerTable = null!;
+    /// <summary>Wire field parentField.</summary>
+    public string parentField = null!;
+    /// <summary>Wire field kind.</summary>
+    public string kind = null!;
+}
+`,
+
   EntitySchemaMeta: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ tableSchema?: string; tableName?: string }</c> — mutable fields, object-literal population.</summary>
 public sealed class EntitySchemaMeta
 {
@@ -1080,6 +1349,8 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
     case "bigint": return opt("global::System.Numerics.BigInteger");
     case "Date": return opt("global::System.DateTimeOffset");
     case "EntityClass": return opt("global::System.Type");
+    case "Function": return opt("global::System.Type");
+    case "string | symbol": return opt("string");
     case "string[]": case "readonly string[]": case "ReadonlyArray<string>":
       return opt("global::System.Collections.Generic.List<string>");
     // string-literal union aliases + string enum — type positions are string;
@@ -1121,9 +1392,43 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
   }
   if (t === "bigint | null") return "global::System.Numerics.BigInteger?";
   if (t === "Date | null") return "global::System.DateTimeOffset?";
+  // curated mega-frames — exact-shape registry keys (probe-exact). Matches
+  // MUST precede the union collapse: frame shapes carry inline literal unions.
+  if (t === COLUMN_META_SHAPE) return opt("EntityPersistenceColumnMeta");
+  if (t === "{ sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }") return opt("IndexGroupColFrame");
+  if (t === "{ cols: { sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }[]; using: IndexMethod; opclass?: string; where?: string; with?: Record<string, string | number> }") return opt("IndexGroupFrame");
+  if (t === "{ ownerTable: string; parentField: string }") return opt("ReasonVocabularyOfFrame");
+  if (t === "{ propertyKey: string; sqlName: string; expr: string; pgType?: string; nullable?: boolean }") return opt("CalculatedMetaFrame");
+  if (t === "{ column: string; interval: string; keepTable: boolean; premake?: number }") return opt("PartitionDeclFrame");
+  if (t === "{ column: string; duration: string }") return opt("RetentionDeclFrame");
+  if (t === "{ parentTable: string; parentSchema: string; refColumn: string; parentRefColumn: string }") return opt("PartitionChildOfDeclFrame");
+  if (t === "{ name: string; columns: string[]; using: IndexMethod; opclass?: string; where?: string; sort?: (\"asc\" | \"desc\")[]; nulls?: (\"first\" | \"last\")[]; with?: Record<string, string | number>; expressions?: string[]; isUnique?: boolean }") return opt("IndexDeclFrame");
+  if (t === "{ column: string; refSchema: string; refTable: string; refColumn: string; onDelete: ForeignKeyAction; onUpdate: ForeignKeyAction; name: string }") return opt("ForeignKeyDeclFrame");
+  if (t === "{ name: string; order: number }") return opt("UniqueMembershipFrame");
+  if (t === "{ duration: string }") return opt("RetentionOptsFrame");
+  // Record<string, frame> recursion — the indexed-access-resolved columns
+  // meta is the family head: typed dictionaries, never object? collapse.
+  if (t.startsWith("Record<string, {") && t.endsWith("}>")) {
+    const innerFrame = mapDalMemberType(t.slice("Record<string, ".length, -2), true).replace(/\?$/, "");
+    return opt(`global::System.Collections.Generic.Dictionary<string, ${innerFrame}>`);
+  }
+  // frame arrays — `{shape}[]` — the suffix sits outside the braces; the
+  // space-guarded array branch below cannot see them (frames have spaces).
+  if (t.endsWith("}[]")) {
+    const innerFrame2 = mapDalMemberType(t.slice(0, -2), true).replace(/\?$/, "");
+    return opt(`global::System.Collections.Generic.List<${innerFrame2}>`);
+  }
   // multi-unions of value shapes (bigint|string ids, Date|DalNow sentinel
   // union) — object-typed: the runtime values flow through untouched (exact
   // behavioral mirror); the compile-time precision loss is coverage-noted.
+  // inline string-literal unions — `"asc" | "desc"` (optionally parenthesized)
+  // are string at runtime exactly; the exhaustiveness precision loss is
+  // compile-time-only even in the reference. MUST precede the object collapse.
+  {
+    const stripped = t.replace(/^\((.+)\)$/, "$1");
+    const parts = stripped.split(" | ");
+    if (parts.length > 1 && parts.every((p) => /^"[^"]*"$/.test(p.trim()))) return opt("string");
+  }
   if (t.includes(" | ")) return "object?";
   if (t === "Record<string, string | null>") return "global::System.Collections.Generic.Dictionary<string, string?>";
   if (t.startsWith("Record<string,")) return "global::System.Collections.Generic.Dictionary<string, object?>";

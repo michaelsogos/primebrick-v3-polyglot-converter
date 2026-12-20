@@ -1,5 +1,6 @@
 {
   "pipelineVersion": "0.1.0-w01",
+  "generatedAt": "deterministic — never a timestamp",
   "targets": [
     {
       "source": "src/ext-json.ts",
@@ -225,7 +226,8 @@
         },
         {
           "name": "assertUuidV7Value",
-          "status": "converted"
+          "status": "unresolved",
+          "detail": "unsupported construct: String(unknown) — non-string operand stringification is a conversion decision — the identity covers string operands exactly"
         },
         {
           "name": "auditEntityId",
@@ -524,8 +526,7 @@
         },
         {
           "name": "discoverInstancePropertyKeys",
-          "status": "unresolved",
-          "detail": "unsupported construct: new (ctor as any)(...) — no target type in the constructor table"
+          "status": "converted"
         },
         {
           "name": "collectMetaChain",
@@ -626,8 +627,7 @@
         },
         {
           "name": "sequenceBoundUuid",
-          "status": "unresolved",
-          "detail": "unsupported construct: new Bun.CryptoHasher(...) — no target type in the constructor table — no fragment ledger entry for structural hash c43fc8d5567d89fa"
+          "status": "converted"
         },
         {
           "name": "SequenceField",
@@ -641,8 +641,7 @@
         },
         {
           "name": "markReasonCompanion",
-          "status": "unresolved",
-          "detail": "parameter 'of' type '{ ownerTable: string; parentField: string; kind: \"vocab\" | \"graph\" }' has no §6.4 mapping"
+          "status": "converted"
         },
         {
           "name": "markReasonVocabulary",
@@ -723,8 +722,7 @@
         },
         {
           "name": "isEntityClass",
-          "status": "unresolved",
-          "detail": "unsupported construct: typeof comparison — typeof operand not a string literal in the idiom table — no fragment ledger entry for structural hash 1d6295fd8320494a"
+          "status": "converted"
         },
         {
           "name": "hasAuditTrail",
@@ -748,13 +746,11 @@
         },
         {
           "name": "getColumnName",
-          "status": "unresolved",
-          "detail": "parameter 'propertyKey' type 'string | symbol' has no §6.4 mapping"
+          "status": "converted"
         },
         {
           "name": "getCalculatedColumn",
-          "status": "unresolved",
-          "detail": "parameter 'propertyKey' type 'string | symbol' has no §6.4 mapping"
+          "status": "converted"
         },
         {
           "name": "getPrimaryKeyColumn",
@@ -766,13 +762,11 @@
         },
         {
           "name": "getEntityPersistenceMeta",
-          "status": "unresolved",
-          "detail": "unsupported construct: type annotation 'EntityPersistenceMeta[\"columns\"]' — not in the internal type table — no fragment ledger entry for structural hash a761102fa138680e"
+          "status": "converted"
         },
         {
           "name": "physicalBaseColumns",
-          "status": "unresolved",
-          "detail": "return type 'EntityPersistenceMeta[\"columns\"][string][]' has no §6.4 mapping"
+          "status": "converted"
         },
         {
           "name": "AuditableFieldType",
@@ -801,8 +795,8 @@
         },
         {
           "name": "EntityClass",
-          "status": "unresolved",
-          "detail": "type-alias conversion loud: type alias EntityClass is not an object literal shape — outside the carrier idiom"
+          "status": "converted",
+          "detail": "constructor-type alias — transparent, type positions map to System.Type (EntityClass design); zero runtime presence in the reference, zero emission"
         },
         {
           "name": "IndexMethod",
@@ -846,8 +840,8 @@
         },
         {
           "name": "PartitionFieldOptions",
-          "status": "unresolved",
-          "detail": "type-alias conversion loud: type alias PartitionFieldOptions is not an object literal shape — outside the carrier idiom"
+          "status": "converted",
+          "detail": "alias-of-alias of PartitionOptions — transparent compile-time documentation; positions resolve to the target carrier"
         },
         {
           "name": "PartitionChildOfOptions",
@@ -876,8 +870,8 @@
         },
         {
           "name": "SequenceBound",
-          "status": "unresolved",
-          "detail": "type-alias conversion loud: type alias SequenceBound intersection reference 'SequenceDecl' is not an object-literal sibling carrier"
+          "status": "excluded",
+          "detail": "cross-repo intersection — SequenceDecl lives in @primebrick/core (sequence.ts, unconverted web module); the intersection flattening is bounded to object-literal sibling carriers and cannot reach across repos. Type positions collapse to object? — opaque flow, coverage-noted — until the sequence module conversion lands; consumer member access (seqBound.uuid/.name) is the repository-era concern, never silently precise"
         },
         {
           "name": "EntityPersistenceMeta",
@@ -891,8 +885,8 @@
         },
         {
           "name": "META",
-          "status": "unresolved",
-          "detail": "const initializer kind 'NewExpression' outside the deterministic-data table"
+          "status": "converted",
+          "detail": "registration-store seam — constructor-keyed metadata; weak keys unobservable for eternal type keys, strong Dictionary mirror"
         },
         {
           "name": "PartitionField",

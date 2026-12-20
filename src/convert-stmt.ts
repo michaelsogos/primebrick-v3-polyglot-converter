@@ -9,10 +9,10 @@
  * signatures follow the §6.4 table instead (number → double).
  */
 import type { Node, Statement, VariableDeclaration } from "ts-morph";
-import { SyntaxKind } from "ts-morph";
+import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr, CsStmt } from "./csharp-emit.js";
 import { convertExpr, convertCondition, ConversionUnsupported, pushScope, popScope, resolveIdent, type ConversionContext } from "./convert-expr.js";
-import { csIdent, mapType } from "./transpile.js";
+import { csIdent, mapType, resolveStructuralText } from "./transpile.js";
 
 const exprStmt = (expr: CsExpr): CsStmt => ({ kind: "expr", expr });
 
@@ -60,6 +60,35 @@ export function typeNodeToCs(typeText: string): string {
     const rt = typeNodeToCs(fnMatch[3]!.trim());
     return `global::System.Func<${pt === "int" ? "double" : pt}, ${rt}>`;
   }
+  // constructor tokens + key types — MUST precede the uppercase-verbatim
+  // rule: these names are uppercase-led too, and verbatim emission would be
+  // a silent lie (no such types exist in the mirror world).
+  if (t === "Function") return "global::System.Type";
+  if (t === "PropertyKey") return "string"; // entity property keys are never symbols/numbers in practice — the SQL-named collapse, coverage-noted
+  // Map/WeakMap/Set generic applications — the collection mirrors, recursive
+  // type arguments. MUST precede the uppercase-verbatim delegation path:
+  // the carrier-generic regex below never matches these (excluded heads).
+  if (t.startsWith("Map<") || t.startsWith("WeakMap<") || t.startsWith("ReadonlyMap<")) {
+    const innerArgs = t.slice(t.indexOf("<") + 1, -1);
+    // depth-aware top-level comma — nested generic arguments carry commas
+    // of their own; naive indexOf would split inside them.
+    let depth = 0; let commaAt = -1;
+    for (let ci = 0; ci < innerArgs.length; ci++) {
+      const ch = innerArgs[ci];
+      if (ch === "<") depth++;
+      else if (ch === ">") depth--;
+      else if (ch === "," && depth === 0) { commaAt = ci; break; }
+    }
+    if (commaAt > 0) {
+      const k = typeNodeToCs(innerArgs.slice(0, commaAt).trim());
+      const v = typeNodeToCs(innerArgs.slice(commaAt + 1).trim());
+      return `global::System.Collections.Generic.Dictionary<${k}, ${v}>`;
+    }
+  }
+  if (t.startsWith("Set<") && t.endsWith(">")) {
+    const el = typeNodeToCs(t.slice(4, -1).trim());
+    return `OrderedSet<${el}>`;
+  }
   // converted interfaces — the class carries the same name.
   if (/^[A-Z]\w+$/.test(t)) return t;
   if (t.startsWith("Record<string,")) return "global::PrimeBrick.Core.ExtJsonObject";
@@ -71,10 +100,21 @@ export function typeNodeToCs(typeText: string): string {
   throw new ConversionUnsupported(`type annotation '${typeText}'`, "not in the internal type table");
 }
 
-/** declaration type decision: explicit annotation wins; var otherwise. */
+/** declaration type decision: explicit annotation wins; var otherwise.
+ *  Type-computation annotations (indexed access et al.) resolve through the
+ *  compiler's own evaluation — never a guess — when the text table is loud. */
 function declType(decl: VariableDeclaration): string | null {
   const typeNode = decl.getTypeNode();
-  if (typeNode) return typeNodeToCs(typeNode.getText());
+  if (typeNode) {
+    try {
+      return typeNodeToCs(typeNode.getText());
+    } catch (e) {
+      if (!(e instanceof ConversionUnsupported)) throw e;
+      const structural = resolveStructuralText(typeNode);
+      if (structural !== null) return typeNodeToCs(structural);
+      throw e;
+    }
+  }
   return null;
 }
 
@@ -179,9 +219,18 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
         for (const decl of (initNode as import("ts-morph").VariableDeclarationList).getDeclarations()) {
           const name = decl.getName();
           const initExpr = decl.getInitializer();
-          // loop counters — the numeric-narrowing idiom: int, always.
+          // loop counters — the numeric-narrowing idiom: int for number-typed
+          // initializers. Non-numeric loop variables (the prototype-chain
+          // walk `for (let p = ctor; …)` carries System.Type) infer var —
+          // never the numeric lie. Numeric LITERALS type as their literal
+          // (`0`), never `number` — kind-included, never text-only.
+          const isNumericInit = initExpr !== undefined && (
+            initExpr.getType().getText() === "number"
+            || initExpr.getKind() === SyntaxKind.NumericLiteral
+            || (initExpr.getType().getFlags() & ts.TypeFlags.NumberLiteral) !== 0
+          );
           init.push({
-            kind: "decl", typeName: "int", name: csIdent(name),
+            kind: "decl", typeName: isNumericInit ? "int" : "var", name: csIdent(name),
             init: initExpr ? convertExpr(initExpr, ctx) : null,
           });
         }
