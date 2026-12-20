@@ -296,7 +296,7 @@
         {
           "name": "Repository",
           "status": "unresolved",
-          "detail": "instance-class emitted with 46 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent: unsupported construct: parameter 'evt' of emitEntityEvent; bulkBegin: unsupported construct: parameter 'options' of bulkBegin; obliviateRows: unsupported construct: parameter 'targets' of obliviateRows; fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findById: unsupported construct: parame"
+          "detail": "instance-class emitted with 34 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent: unsupported construct: parameter 'evt' of emitEntityEvent; bulkBegin: unsupported construct: return type of bulkBegin; obliviateRows: unsupported construct: parameter 'targets' of obliviateRows; fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findById: unsupported construct: parameter 'id'"
         },
         {
           "name": "Queryable",
@@ -312,6 +312,112 @@
           "name": "noopLogger",
           "status": "excluded",
           "detail": "LoggerPort engine-port binding — the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
+        }
+      ]
+    },
+    {
+      "source": "src/types/types.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DalTypes.cs",
+      "symbols": [
+        {
+          "name": "TimeoutOverrideOptions",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "AuditWriteResult",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "AuditPort",
+          "status": "converted",
+          "detail": "behavioral port interface — verbatim members"
+        },
+        {
+          "name": "LoggerPort",
+          "status": "converted",
+          "detail": "behavioral port interface — verbatim members"
+        },
+        {
+          "name": "AuditAction",
+          "status": "converted",
+          "detail": "string-valued enum — static const string members, verbatim values"
+        },
+        {
+          "name": "WithDeletedRecords",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "FindByIdOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "FindOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "VectorDistanceOp",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "VectorSearchOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "FindByUUIDOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "PaginatedEntity",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "OnConflictMode",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "WriteOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "AuditableWriteOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "MatchByOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "BulkResult",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "BulkOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "UpsertOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "AuditParams",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
         }
       ]
     }
