@@ -8,13 +8,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { Project, SyntaxKind } from "ts-morph";
 import type { ConversionManifest, ConversionTarget } from "./manifest.js";
-import { analyzeModule, mapType, resolveTypeViaChecker, csIdent } from "./transpile.js";
+import { analyzeModule, mapType, resolveTypeViaChecker, resolveStructuralText, csIdent } from "./transpile.js";
 import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature } from "./convert-module.js";
 import { convertInstanceClass } from "./convert-class.js";
 import { ConversionUnsupported } from "./convert-expr.js";
 import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertUnionFlattenedCarrier, convertStringEnum, convertPortInterface, mapDalMemberType, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
-  SPREAD_TYPE, FRAME_CARRIERS } from "./support-emit.js";
+  SPREAD_TYPE, FRAME_CARRIERS, MAP_ACCESS_TYPE } from "./support-emit.js";
 import { emitStatements } from "./csharp-emit.js";
 import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
 
@@ -83,12 +83,31 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   // the reference repo's node_modules, and in-memory isolation blinds the
   // checker (verified empirically: Buffer-typed receivers lost every idiom).
   // The source text still comes from the fingerprinted read — same bytes.
+  // type environment — explicit typeRoots + types computed from the TARGET
+  // reference repo's node_modules. Without this the ambient inclusion only
+  // sees @types/* — bun-types (a standalone package, the CryptoHasher seam
+  // type source) never resolves and every engine-seam chain degrades to
+  // any, blinding every downstream type-directed idiom (verified empirically:
+  // digest chains typed any, string methods passed verbatim). Explicit types
+  // DISABLES automatic @types inclusion — every present package is listed.
+  const refRoot = resolveSibling(converterRoot, refRepoName);
+  const nmRoot = path.join(refRoot, "node_modules");
+  const atTypesDir = path.join(nmRoot, "@types");
+  const ambientTypes: string[] = [];
+  if (fs.existsSync(atTypesDir)) {
+    for (const entry of fs.readdirSync(atTypesDir)) {
+      if (!entry.startsWith(".") && !entry.startsWith("@")) ambientTypes.push(entry);
+    }
+  }
+  if (fs.existsSync(path.join(nmRoot, "bun-types"))) ambientTypes.push("bun-types");
   const project = new Project({
     compilerOptions: {
       target: 99, // ESNext — the reference repos target ES2022+, superset-safe
       strict: true,
       skipLibCheck: true,
       moduleResolution: 99 as never, // NodeNext — matches the reference repos
+      typeRoots: [atTypesDir, nmRoot],
+      types: ambientTypes,
     },
   });
   // overwrite: import-driven resolution can pull the same real file into
@@ -131,9 +150,31 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   // the object-literal direction exactly like declared carriers.
   interfaceMembers.set("EntitySchemaMeta", ["tableSchema", "tableName"]);
   interfaceMembers.set("SchemaDomainViolationDetails", ["entity", "schema", "allowed"]);
+  interfaceMembers.set("ReasonCompanionOfFrame", ["ownerTable", "parentField", "kind"]);
   interfaceMembers.set("AsSqlFrame", ["as", "sql"]);
   interfaceMembers.set("JoinOptionsFrame", ["castRightTo", "castLeftTo", "rightExpr"]);
   interfaceMembers.set("JoinOptionsInputFrame", ["castRightTo", "castLeftTo", "rightExpr", "alias", "display", "projections"]);
+  // batch-9 mega-frame — the per-column persistence meta: probe-exact member
+  // list of the indexed-access-resolved shape. Nested frames keysetted too.
+  interfaceMembers.set("EntityPersistenceColumnMeta", [
+    "propertyKey", "sqlName", "isKey", "isUnique", "uniques", "nullable", "nullableAuthored",
+    "pgType", "jsType", "defaultSql", "length", "precision", "scale", "inferredPgType",
+    "usePostgresIdentity", "isAuditable", "auditableType", "isDeletable", "deletableType",
+    "isSynchronizable", "synchronizableType", "isClone", "cloneType", "refEntity", "seqBound",
+    "ianaOf", "reasonOf", "writeMode", "fieldSecured", "securedHot", "personalData",
+    "ownershipEdge", "castInJoin", "isPartition", "partitionOpts", "isRetention", "retentionOpts",
+  ]);
+  interfaceMembers.set("UniqueMembershipFrame", ["name", "order"]);
+  interfaceMembers.set("IndexGroupColFrame", ["sqlName", "order", "sort", "nulls"]);
+  interfaceMembers.set("IndexGroupFrame", ["cols", "using", "opclass", "where", "with"]);
+  interfaceMembers.set("ReasonVocabularyOfFrame", ["ownerTable", "parentField"]);
+  interfaceMembers.set("CalculatedMetaFrame", ["propertyKey", "sqlName", "expr", "pgType", "nullable"]);
+  interfaceMembers.set("PartitionDeclFrame", ["column", "interval", "keepTable", "premake"]);
+  interfaceMembers.set("RetentionDeclFrame", ["column", "duration"]);
+  interfaceMembers.set("PartitionChildOfDeclFrame", ["parentTable", "parentSchema", "refColumn", "parentRefColumn"]);
+  interfaceMembers.set("IndexDeclFrame", ["name", "columns", "using", "opclass", "where", "sort", "nulls", "with", "expressions", "isUnique"]);
+  interfaceMembers.set("ForeignKeyDeclFrame", ["column", "refSchema", "refTable", "refColumn", "onDelete", "onUpdate", "name"]);
+  interfaceMembers.set("RetentionOptsFrame", ["duration"]);
   // discriminated-union flattened carriers — the subset-match direction uses
   // the UNION of all case members: any case literal subset-matches its own
   // union carrier. Sibling-carrier reference cases contribute their members.
@@ -250,6 +291,10 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
         // compiler evaluates the computation; the resolved symbol is the type.
         const resolved = resolveTypeViaChecker(p.getTypeNode()!);
         if (resolved !== null) csType = mapType(resolved);
+        if (!csType) {
+          const structural = resolveStructuralText(p.getTypeNode()!);
+          if (structural !== null) csType = mapType(structural);
+        }
       }
       if (!csType) {
         coverageSymbols.push({ name, status: "unresolved", detail: `parameter '${p.getName()}' type '${typeText}' has no §6.4 mapping` });
@@ -300,6 +345,10 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     if (!returnType && fn.getReturnTypeNode() !== undefined) {
       const resolved = resolveTypeViaChecker(fn.getReturnTypeNode()!);
       if (resolved !== null) returnType = mapType(resolved);
+      if (!returnType) {
+        const structural = resolveStructuralText(fn.getReturnTypeNode()!);
+        if (structural !== null) returnType = mapType(structural);
+      }
     }
     if (!returnType) {
       coverageSymbols.push({ name, status: "unresolved", detail: `return type '${returnText}' has no §6.4 mapping` });
@@ -471,6 +520,26 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
         }
       }
     }
+    // transparent aliases — compile-time-only names with zero runtime
+    // presence and zero emission need:
+    //  (a) constructor-type aliases (`abstract new (...) => object` — the
+    //      EntityClass shape): class constructors as values mirror to
+    //      System.Type (batch-6 ledgered design); type positions already
+    //      resolve through the mapper tables.
+    //  (b) alias-of-alias (`type X = Y` — pure documentation renaming):
+    //      positions resolve to the target carrier verbatim.
+    const akind = aliasTypeNode?.getKind();
+    if (akind === SyntaxKind.ConstructorType) {
+      coverageSymbols.push({ name: aname, status: "converted", detail: "constructor-type alias — transparent, type positions map to System.Type (EntityClass design); zero runtime presence in the reference, zero emission" });
+      continue;
+    }
+    if (akind === SyntaxKind.TypeReference && aliasTypeNode) {
+      const refName = (aliasTypeNode as unknown as { getTypeName(): { getText(): string } }).getTypeName().getText();
+      if (/^[A-Z]/.test(refName) && !aliasTypeNode.getText().includes("<")) {
+        coverageSymbols.push({ name: aname, status: "converted", detail: `alias-of-alias of ${refName} — transparent compile-time documentation; positions resolve to the target carrier` });
+        continue;
+      }
+    }
     try {
       const mapper = target.memberSemantics === "internal" ? mapDalMemberType : undefined;
       const text = mapper ? convertTypeAliasCarrier(alias, mapper) : convertTypeAliasCarrier(alias);
@@ -590,6 +659,8 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       coverageSymbols.push({ name: c.name, status: "converted", detail: "mutable module state — static backing field" });
     } else if (c.initializerKind === "NewExpression" && (c.initializerText ?? "").startsWith("new Set(")) {
       coverageSymbols.push({ name: c.name, status: "converted", detail: "deterministic data set — ordered-set emission" });
+    } else if (c.initializerKind === "NewExpression" && (c.initializerText ?? "").startsWith("new WeakMap<")) {
+      coverageSymbols.push({ name: c.name, status: "converted", detail: "registration-store seam — constructor-keyed metadata; weak keys unobservable for eternal type keys, strong Dictionary mirror" });
     } else if (c.initializerKind === "CallExpression" && (c.initializerText ?? "").startsWith("Symbol(")) {
       coverageSymbols.push({ name: c.name, status: "converted", detail: "unique-symbol construction token — static readonly object, reference-identity gate" });
     } else if (!c.isRegex) {
@@ -624,10 +695,31 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   // it. The duplication the compile gate condemned (CS0101) is impossible
   // again by construction.
   if (target.orderedSetOwner === true && scanText.includes("OrderedSet<")) supportTypes.push(ORDERED_SET_TYPE);
-  if (scanText.includes("Spread.Merge")) supportTypes.push(SPREAD_TYPE);
-  for (const [frameName, frameText] of Object.entries(FRAME_CARRIERS)) {
-    if (scanText.includes(frameName)) supportTypes.push(frameText);
+  if (scanText.includes("Spread.Merge") || scanText.includes("Spread.Enumerate")) supportTypes.push(SPREAD_TYPE);
+  if (scanText.includes("MapGetOrNull")) supportTypes.push(MAP_ACCESS_TYPE);
+  // transitive frame scan — nested frames referenced only inside another
+  // carrier's own body (the batch-9 mega-frame family) never appear in the
+  // scan text: selection iterates to fixpoint so a selected frame's body
+  // contributes its own references. Deterministic: discovery order follows
+  // the entries order each pass — scan-direct frames keep the exact legacy
+  // sequence (byte-identical regeneration of every pre-batch-9 output).
+  const frameEntries = Object.entries(FRAME_CARRIERS);
+  const selectedFrames: string[] = [];
+  const frameScanParts = [scanText];
+  let frameScanChanged = true;
+  while (frameScanChanged) {
+    frameScanChanged = false;
+    const frameScanText = frameScanParts.join("\n");
+    for (const [frameName, frameText] of frameEntries) {
+      if (selectedFrames.includes(frameName)) continue;
+      if (frameScanText.includes(frameName)) {
+        selectedFrames.push(frameName);
+        frameScanParts.push(frameText);
+        frameScanChanged = true;
+      }
+    }
   }
+  for (const frameName of selectedFrames) supportTypes.push(FRAME_CARRIERS[frameName]!);
   const helperTypes: string[] = [];
   for (const iface of analysis.interfaces) {
     if (!iface.isExported() && scanText.includes(iface.getName())) helperTypes.push(convertInterfaceToClass(iface));

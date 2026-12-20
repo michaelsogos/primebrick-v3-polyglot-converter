@@ -128,17 +128,17 @@
         {
           "name": "setMessageKeyProvider",
           "status": "excluded",
-          "detail": "process-lifetime singleton registry — runtime machinery of the row-27 surface, same deferral"
+          "detail": "process-lifetime singleton registry â€” runtime machinery of the row-27 surface, same deferral"
         },
         {
           "name": "getMessageKeyProvider",
           "status": "excluded",
-          "detail": "process-lifetime singleton registry — runtime machinery of the row-27 surface, same deferral"
+          "detail": "process-lifetime singleton registry â€” runtime machinery of the row-27 surface, same deferral"
         },
         {
           "name": "MessageKeyProvider",
           "status": "excluded",
-          "detail": "runtime async machinery (PG reader port, debounce, cache) — its conformance surface is inventory row 27 message-key-provider; conversion deferred there, never silently dropped"
+          "detail": "runtime async machinery (PG reader port, debounce, cache) â€” its conformance surface is inventory row 27 message-key-provider; conversion deferred there, never silently dropped"
         },
         {
           "name": "MessageKeyMaterial",
@@ -148,7 +148,7 @@
         {
           "name": "MessageKeyMaterialReader",
           "status": "excluded",
-          "detail": "reader type alias of the row-27 MessageKeyProvider class machinery — same deferral (async Promise surface, MG2 investment)"
+          "detail": "reader type alias of the row-27 MessageKeyProvider class machinery â€” same deferral (async Promise surface, MG2 investment)"
         },
         {
           "name": "MESSAGE_KEY_PART_A",
@@ -158,7 +158,7 @@
         {
           "name": "activeMessageKeyProvider",
           "status": "excluded",
-          "detail": "singleton registry backing field — same row-27 runtime machinery deferral"
+          "detail": "singleton registry backing field â€” same row-27 runtime machinery deferral"
         }
       ]
     },
@@ -226,7 +226,8 @@
         },
         {
           "name": "assertUuidV7Value",
-          "status": "converted"
+          "status": "unresolved",
+          "detail": "unsupported construct: String(unknown) — non-string operand stringification is a conversion decision — the identity covers string operands exactly"
         },
         {
           "name": "auditEntityId",
@@ -301,7 +302,7 @@
         {
           "name": "Queryable",
           "status": "excluded",
-          "detail": "driver-boundary seam — hand-written native shell per the ratified MG2 design (recording fake in testee, Npgsql thin shell live); the generated references resolve to the shell type verbatim"
+          "detail": "driver-boundary seam â€” hand-written native shell per the ratified MG2 design (recording fake in testee, Npgsql thin shell live); the generated references resolve to the shell type verbatim"
         },
         {
           "name": "REPO_INTERNAL",
@@ -311,7 +312,7 @@
         {
           "name": "noopLogger",
           "status": "excluded",
-          "detail": "LoggerPort engine-port binding — the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
+          "detail": "LoggerPort engine-port binding â€” the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
         }
       ]
     },
@@ -508,6 +509,389 @@
           "name": "Project",
           "status": "converted",
           "detail": "namespace const → static class (2 methods)"
+        }
+      ]
+    },
+    {
+      "source": "src/meta/entity-decorators.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/EntityDecorators.cs",
+      "symbols": [
+        {
+          "name": "ensureMeta",
+          "status": "converted"
+        },
+        {
+          "name": "touchColumn",
+          "status": "converted"
+        },
+        {
+          "name": "discoverInstancePropertyKeys",
+          "status": "converted"
+        },
+        {
+          "name": "collectMetaChain",
+          "status": "converted"
+        },
+        {
+          "name": "hasInheritedColumnRegistration",
+          "status": "converted"
+        },
+        {
+          "name": "collectEntityColumnRegistrations",
+          "status": "converted"
+        },
+        {
+          "name": "collectCalculatedRegistrations",
+          "status": "converted"
+        },
+        {
+          "name": "collectUniqueMemberGroups",
+          "status": "converted"
+        },
+        {
+          "name": "hasInheritedCalculatedRegistration",
+          "status": "converted"
+        },
+        {
+          "name": "assertNonEmptyColumnOptions",
+          "status": "converted"
+        },
+        {
+          "name": "syncImplicitEntityColumns",
+          "status": "converted"
+        },
+        {
+          "name": "Entity",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "PublicEntity",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "Column",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "Calculated",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "IsNotColumn",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "Unique",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "UniqueIndex",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "Key",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "AuditableField",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "DeletableField",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "SynchronizableField",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "CloneField",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "Ref",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "sequenceBoundUuid",
+          "status": "converted"
+        },
+        {
+          "name": "SequenceField",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "IanaOf",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "markReasonCompanion",
+          "status": "converted"
+        },
+        {
+          "name": "markReasonVocabulary",
+          "status": "converted"
+        },
+        {
+          "name": "ReasonOf",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "WriteOnce",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "FieldSecured",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "OwnershipEdge",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "AuditTrail",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "AuditTrailEntity",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "Partition",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "Retention",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "Index",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "ForeignKey",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "PartitionChildOf",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "Dict",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "getDictFacet",
+          "status": "converted"
+        },
+        {
+          "name": "Relation",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        },
+        {
+          "name": "getRelationFacet",
+          "status": "converted"
+        },
+        {
+          "name": "isEntityClass",
+          "status": "converted"
+        },
+        {
+          "name": "hasAuditTrail",
+          "status": "converted"
+        },
+        {
+          "name": "isClonableEntity",
+          "status": "converted"
+        },
+        {
+          "name": "getTableName",
+          "status": "converted"
+        },
+        {
+          "name": "getQualifiedTableName",
+          "status": "converted"
+        },
+        {
+          "name": "getEntityName",
+          "status": "converted"
+        },
+        {
+          "name": "getColumnName",
+          "status": "converted"
+        },
+        {
+          "name": "getCalculatedColumn",
+          "status": "converted"
+        },
+        {
+          "name": "getPrimaryKeyColumn",
+          "status": "converted"
+        },
+        {
+          "name": "listEntityPersistencePropertyKeys",
+          "status": "converted"
+        },
+        {
+          "name": "getEntityPersistenceMeta",
+          "status": "converted"
+        },
+        {
+          "name": "physicalBaseColumns",
+          "status": "converted"
+        },
+        {
+          "name": "AuditableFieldType",
+          "status": "converted",
+          "detail": "string-valued enum — static const string members, verbatim values"
+        },
+        {
+          "name": "DeletableFieldType",
+          "status": "converted",
+          "detail": "string-valued enum — static const string members, verbatim values"
+        },
+        {
+          "name": "SynchronizableFieldType",
+          "status": "converted",
+          "detail": "string-valued enum — static const string members, verbatim values"
+        },
+        {
+          "name": "CloneFieldType",
+          "status": "converted",
+          "detail": "string-valued enum — static const string members, verbatim values"
+        },
+        {
+          "name": "ColumnDefault",
+          "status": "converted",
+          "detail": "string-valued enum — static const string members, verbatim values"
+        },
+        {
+          "name": "EntityClass",
+          "status": "converted",
+          "detail": "constructor-type alias — transparent, type positions map to System.Type (EntityClass design); zero runtime presence in the reference, zero emission"
+        },
+        {
+          "name": "IndexMethod",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "IndexOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "IndexSpecColumn",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "IndexSpec",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "ForeignKeyAction",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "ForeignKeyOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "ColumnOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "PartitionOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "PartitionFieldOptions",
+          "status": "converted",
+          "detail": "alias-of-alias of PartitionOptions — transparent compile-time documentation; positions resolve to the target carrier"
+        },
+        {
+          "name": "PartitionChildOfOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "EntityOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "CalculatedOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "UniqueIndexSpec",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "KeyOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "SequenceBound",
+          "status": "excluded",
+          "detail": "cross-repo intersection — SequenceDecl lives in @primebrick/core (sequence.ts, unconverted web module); the intersection flattening is bounded to object-literal sibling carriers and cannot reach across repos. Type positions collapse to object? — opaque flow, coverage-noted — until the sequence module conversion lands; consumer member access (seqBound.uuid/.name) is the repository-era concern, never silently precise"
+        },
+        {
+          "name": "EntityPersistenceMeta",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "WHERE_KEYWORDS",
+          "status": "converted",
+          "detail": "deterministic data set — ordered-set emission"
+        },
+        {
+          "name": "META",
+          "status": "converted",
+          "detail": "registration-store seam — constructor-keyed metadata; weak keys unobservable for eternal type keys, strong Dictionary mirror"
+        },
+        {
+          "name": "PartitionField",
+          "status": "excluded",
+          "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
         }
       ]
     }

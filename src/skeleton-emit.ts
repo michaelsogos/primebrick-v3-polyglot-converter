@@ -134,6 +134,17 @@ export function emitSkeleton(input: SkeletonInput): string {
         const items = elements.map((e) => e.slice(1, -1).replace(/\\/g, "\\\\").replace(/"/g, '\\"'));
         out.push(`    private static readonly OrderedSet<string> ${constName(c.name)} = new OrderedSet<string>(new string[] { ${items.map((i) => `"${i}"`).join(", ")} });\n`);
         anyConst = true;
+      } else if (c.initializerKind === "NewExpression" && (c.initializerText ?? "").startsWith("new WeakMap<")) {
+        // registration-store seam — WeakMap constructor-keyed metadata. Weak
+        // keys are unobservable for type keys (constructors are eternal in
+        // practice), the strong Dictionary is the exact behavioral mirror.
+        // Type arguments map through the internal table (Function → Type).
+        const wm = (c.initializerText ?? "").match(/^new WeakMap<([^,]+),\s*([^>]+)>\(\)$/);
+        if (!wm) continue; // coverage loud
+        const keyCs = typeNodeToCs(wm[1]!.trim());
+        const valCs = typeNodeToCs(wm[2]!.trim());
+        out.push(`    private static readonly global::System.Collections.Generic.Dictionary<${keyCs}, ${valCs}> ${constName(c.name)} = new global::System.Collections.Generic.Dictionary<${keyCs}, ${valCs}>();\n`);
+        anyConst = true;
       } else if (c.initializerKind === "CallExpression" && (c.initializerText ?? "").startsWith("Symbol(")) {
         // unique-symbol construction token — the reference uses it to gate
         // constructors package-internally (documented: unreachable through

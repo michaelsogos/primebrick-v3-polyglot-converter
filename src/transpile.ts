@@ -12,7 +12,8 @@
  * never silently dropped, never silently approximated.
  */
 import type { TypeAliasDeclaration, SourceFile, FunctionDeclaration, InterfaceDeclaration, ClassDeclaration } from "ts-morph";
-import { SyntaxKind } from "ts-morph";
+import { SyntaxKind, ts } from "ts-morph";
+import { COLUMN_META_SHAPE } from "./megaframe-keys.js";
 
 // ── the conversion unit model (analysis output) ─────────────────────────────
 
@@ -170,6 +171,9 @@ export function mapType(typeText: string): string | null {
     case "Date": return "global::System.DateTimeOffset"; // the ratified instant mirror (type-mapping shell precedent — always UTC)
     case "Buffer": return "byte[]";
     case "Uint8Array": return "byte[]"; // Web Crypto byte buffer — same byte[] mirror as Buffer (R.26 node-purge era)
+    case "Function": return "global::System.Type"; // class constructors as values — the EntityClass mirror (System.Type design, batch-6 ledgered)
+    case "EntityClass": return "global::System.Type";
+    case "string | symbol": return "string"; // PropertyKey collapse — entity property keys are never symbols in practice (they would be invisible to SQL naming); compile-time-only precision loss, coverage-noted
     case "Record<string, string>": return "global::System.Collections.Generic.Dictionary<string, string>";
     case "Record<string, unknown>": return "global::System.Collections.Generic.Dictionary<string, object?>";
     case "Buffer | null": return "byte[]?";
@@ -180,6 +184,7 @@ export function mapType(typeText: string): string | null {
     // anonymous frames — curated registry, deterministic-named carriers.
     case "{ tableSchema?: string; tableName?: string }": return "EntitySchemaMeta";
     case "{ entity?: string; schema?: string; allowed?: string[] }": return "SchemaDomainViolationDetails";
+    case "{ ownerTable: string; parentField: string; kind: \"vocab\" | \"graph\" }": return "ReasonCompanionOfFrame";
     // repository module frames — internal write-path machinery shapes
     // (curated, one carrier per shape, ledgered conversion decisions).
     case "{ sqlName: string; propertyKey: string }": return "SqlColumnRef";
@@ -214,6 +219,18 @@ export function mapType(typeText: string): string | null {
     case "{ items: { value: string; label: string; group: number }[]; total: bigint }": return "AuditActorListFrame";
     case "{ value: string; label: string; group: number }": return "AuditActorItemFrame";
     case "{ table: string; column: string; in_use: bigint; max_value: bigint | null; suggested_start: bigint; next_proposed: string | null; next_in_use: boolean; conflicts_above: bigint | null; partitions: { partition_key: string; in_use: bigint; max_value: bigint | null }[]; ambiguous: string[] }": return "SeqAnalysisFrame";
+    case COLUMN_META_SHAPE: return "EntityPersistenceColumnMeta";
+    case "{ sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }": return "IndexGroupColFrame";
+    case "{ cols: { sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }[]; using: IndexMethod; opclass?: string; where?: string; with?: Record<string, string | number> }": return "IndexGroupFrame";
+    case "{ ownerTable: string; parentField: string }": return "ReasonVocabularyOfFrame";
+    case "{ propertyKey: string; sqlName: string; expr: string; pgType?: string; nullable?: boolean }": return "CalculatedMetaFrame";
+    case "{ column: string; interval: string; keepTable: boolean; premake?: number }": return "PartitionDeclFrame";
+    case "{ column: string; duration: string }": return "RetentionDeclFrame";
+    case "{ parentTable: string; parentSchema: string; refColumn: string; parentRefColumn: string }": return "PartitionChildOfDeclFrame";
+    case "{ name: string; columns: string[]; using: IndexMethod; opclass?: string; where?: string; sort?: (\"asc\" | \"desc\")[]; nulls?: (\"first\" | \"last\")[]; with?: Record<string, string | number>; expressions?: string[]; isUnique?: boolean }": return "IndexDeclFrame";
+    case "{ column: string; refSchema: string; refTable: string; refColumn: string; onDelete: ForeignKeyAction; onUpdate: ForeignKeyAction; name: string }": return "ForeignKeyDeclFrame";
+    case "{ name: string; order: number }": return "UniqueMembershipFrame";
+    case "{ duration: string }": return "RetentionOptsFrame";
     default:
       // nullable-union — `X | null` over reference types: the nullable
       // reference. multi-unions stay loud, never silently lossy. Function
@@ -231,6 +248,29 @@ export function mapType(typeText: string): string | null {
       // BEFORE the uppercase-verbatim rule: these names are uppercase-led too.
       if (t === "WithDeletedRecords" || t === "OnConflictMode" || t === "VectorDistanceOp" || t === "AuditAction" || t === "SqlOperator" || t === "SqlSortDirection" || t === "SqlJoinType" || t === "SqlExpressionOperand") return "string";
       if (t === "EntityClass") return "global::System.Type"; // constructor token — the reified class mirror (decorator-metadata reflection seam)
+      // key-type + collection mirrors — MUST precede the uppercase-verbatim
+      // rule: PropertyKey/Map/Set are uppercase-led too and verbatim emission
+      // would be a silent lie.
+      if (t === "PropertyKey") return "string"; // entity keys are never symbols/numbers in practice — SQL-named collapse, coverage-noted
+      if (t.startsWith("Map<") || t.startsWith("WeakMap<") || t.startsWith("ReadonlyMap<")) {
+        const innerArgs = t.slice(t.indexOf("<") + 1, -1);
+        let depth = 0; let commaAt = -1;
+        for (let ci = 0; ci < innerArgs.length; ci++) {
+          const ch = innerArgs[ci];
+          if (ch === "<") depth++;
+          else if (ch === ">") depth--;
+          else if (ch === "," && depth === 0) { commaAt = ci; break; }
+        }
+        if (commaAt > 0) {
+          const k = mapType(innerArgs.slice(0, commaAt).trim()) ?? "object?";
+          const v = mapType(innerArgs.slice(commaAt + 1).trim()) ?? "object?";
+          return `global::System.Collections.Generic.Dictionary<${k}, ${v}>`;
+        }
+      }
+      if (t.startsWith("Set<") && t.endsWith(">")) {
+        const el = mapType(t.slice(4, -1).trim()) ?? "object?";
+        return `OrderedSet<${el}>`;
+      }
       // converted-interface types — the public wire-shape class carries the same name.
       if (/^[A-Z]\w+$/.test(t)) return t;
       // keyof positions — a key name is a string at runtime; the constraint
@@ -291,6 +331,36 @@ export function mapType(typeText: string): string | null {
  * annotation. Returns null when the resolution is anonymous or absent —
  * loudness preserved, never approximation.
  */
+/**
+ * Structural checker-print resolution — type-computation nodes the static
+ * table cannot map textually (indexed access `X["member"]`, nested indexed
+ * chains) are evaluated BY THE COMPILER (never a guess — the evaluation is
+ * the compiler's own semantics) and printed structurally. The printed text
+ * re-enters the ordinary mapping pipeline: normalization strips the
+ * checker-print `| undefined` noise optional members carry (the `?` already
+ * encodes it), so the frame registry keys serve source-text and printed-text
+ * shapes identically.
+ */
+export function resolveStructuralText(typeNode: import("ts-morph").TypeNode): string | null {
+  try {
+    const t = typeNode.getType();
+    const printed = t.getText(undefined, ts.TypeFormatFlags.NoTruncation);
+    if (!printed || printed === "unknown" || printed === "any") return null;
+    // checker-print normalization — ` | undefined` noise on optional members,
+    // whitespace collapse, trailing-semicolon-before-brace strip. Mirrors the
+    // mapType normalization exactly so registry keys match either origin.
+    const norm = printed
+      .replace(/ \| undefined/g, "")
+      .replace(/\/\*\*[^]*?\*\//g, " ")
+      .replace(/\s+/g, " ")
+      .replace(/;\s*\}/g, " }")
+      .trim();
+    return norm.length > 0 ? norm : null;
+  } catch {
+    return null;
+  }
+}
+
 export function resolveTypeViaChecker(typeNode: import("ts-morph").TypeNode): string | null {
   try {
     const t = typeNode.getType();

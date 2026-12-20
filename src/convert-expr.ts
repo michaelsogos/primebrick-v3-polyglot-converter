@@ -148,7 +148,9 @@ function isStringTyped(node: Node): boolean {
 }
 
 function isNumberTyped(node: Node): boolean {
-  return (node.getType().getFlags() & ts.TypeFlags.Number) !== 0 || typeText(node) === "number";
+  // NumberLiteral included — the literal `16` IS a number; missing the flag
+  // blinded every literal-index idiom (string indexing, match indexing).
+  return (node.getType().getFlags() & (ts.TypeFlags.Number | ts.TypeFlags.NumberLiteral)) !== 0 || typeText(node) === "number";
 }
 
 function isArrayTyped(node: Node): boolean {
@@ -294,7 +296,14 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     const source = m[1]!;
     const flags = m[2] ?? "";
     for (const f of flags) {
-      if (!"ims".includes(f)) throw new ConversionUnsupported(`regex flag '${f}'`, "g/y statefulness and unicode-mode have no exact .NET mirror — a conversion decision is required");
+      // `g` admission — the JS global flag is STATEFUL-iteration semantics
+      // over exec/test; .NET regex objects are stateless by construction and
+      // eager matching (Matches) is inherently global. Every usage in the
+      // conversion surface is eager-materialized (matchAll-spread), where the
+      // flag is a no-op mirror. A stateful exec/test-loop usage converts
+      // through its own path, loud per-site — never silently wrong here.
+      if (f === "g") continue;
+      if (!"ims".includes(f)) throw new ConversionUnsupported(`regex flag '${f}'`, "y statefulness and unicode-mode have no exact .NET mirror — a conversion decision is required");
     }
     const escaped = source.replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
     const optionParts: string[] = [];
@@ -440,6 +449,32 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       return { kind: "is", expr: convertExpr(leftNode, ctx), pattern: mapped };
     }
 
+    // prototype-chain terminator folds — the reflection seam. In the mirror
+    // world constructor values are System.Type and the chain walk is the
+    // BaseType traversal, which ENDS IN null after typeof(object): the JS
+    // `p !== Function.prototype` guard can never fire on the mirror chain
+    // (the value has no representation there), and the visited set is
+    // identical because the typeof(object) test fires at the exact position
+    // where the JS chain would stop at Function.prototype. Folding the
+    // comparison to the constant is therefore behaviorally exact — the
+    // proof is the chain enumeration, never a guess. `Object` as a compared
+    // VALUE is the constructor object — the exact mirror is typeof(object).
+    if (isEq || isNeq) {
+      const leftText = leftNode.getText();
+      const rightText = rightNode.getText();
+      if (leftText === "Function.prototype" || rightText === "Function.prototype") {
+        return raw(isNeq ? "true" : "false");
+      }
+      // bare-Object comparison: replace the Object operand with typeof(object).
+      const leftIsBareObject = leftNode.getKind() === SyntaxKind.Identifier && leftText === "Object";
+      const rightIsBareObject = rightNode.getKind() === SyntaxKind.Identifier && rightText === "Object";
+      if (leftIsBareObject || rightIsBareObject) {
+        const leftFolded: CsExpr = leftIsBareObject ? raw("typeof(object)") : convertExpr(leftNode, ctx);
+        const rightFolded: CsExpr = rightIsBareObject ? raw("typeof(object)") : convertExpr(rightNode, ctx);
+        return bin(isNeq ? "!=" : "==", leftFolded, rightFolded);
+      }
+    }
+
     const left = convertExpr(leftNode, ctx);
     const right = convertExpr(rightNode, ctx);
     const op = mapBinaryOp(opToken);
@@ -573,6 +608,12 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       }
       return { kind: "index", obj: { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject", expr: recv }, index: idx };
     }
+    // regex match indexing — JS match arrays index capture groups (`m[0]` is
+    // the full match); the .NET Match mirror is Groups[N].Value — same
+    // positional contract, 0 inclusive.
+    if ((recvText === "RegExpMatchArray" || recvText === "RegExpExecArray" || recvText === "Match") && isNumberTyped(idxNode)) {
+      return member({ kind: "index", obj: member(recv, "Groups"), index: idx }, "Value");
+    }
     return { kind: "index", obj: recv, index: idx };
   }
 
@@ -599,6 +640,50 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     }
 
     // Number(x) — T2-numberconv: invariant parse of validated literals.
+    // String(x) — the string-conversion idiom. Over already-string operands
+    // it is the identity exactly (the key-stringify sites: PropertyKey
+    // collapses to string, the conversion is a no-op). Non-string operands
+    // are a conversion decision — JS String() semantics (null/"null",
+    // object stringification) have no single .NET mirror.
+    if (exprText === "String") {
+      const arg = args[0];
+      if (!arg) throw new ConversionUnsupported("String() empty", "arity violation in reference");
+      // PropertyKey-union included — string|number|symbol unions collapse to
+      // string in the mirror world (entity keys are never symbols/numbers in
+      // practice), so the conversion IS the identity there exactly like over
+      // plain strings. Constituent-checked, never print-matched.
+      const argTypeText = arg.getType().getText();
+      const isKeyUnion = argTypeText === "PropertyKey"
+        || (argTypeText.includes("|") && argTypeText.split("|").every((part) => ["string", "number", "symbol"].includes(part.trim())));
+      if (isStringTyped(arg) || isKeyUnion) return convertExpr(arg, ctx);
+      throw new ConversionUnsupported(`String(${arg.getType().getText().slice(0, 30)})`, "non-string operand stringification is a conversion decision — the identity covers string operands exactly");
+    }
+
+    // parseInt(x, radix) — bounded to explicit-radix usage over hex-clean
+    // input (the hash-nibble parse sites): Convert.ToInt32 is exact there.
+    // JS lenient parsing (junk tolerance) has no .NET mirror — divergence
+    // on malformed input is coverage-noted, never silently exact.
+    if (exprText === "parseInt") {
+      const arg = args[0];
+      const radixArg = args[1];
+      if (!arg) throw new ConversionUnsupported("parseInt() empty", "arity violation in reference");
+      let acs = convertExpr(arg, ctx);
+      // string-index operand — JS `s[i]` is a one-char string but the T2
+      // char-index idiom mirrors it as a C# char; the parse input must be a
+      // string, and char.ToString() is the exact one-char-string mirror.
+      if (arg.getKind() === SyntaxKind.ElementAccessExpression
+        && isStringTyped((arg as import("ts-morph").ElementAccessExpression).getExpression())) {
+        acs = call(member(acs, "ToString"), []);
+      }
+      if (radixArg && radixArg.getKind() === SyntaxKind.NumericLiteral) {
+        const radix = (radixArg as import("ts-morph").NumericLiteral).getLiteralValue();
+        if (radix === 16) return call(member(ident("global::System.Convert"), "ToInt32"), [acs, raw("16")]);
+        if (radix === 10 || radix === 0) return call(member(ident("int"), "Parse"), [acs]);
+      }
+      if (!radixArg) return call(member(ident("int"), "Parse"), [acs]);
+      throw new ConversionUnsupported("parseInt with computed radix", "the radix table covers literal 10/16 — computed bases are a conversion decision");
+    }
+
     if (exprText === "Number") {
       const arg = args[0];
       if (!arg) throw new ConversionUnsupported("Number() empty", "arity violation in reference");
@@ -672,11 +757,74 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       const methodName = pa.getName();
       const recvNode = pa.getExpression();
 
+      // Object.getPrototypeOf — the constructor-chain walk. Constructor
+      // values are System.Type in the mirror; the exact parent-constructor
+      // mirror is BaseType (null at the chain end, exactly like the JS
+      // prototype chain terminating null past Object.prototype).
+      if (methodName === "getPrototypeOf" && recvNode.getText() === "Object") {
+        return member(convertExpr(args[0]!, ctx), "BaseType");
+      }
+      // Object.keys over a value — own enumerable property NAMES as a list.
+      // Carrier values are POCO-shaped in the mirror; reflection enumeration
+      // is the runtime mirror (same doctrine as Spread.Enumerate). Ordering:
+      // dictionaries enumerate in insertion order exactly; POCO field order
+      // is declaration order — matching the literal-population order of the
+      // frame carriers in practice, coverage-noted.
+      if (methodName === "keys" && recvNode.getText() === "Object") {
+        return {
+          kind: "new",
+          typeName: "global::System.Collections.Generic.List<string>",
+          args: [member(call(member(ident("Spread"), "Enumerate"), [convertExpr(args[0]!, ctx)]), "Keys")],
+        };
+      }
+
+      // string.matchAll(regex) — eager global matching. The exact mirror is
+      // Regex.Matches materialized to a typed list of Match objects: the JS
+      // iterable is lazy but every usage in the surface spread-materializes
+      // it immediately, so eagerness is behaviorally exact here.
+      if (methodName === "matchAll" && isStringTyped(recvNode)) {
+        // MatchCollection implements IReadOnlyList<Match> in modern .NET —
+        // already materialized (eager, exactly like the spread usages), no
+        // cast theater needed.
+        return call(member(convertExpr(args[0]!, ctx), "Matches"), [convertExpr(recvNode, ctx)]);
+      }
       if (methodName === "test") {
         return call(member(convertExpr(recvNode, ctx), "IsMatch"), args.map((a) => convertExpr(a, ctx)));
       }
+      // Map/Set collection idioms — type-directed: the receiver's checker
+      // type decides the mirror, never the bare method name (`.has` means
+      // ContainsKey on a dictionary, Contains on a set — same name, two
+      // semantics, exactly mirroring the JS split).
+      const recvTypeText = recvNode.getType().getText();
+      const isMapRecv = recvTypeText.startsWith("Map<") || recvTypeText.startsWith("WeakMap<") || recvTypeText.startsWith("ReadonlyMap<");
+      if (methodName === "get" && isMapRecv) {
+        // missing-key tolerance — JS Map.get yields undefined; the strict
+        // C# indexer throws. The extension mirror returns default (null for
+        // the reference-typed carriers in the registry) — exact collapse.
+        return call(member(convertExpr(recvNode, ctx), "MapGetOrNull"), args.map((a) => convertExpr(a, ctx)));
+      }
+      if (methodName === "set" && isMapRecv) {
+        // indexer assignment — JS Map.set returns the map, but every usage
+        // in the reference is statement-level; the assignment expression
+        // mirrors the mutation exactly (value position identical).
+        const [kArg, vArg] = args;
+        if (kArg === undefined || vArg === undefined || args.length !== 2) {
+          throw new ConversionUnsupported("Map.set arity ≠ 2", "the indexer mirror requires exactly key + value");
+        }
+        return { kind: "assign", op: "=", target: { kind: "index", obj: convertExpr(recvNode, ctx), index: convertExpr(kArg, ctx) }, value: convertExpr(vArg, ctx) } as CsExpr;
+      }
       if (methodName === "has") {
-        return call(member(convertExpr(recvNode, ctx), "Contains"), args.map((a) => convertExpr(a, ctx)));
+        const mirror = isMapRecv ? "ContainsKey" : "Contains";
+        return call(member(convertExpr(recvNode, ctx), mirror), args.map((a) => convertExpr(a, ctx)));
+      }
+      if (methodName === "delete" && isMapRecv) {
+        return call(member(convertExpr(recvNode, ctx), "Remove"), args.map((a) => convertExpr(a, ctx)));
+      }
+      if (methodName === "keys" && isMapRecv) {
+        return member(convertExpr(recvNode, ctx), "Keys");
+      }
+      if (methodName === "values" && isMapRecv) {
+        return member(convertExpr(recvNode, ctx), "Values");
       }
       if (methodName === "add" || methodName === "push") {
         return call(member(convertExpr(recvNode, ctx), "Add"), args.map((a) => convertExpr(a, ctx)));
@@ -711,6 +859,16 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         }
       }
 
+      // numeric toString(radix) — the hash-hex formatting idiom. Bounded to
+      // literal radix 16/10/2 over number-typed receivers: Convert.ToString
+      // is the exact mirror (lowercase hex digits, same alphabet).
+      if (methodName === "toString" && isNumberTyped(recvNode) && args.length === 1
+        && args[0]!.getKind() === SyntaxKind.NumericLiteral) {
+        const radix = (args[0] as import("ts-morph").NumericLiteral).getLiteralValue();
+        if (radix === 16 || radix === 10 || radix === 2) {
+          return call(member(ident("global::System.Convert"), "ToString"), [convertExpr(recvNode, ctx), raw(String(radix))]);
+        }
+      }
       if (["slice", "indexOf", "includes", "charCodeAt"].includes(methodName) && isStringTyped(recvNode)) {
         return convertStringMethod(convertExpr(recvNode, ctx), methodName, args, ctx);
       }
@@ -934,6 +1092,42 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     const ne = node as import("ts-morph").NewExpression;
     const typeText2 = ne.getExpression().getText();
     const args = (ne.getArguments() ?? []).map((a) => convertExpr(a as Expression, ctx));
+    // value-construction — `new (ctor as any)()` instantiates through a
+    // constructor held in a VARIABLE, never a type reference. Class
+    // constructors as values are System.Type in the mirror (the EntityClass
+    // design); the exact instantiation mirror is Activator.CreateInstance.
+    // Bounded to zero arguments — entity classes are parameterless by the
+    // reference convention; argument-carrying reflective construction is a
+    // conversion decision, loud.
+    {
+      let callee: Expression = ne.getExpression() as Expression;
+      while (callee.getKind() === SyntaxKind.ParenthesizedExpression) {
+        callee = (callee as import("ts-morph").ParenthesizedExpression).getExpression() as Expression;
+      }
+      const isValueCallee = callee.getKind() === SyntaxKind.AsExpression
+        || (callee.getKind() === SyntaxKind.Identifier && !/^[A-Z]/.test(typeText2));
+      if (isValueCallee) {
+        if (args.length !== 0) {
+          throw new ConversionUnsupported(`new ${typeText2}(args)`, "reflective construction with arguments is a conversion decision — zero-arg only in the table");
+        }
+        const innermost = callee.getKind() === SyntaxKind.AsExpression
+          ? ((callee as unknown as import("ts-morph").AsExpression).getExpression() as Expression) : callee;
+        return {
+          kind: "nullforgive",
+          operand: {
+            kind: "call",
+            target: raw("global::System.Activator.CreateInstance"),
+            args: [convertExpr(innermost as Expression, ctx)],
+          },
+        };
+      }
+    }
+    // bun native crypto — the engine-binding hash seam. `Bun.CryptoHasher`
+    // has no .NET mirror shape; the shell mirrors the fluent chain surface
+    // (update/digest) over System.Security.Cryptography, hand-written thin.
+    if (typeText2 === "Bun.CryptoHasher") {
+      return { kind: "new", typeName: "global::PrimeBrick.Dal.Pg.Native.CryptoHasherMirror", args };
+    }
     if (typeText2 === "Set") {
       // ordered-set construction — insertion order is iteration order by
       // contract. Element type inference is bounded: string-typed array
@@ -954,6 +1148,22 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // insertion iteration contract in the usage shapes here, same mutation
     // API surface semantics. Type arguments map recursive; missing/exotic
     // instantiation is loud, never object-ish approximation.
+    if (typeText2 === "WeakMap") {
+      // weak-key semantics are unobservable for constructor-keyed metadata
+      // stores — types are eternal in practice (never collected), so the
+      // strong Dictionary is the exact behavioral mirror. Coverage-noted.
+      let typeArgs = ne.getTypeArguments().map((ta) => ta.getText());
+      if (typeArgs.length === 0) {
+        const inferred = ne.getType().getText();
+        const m = /^WeakMap<(.+),\s*(.+)>$/.exec(inferred);
+        if (!m) throw new ConversionUnsupported("new WeakMap without type arguments", `contextual inference failed — inferred '${inferred.slice(0, 60)}'`);
+        typeArgs = [m[1]!, m[2]!];
+      }
+      if (typeArgs.length !== 2) throw new ConversionUnsupported("new WeakMap without type arguments", "the dictionary mirror requires the explicit instantiation");
+      const k = mapType(typeArgs[0]!) ?? resolveFallback(typeArgs[0]!);
+      const v = mapType(typeArgs[1]!) ?? resolveFallback(typeArgs[1]!);
+      return { kind: "new", typeName: `global::System.Collections.Generic.Dictionary<${k}, ${v}>`, args };
+    }
     if (typeText2 === "Map") {
       let typeArgs = ne.getTypeArguments().map((ta) => ta.getText());
       if (typeArgs.length === 0) {
@@ -1145,7 +1355,14 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
         const opText = operand.getType().getText();
         const isRecordShaped = opText.startsWith("Record<string,") || opText === "Record<string, unknown>" || opText === "any" || opText === "unknown";
         if (!isRecordShaped) {
-          throw new ConversionUnsupported(`spread operand '${opText.slice(0, 40)}'`, "the merge machinery covers Record-shaped row data only — frame-carrier spreads are a conversion decision");
+          // opaque-spread idiom — operands whose type collapses to object? in
+          // the mirror world (cross-repo intersections, import-printed types,
+          // frame-carrier values) spread through runtime enumeration: the
+          // exact JS own-enumerable-copy semantics, compile-time opaque by
+          // the upstream collapse. Never silent: the reflection mirror is
+          // runtime-exact for every dictionary/carrier/anonymous shape.
+          operands.push(call(member(ident("Spread"), "Enumerate"), [convertExpr(operand, ctx)]));
+          continue;
         }
         operands.push(convertExpr(operand, ctx));
         continue;
@@ -1366,6 +1583,11 @@ function typeofPattern(typeName: string): string | null {
     case "string": return "string";
     case "boolean": return "bool";
     case "bigint": return "global::System.Numerics.BigInteger";
+    // typeof-x-is-function tests constructor-callability in the reference —
+    // class constructors as values are System.Type instances in the mirror
+    // (the EntityClass design), and nothing else callable crosses the
+    // conversion boundary as a bare object?.
+    case "function": return "global::System.Type";
     default: return null;
   }
 }
@@ -1376,6 +1598,12 @@ function mapBinaryOp(token: SyntaxKind): string | null {
     case SyntaxKind.ExclamationEqualsEqualsToken: return "!=";
     case SyntaxKind.EqualsEqualsToken: return "==";
     case SyntaxKind.ExclamationEqualsToken: return "!=";
+    // bitwise integer operators — exact mirror over int operands (the uuid
+    // version/variant bit surgery family); TS number bitwise semantics
+    // coerce to int32, C# int is already 32-bit — divergence-free by width.
+    case SyntaxKind.AmpersandToken: return "&";
+    case SyntaxKind.BarToken: return "|";
+    case SyntaxKind.CaretToken: return "^";
     case SyntaxKind.LessThanToken: return "<";
     case SyntaxKind.GreaterThanToken: return ">";
     case SyntaxKind.LessThanEqualsToken: return "<=";

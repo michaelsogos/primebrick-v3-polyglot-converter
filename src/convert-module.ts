@@ -21,7 +21,7 @@ import { convertStatements } from "./convert-stmt.js";
 import { ConversionUnsupported, convertExpr, type ConversionContext } from "./convert-expr.js";
 import { emitExpr } from "./csharp-emit.js";
 import { typeNodeToCs } from "./convert-stmt.js";
-import { pascal, csIdent, resolveTypeViaChecker } from "./transpile.js";
+import { pascal, csIdent, resolveTypeViaChecker, resolveStructuralText } from "./transpile.js";
 
 export interface ConvertedFunction {
   readonly name: string;
@@ -231,6 +231,10 @@ function annotationToCs(typeNode: import("ts-morph").TypeNode | undefined): stri
     if (!(e instanceof ConversionUnsupported) || typeNode === undefined) throw e;
     const resolved = resolveTypeViaChecker(typeNode);
     if (resolved !== null) return typeNodeToCs(resolved);
+    // indexed-access / type-computation shapes — the compiler evaluates the
+    // computation; the structural print re-enters the ordinary pipeline.
+    const structural = resolveStructuralText(typeNode);
+    if (structural !== null) return typeNodeToCs(structural);
     throw e;
   }
 }
