@@ -174,6 +174,10 @@ export function mapType(typeText: string): string | null {
     case "Function": return "global::System.Type"; // class constructors as values — the EntityClass mirror (System.Type design, batch-6 ledgered)
     case "EntityClass": return "global::System.Type";
     case "string | symbol": return "string"; // PropertyKey collapse — entity property keys are never symbols in practice (they would be invisible to SQL naming); compile-time-only precision loss, coverage-noted
+    case "EntityWriteAction": return "string"; // string-literal union — same collapse as the sql operator family
+    case "EntityEventsConfig": return "object?"; // false | frame mixed union — manifest-excluded compile-time-only type; positions collapse (batch-11)
+    case "EntityEventsConfig | undefined": return "object?";
+
     case "Record<string, string>": return "global::System.Collections.Generic.Dictionary<string, string>";
     case "Record<string, unknown>": return "global::System.Collections.Generic.Dictionary<string, object?>";
     case "Buffer | null": return "byte[]?";

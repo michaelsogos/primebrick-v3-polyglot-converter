@@ -34,6 +34,10 @@ export function typeNodeToCs(typeText: string): string {
   if (t === "Scope[]") return "global::System.Collections.Generic.List<Scope>";
   if (t === "{ i: number }") return "IntBox";
   if (t === "EntityClass") return "global::System.Type";
+  if (t === "EntityWriteAction") return "string"; // string-literal union — same collapse as the sql operator family
+  if (t === "EntityEventsConfig") return "object?"; // false | frame mixed union — manifest-excluded, positions collapse (batch-11 ratified)
+  if (t === "EntityEventsConfig | undefined") return "object?";
+  if (t === "EntityEventPort") return "EntityEventPort"; // converted port — same-module reference, verbatim
   if (t === "SqlOperator" || t === "SqlSortDirection" || t === "SqlJoinType" || t === "SqlExpressionOperand") return "string";
   if (t === "Buffer") return "byte[]";
   if (t === "Buffer | null") return "byte[]?";
