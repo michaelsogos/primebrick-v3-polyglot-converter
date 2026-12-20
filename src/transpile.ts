@@ -169,9 +169,11 @@ export function mapType(typeText: string): string | null {
     case "bigint": return "global::System.Numerics.BigInteger";
     case "Date": return "global::System.DateTimeOffset"; // the ratified instant mirror (type-mapping shell precedent — always UTC)
     case "Buffer": return "byte[]";
+    case "Uint8Array": return "byte[]"; // Web Crypto byte buffer — same byte[] mirror as Buffer (R.26 node-purge era)
     case "Record<string, string>": return "global::System.Collections.Generic.Dictionary<string, string>";
     case "Record<string, unknown>": return "global::System.Collections.Generic.Dictionary<string, object?>";
     case "Buffer | null": return "byte[]?";
+    case "Uint8Array | null": return "byte[]?";
     case "ReadonlySet<string>": case "Set<string>": return "OrderedSet<string>";
     case "Promise<void>": case "Promise<never>": return "global::System.Threading.Tasks.Task";
     case "Map<string, string>": return "global::System.Collections.Generic.Dictionary<string, string>";
