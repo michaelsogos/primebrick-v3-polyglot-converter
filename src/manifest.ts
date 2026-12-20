@@ -17,6 +17,40 @@ export interface ConversionTarget {
   readonly targetFile: string;
   /** Target C# repo key, e.g. "core-cs". */
   readonly targetRepo: string;
+  /** Member-type mapping semantics for carriers: "wire" (default — number maps
+   *  double, the exact TS mirror) vs "internal" (dal machinery — number narrows
+   *  to int per the T2 internal precedent). */
+  readonly memberSemantics?: "wire" | "internal";
+  /**
+   * Exported-symbol placement map (§6.4: extJsonParse → ExtJson.Parse only when
+   * the manifest declares it). Key: TS exported symbol name; value: the C#
+   * member placement in dotted PascalCase (ClassName.MethodName) relative to
+   * targetNamespace. Symbols absent here are unresolved by contract.
+   */
+  readonly symbols?: Readonly<Record<string, string>>;
+  /**
+   * Declared exclusions — exported symbols intentionally NOT converted in
+   * this target, each with its justification (e.g. runtime machinery whose
+   * conformance surface is a different inventory row). Exclusions are honest
+   * coverage entries — never silent drops: a symbol in neither symbols nor
+   * exclusions is unresolved by contract.
+   */
+  readonly exclusions?: Readonly<Record<string, string>>;
+  /**
+   * Shared-support ownership — the scan-driven support types (ExtJsonObject,
+   * ExtJsonException, engine helpers, IntBox) are the conversion-unit
+   * support of the ext-json target specifically: consuming modules reference
+   * them cross-assembly through the fully-qualified global:: prefix, never
+   * re-emit them. Exactly one target owns them; consumers never do. Without
+   * this gate the scan duplicated ExtJsonObject into sdk-cs — the ambiguity
+   * compile error CS0104 was the honest signal (CS-W02 MG1 empirical).
+   */
+  readonly supportOwner?: boolean;
+  /** per-assembly OrderedSet ownership — within one targetRepo exactly one
+   *  target emits the type; consumers in the same assembly reference it.
+   *  Same ownership doctrine as the shared support (CS-W02 MG1), scoped to
+   *  the module-local ordered-set (CS-W03: the second consumer arrived). */
+  readonly orderedSetOwner?: boolean;
 }
 
 export interface ConversionManifest {
@@ -44,7 +78,7 @@ export function validateManifest(raw: unknown): ManifestValidation {
     errors.push("targets must be an array");
     return { ok: false, errors };
   }
-  const allowedTarget = new Set(["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo"]);
+  const allowedTarget = new Set(["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions", "supportOwner", "orderedSetOwner", "memberSemantics"]);
   (raw["targets"] as unknown[]).forEach((t, i) => {
     if (!isRecord(t)) {
       errors.push(`targets[${i}] must be an object`);
@@ -53,9 +87,19 @@ export function validateManifest(raw: unknown): ManifestValidation {
     for (const k of Object.keys(t)) {
       if (!allowedTarget.has(k)) errors.push(`targets[${i}] unknown field '${k}'`);
     }
-    for (const f of allowedTarget) {
+    for (const f of ["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo"]) {
       if (typeof t[f] !== "string" || (t[f] as string).length === 0)
         errors.push(`targets[${i}].${f} must be a non-empty string`);
+    }
+    if (t["symbols"] !== undefined) {
+      if (!isRecord(t["symbols"])) {
+        errors.push(`targets[${i}].symbols must be an object mapping symbol → placement`);
+      } else {
+        for (const [sk, sv] of Object.entries(t["symbols"] as Record<string, unknown>)) {
+          if (typeof sv !== "string" || !/^[A-Z][A-Za-z0-9]*(\.[A-Z][A-Za-z0-9]*)+$/.test(sv as string))
+            errors.push(`targets[${i}].symbols['${sk}'] must be dotted PascalCase ClassName.MemberName`);
+        }
+      }
     }
   });
   if (errors.length > 0) return { ok: false, errors };

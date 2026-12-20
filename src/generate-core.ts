@@ -1,0 +1,520 @@
+/**
+ * generate-core — the shared generation pipeline behind generate/verify/
+ * coverage (§6.2/§6.7). The three commands are views over ONE generation
+ * function, so they can never drift apart: verify regenerates what generate
+ * writes; coverage reports what generation resolved.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { Project, SyntaxKind } from "ts-morph";
+import type { ConversionManifest, ConversionTarget } from "./manifest.js";
+import { analyzeModule, mapType, resolveTypeViaChecker } from "./transpile.js";
+import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton-emit.js";
+import { convertFunctionBody, restructureClosures, internalSignature } from "./convert-module.js";
+import { convertInstanceClass } from "./convert-class.js";
+import { ConversionUnsupported } from "./convert-expr.js";
+import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertStringEnum, convertPortInterface, mapDalMemberType, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
+  SPREAD_TYPE, FRAME_CARRIERS } from "./support-emit.js";
+import { emitStatements } from "./csharp-emit.js";
+import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
+
+export const PIPELINE_VERSION = "0.1.0-w01";
+
+/** reference-repo key → sibling checkout resolution (§6.2 input). */
+const REFERENCE_REPOS: Record<string, string> = {
+  core: "primebrick-v3-core",
+  decimal: "primebrick-decimal",
+  dal: "primebrick-dal-v3",
+  sdk: "primebrick-v3-sdk",
+};
+
+const TARGET_REPOS: Record<string, string> = {
+  "core-cs": "primebrick-v3-core-cs",
+  "dal-cs": "primebrick-v3-dal-cs",
+  "sdk-cs": "primebrick-v3-sdk-cs",
+};
+
+export interface SymbolCoverage {
+  readonly name: string;
+  readonly status: "converted" | "fragment" | "shell-native" | "excluded" | "unresolved";
+  readonly detail?: string;
+}
+
+export interface TargetCoverage {
+  readonly source: string;
+  readonly targetFile: string;
+  readonly symbols: readonly SymbolCoverage[];
+}
+
+export interface GenerationResult {
+  readonly target: ConversionTarget;
+  readonly csharpText: string;
+  readonly outputPath: string;
+  readonly coverage: TargetCoverage;
+}
+
+export interface GenerationFailure {
+  readonly target: ConversionTarget;
+  readonly errors: readonly string[];
+}
+
+function resolveSibling(converterRoot: string, repoName: string): string {
+  return path.resolve(converterRoot, "..", repoName);
+}
+
+/**
+ * Run the full generation for one target. Pure: returns the text — writing
+ * is the caller's decision (generate writes, verify compares, never mixed).
+ */
+export function generateTarget(converterRoot: string, target: ConversionTarget, resolution: ReadonlyMap<string, string> = new Map()): GenerationResult | GenerationFailure {
+  const errors: string[] = [];
+  const refRepoName = REFERENCE_REPOS[target.referenceRepo];
+  if (!refRepoName) return { target, errors: [`unknown referenceRepo '${target.referenceRepo}'`] };
+  const targetRepoName = TARGET_REPOS[target.targetRepo];
+  if (!targetRepoName) return { target, errors: [`unknown targetRepo '${target.targetRepo}'`] };
+
+  const sourcePath = path.join(resolveSibling(converterRoot, refRepoName), target.source);
+  if (!fs.existsSync(sourcePath)) return { target, errors: [`source not found: ${sourcePath}`] };
+  const sourceText = fs.readFileSync(sourcePath, "utf8");
+  const fingerprint = fingerprintSource(sourceText);
+
+  // real-filesystem parsing — type-directed conversion needs REAL type
+  // resolution: node type definitions (Buffer, node:crypto shapes) live in
+  // the reference repo's node_modules, and in-memory isolation blinds the
+  // checker (verified empirically: Buffer-typed receivers lost every idiom).
+  // The source text still comes from the fingerprinted read — same bytes.
+  const project = new Project({
+    compilerOptions: {
+      target: 99, // ESNext — the reference repos target ES2022+, superset-safe
+      strict: true,
+      skipLibCheck: true,
+      moduleResolution: 99 as never, // NodeNext — matches the reference repos
+    },
+  });
+  // overwrite: import-driven resolution can pull the same real file into
+  // the project as a dependency of a prior target — the fingerprinted bytes
+  // stay the authoritative text either way.
+  const sf = project.createSourceFile(sourcePath, sourceText, { overwrite: true });
+  const analysis = analyzeModule(sf);
+
+  const coverageSymbols: SymbolCoverage[] = [];
+  const members: MemberEmission[] = [];
+
+  // conversion context sets — the module shape drives every type-directed rule.
+  const internalNames = new Set(analysis.internalFunctions.map((f) => f.getName() ?? "").filter((n) => n.length > 0));
+  const constNames = new Set(analysis.moduleConsts.filter((c) => !c.isExternalEngineBinding).map((c) => c.name));
+  const ifaceNames = new Set(analysis.interfaces.map((i) => i.getName()));
+  // §6.5 cross-target resolution — imported converted symbols resolve to
+  // their manifest placement. Self-symbols are excluded: a module's own
+  // exports resolve through the internal channel, never the import one.
+  const selfExports = new Set(analysis.exportedFunctions.map((f) => f.getName() ?? ""));
+  const importedSymbols = new Map<string, string>();
+  for (const [sym, placement] of resolution) {
+    if (!selfExports.has(sym)) importedSymbols.set(sym, placement);
+  }
+  // converted-interface member keysets — object-literal shape resolution.
+  // Type aliases join the registry: object-shaped aliases convert to the
+  // same carrier idiom, and the frame carriers are object shapes too.
+  const interfaceMembers = new Map<string, readonly string[]>();
+  for (const iface of analysis.interfaces) {
+    interfaceMembers.set(iface.getName(), iface.getProperties().map((pr) => pr.getName()));
+  }
+  for (const alias of analysis.typeAliases) {
+    const typeNode = alias.getTypeNode();
+    if (typeNode?.getKind() === SyntaxKind.TypeLiteral) {
+      interfaceMembers.set(alias.getName(), (typeNode as import("ts-morph").TypeLiteralNode).getMembers()
+        .filter((memberItem) => memberItem.getKind() === SyntaxKind.PropertySignature)
+        .map((memberItem) => (memberItem as import("ts-morph").PropertySignature).getName()));
+    }
+  }
+  // frame carriers — the curated anonymous-shape registry: keysets drive
+  // the object-literal direction exactly like declared carriers.
+  interfaceMembers.set("EntitySchemaMeta", ["tableSchema", "tableName"]);
+  interfaceMembers.set("SchemaDomainViolationDetails", ["entity", "schema", "allowed"]);
+  const ifaceNamesWithAliases = new Set([...ifaceNames, ...analysis.typeAliases.map((ta) => ta.getName())]);
+  const extras = { importedSymbols, interfaceMembers };
+  const ledger = loadLedger(converterRoot);
+  const auxTypes: string[] = [];
+  const internalMethods: string[] = [];
+  const bodyTextScan: string[] = [];
+
+  // ── internal functions first — the exported bodies may depend on their
+  // conversion artifacts (state classes, boxes) existing in the scan set. ──
+  for (const fn of analysis.internalFunctions) {
+    const name = fn.getName() ?? "<anonymous>";
+    try {
+      const hasClosures = (fn.getBodyOrThrow() as import("ts-morph").Block).getStatements()
+        .some((s) => s.getKindName() === "VariableStatement"
+          && (s as import("ts-morph").VariableStatement).getDeclarations().some((d) => d.getInitializer()?.getKindName() === "ArrowFunction"));
+      if (hasClosures) {
+        // T2-closures restructuring — the ratified tokenizer shape.
+        const r = restructureClosures(fn, constNames, internalNames, ifaceNamesWithAliases, extras);
+        auxTypes.push(r.stateClassText);
+        const bodyText = emitStatements(r.outerBody, { indent: "    " }, 2);
+        internalMethods.push(`    ${internalSignature(fn)}\n    {\n${bodyText}    }\n`);
+        bodyTextScan.push(bodyText, r.stateClassText);
+        coverageSymbols.push({ name, status: "converted", detail: "T2-closures restructuring — state-bearing private class" });
+      } else {
+        const body = convertFunctionBody(fn, constNames, internalNames, ifaceNamesWithAliases, extras);
+        const bodyText = emitStatements(body, { indent: "    " }, 2);
+        internalMethods.push(`    ${internalSignature(fn)}\n    {\n${bodyText}    }\n`);
+        bodyTextScan.push(bodyText);
+        coverageSymbols.push({ name, status: "converted" });
+      }
+    } catch (e) {
+      if (e instanceof ConversionUnsupported) {
+        coverageSymbols.push({ name, status: "unresolved", detail: e.message });
+      } else throw e;
+    }
+  }
+
+  for (const fn of analysis.exportedFunctions) {
+    const name = fn.getName() ?? "<anonymous>";
+    const placement = target.symbols?.[name];
+    if (!placement) {
+      const exclusion = target.exclusions?.[name];
+      if (exclusion) {
+        coverageSymbols.push({ name, status: "excluded", detail: exclusion });
+      } else {
+        coverageSymbols.push({ name, status: "unresolved", detail: "no manifest placement — §6.4 requires the mapping be declared" });
+      }
+      continue;
+    }
+    const parameters: { name: string; csType: string; optional: boolean; defaultValue?: string | undefined; prologue?: string | undefined }[] = [];
+    let paramsResolved = true;
+    for (const p of fn.getParameters()) {
+      let typeText = p.getTypeNode()?.getText() ?? "unknown";
+      // untyped-with-default parameters — TS infers the type from the
+      // initializer literal (`fallback = "public"` → string). The inference
+      // is compiler semantics, never a guess: the literal's type IS the
+      // parameter type.
+      const init = p.getInitializer();
+      if (typeText === "unknown" && init) {
+        const initKind = init.getKind();
+        if (initKind === SyntaxKind.StringLiteral) typeText = "string";
+        else if (initKind === SyntaxKind.NumericLiteral) typeText = "number";
+        else if (initKind === SyntaxKind.ArrayLiteralExpression && (init as import("ts-morph").ArrayLiteralExpression).getElements().length === 0) typeText = "string[]";
+      }
+      let csType = mapType(typeText);
+      if (!csType && p.getTypeNode() !== undefined) {
+        // type-operator expressions (ReturnType<typeof X> et al.) — the
+        // compiler evaluates the computation; the resolved symbol is the type.
+        const resolved = resolveTypeViaChecker(p.getTypeNode()!);
+        if (resolved !== null) csType = mapType(resolved);
+      }
+      if (!csType) {
+        coverageSymbols.push({ name, status: "unresolved", detail: `parameter '${p.getName()}' type '${typeText}' has no §6.4 mapping` });
+        paramsResolved = false;
+        break;
+      }
+      // TS optional value-typed param → C# nullable with null default — the
+      // absence channel is part of the wire contract, never a bare 0/false.
+      const nullable = p.isOptional() && ["double", "bool", "int", "long"].includes(csType) ? `${csType}?` : csType;
+      // reference default values carry verbatim — the default IS contract
+      // (`fallback = "public"` is behavioral, `= null` would invert it).
+      // Bounded: string literals and empty array literals — anything else
+      // is loud, never approximated.
+      let defaultValue: string | undefined;
+      let csTypeFinal = nullable;
+      let prologue: string | undefined;
+      if (init) {
+        const initKind = init.getKind();
+        if (initKind === SyntaxKind.StringLiteral) {
+          defaultValue = `"${(init as import("ts-morph").StringLiteral).getLiteralValue().replace(/\\/g, "\\\\").replace(/"/g, "\\\"")}"`;
+        } else if (initKind === SyntaxKind.ArrayLiteralExpression && (init as import("ts-morph").ArrayLiteralExpression).getElements().length === 0) {
+          // empty-array default — C# parameter defaults must be compile-time
+          // constants, so the exact semantic mirror is the nullable+
+          // coalesce-prologue idiom: absent means empty, never null-in-body.
+          csTypeFinal = nullable.endsWith("?") ? nullable : `${nullable}?`;
+          defaultValue = "null";
+          prologue = `${p.getName()} ??= new global::System.Collections.Generic.List<string>();`;
+        } else if (initKind !== SyntaxKind.UndefinedKeyword) {
+          coverageSymbols.push({ name, status: "unresolved", detail: `parameter '${p.getName()}' default kind '${init.getKindName()}' outside the literal table` });
+          paramsResolved = false;
+          break;
+        }
+      }
+      parameters.push({ name: p.getName(), csType: csTypeFinal, optional: p.isOptional() || defaultValue !== undefined, defaultValue, prologue });
+    }
+    if (!paramsResolved) continue;
+
+    // return type: TS generics with defaults (extJsonParse<T = unknown>) are
+    // type theater over the dynamic wire tree — the ratified value model is
+    // object?; the generic is dropped, ledgered as a conversion decision.
+    const returnText = fn.getReturnTypeNode()?.getText() ?? "unknown";
+    const effectiveReturn = fn.getTypeParameters().length > 0 ? "unknown" : returnText;
+    let returnType = mapType(effectiveReturn);
+    if (!returnType && fn.getReturnTypeNode() !== undefined) {
+      const resolved = resolveTypeViaChecker(fn.getReturnTypeNode()!);
+      if (resolved !== null) returnType = mapType(resolved);
+    }
+    if (!returnType) {
+      coverageSymbols.push({ name, status: "unresolved", detail: `return type '${returnText}' has no §6.4 mapping` });
+      continue;
+    }
+
+    // TSDoc carriage: the reference documentation IS the contract text —
+    // the conversion carries it verbatim into XML doc lines.
+    const docLines: string[] = [];
+    const jsdocs = fn.getJsDocs();
+    if (jsdocs.length > 0) {
+      docLines.push("<summary>");
+      const desc = jsdocs[0]!.getDescription();
+      for (const line of desc.split("\n")) {
+        const clean = line.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        if (clean.length > 0) docLines.push(clean);
+      }
+      docLines.push("</summary>");
+    } else {
+      // undocumented-in-the-reference fallback: the target repo standard
+      // (XML docs on public members, warnings-as-errors) is stricter than
+      // the reference's own. The synthesized line invents no semantics — it
+      // states the conversion fact and the reference absence, deterministically.
+      docLines.push("<summary>");
+      docLines.push(`Converted from the reference export ${name} — undocumented in the reference source.`);
+      docLines.push("</summary>");
+    }
+
+    // body conversion — T1/T2 first; conversion-resistant residuals fall to
+    // the T3 fragment ledger, keyed by structural hash. Never improvised.
+    let body: MemberEmission["body"] = null;
+    let rawBody: string | undefined;
+    let unresolvedReason = "body conversion pending";
+    try {
+      body = convertFunctionBody(fn, constNames, internalNames, ifaceNamesWithAliases, extras);
+      bodyTextScan.push(emitStatements(body, { indent: "    " }, 2));
+      coverageSymbols.push({ name, status: "converted" });
+    } catch (e) {
+      if (e instanceof ConversionUnsupported) {
+        const hash = structuralHash(fn.getText(), name, PIPELINE_VERSION);
+        const hit = lookupFragment(converterRoot, ledger, hash);
+        if (hit) {
+          rawBody = hit.bodyText;
+          bodyTextScan.push(hit.bodyText);
+          coverageSymbols.push({ name, status: "fragment", detail: `T3 fragment woven — ledger hash ${hash} — ${hit.entry.motivation.split(".")[0]}` });
+        } else {
+          unresolvedReason = `${e.message} — no fragment ledger entry for structural hash ${hash}`;
+          coverageSymbols.push({ name, status: "unresolved", detail: unresolvedReason });
+        }
+      } else throw e;
+    }
+    members.push({ placement, parameters, returnType, body, rawBody, unresolvedReason, docLines, isAsync: fn.isAsync() });
+  }
+
+  // engine-binding consts — excluded by construction, counted honestly.
+  for (const c of analysis.moduleConsts) {
+    if (c.isExternalEngineBinding) {
+      coverageSymbols.push({ name: c.name, status: "excluded", detail: "host-engine serialization binding — replaced by the target-platform serializer seam (T3 fragment candidate)" });
+    }
+  }
+
+  // error classes — the contract errors convert through the bounded idiom;
+  // deviation is loud in coverage, never approximated.
+  const publicTypes: string[] = [];
+  for (const cls of analysis.classes) {
+    const clsName = cls.getName() ?? "<anon>";
+    if (!cls.isExported()) continue;
+    const clsExclusion = target.exclusions?.[clsName];
+    if (clsExclusion) {
+      coverageSymbols.push({ name: clsName, status: "excluded", detail: clsExclusion });
+      continue;
+    }
+    if (cls.getExtends()?.getText() !== "Error") {
+      // instance-class machinery (CS-W03 capstone) — structural conversion
+      // with per-member honesty: unconvertible bodies land in seams and
+      // enumerate in the coverage detail, the class emission still happens.
+      try {
+        const result = convertInstanceClass(cls, constNames, internalNames, ifaceNamesWithAliases, extras);
+        publicTypes.push(result.classText);
+        bodyTextScan.push(result.classText);
+        if (result.unresolvedMembers.length === 0) {
+          coverageSymbols.push({ name: clsName, status: "converted", detail: `instance-class machinery — ${result.convertedMembers} members` });
+        } else {
+          const detail = result.unresolvedMembers.map((u) => `${u.name}: ${u.reason.split("—")[0]?.trim().slice(0, 60)}`).join("; ");
+          coverageSymbols.push({ name: clsName, status: "unresolved", detail: `instance-class emitted with ${result.unresolvedMembers.length} unresolved member(s) — ${detail.slice(0, 400)}` });
+        }
+      } catch (e) {
+        coverageSymbols.push({ name: clsName, status: "unresolved", detail: `instance-class conversion loud: ${(e as Error).message.slice(0, 200)}` });
+      }
+      continue;
+    }
+    try {
+      const text = convertErrorClass(cls);
+      publicTypes.push(text);
+      bodyTextScan.push(text);
+      coverageSymbols.push({ name: clsName, status: "converted", detail: "error-class idiom — message byte-exact, this.name dropped by design" });
+    } catch (e) {
+      coverageSymbols.push({ name: clsName, status: "unresolved", detail: `error-class conversion loud: ${(e as Error).message}` });
+    }
+  }
+
+  // exported interfaces — public wire-shape carriers, namespace-level types.
+  // internal (non-exported) interfaces keep the private nested emission.
+  for (const iface of analysis.interfaces) {
+    const iname = iface.getName();
+    if (iface.isExported()) {
+      const hasMethods = iface.getMembers().some((m) => m.getKind() === SyntaxKind.MethodSignature);
+      if (hasMethods) {
+        try {
+          const text = convertPortInterface(iface);
+          publicTypes.push(text);
+          coverageSymbols.push({ name: iname, status: "converted", detail: "behavioral port interface — verbatim members" });
+        } catch (e) {
+          coverageSymbols.push({ name: iname, status: "unresolved", detail: `port conversion loud: ${(e as Error).message}` });
+        }
+      } else {
+        const mapper = target.memberSemantics === "internal" ? mapDalMemberType : undefined;
+        const text = mapper ? convertPublicInterface(iface, mapper) : convertPublicInterface(iface);
+        publicTypes.push(text);
+        coverageSymbols.push({ name: iname, status: "converted", detail: "public wire-shape carrier — mutable-field class" });
+      }
+    }
+  }
+
+  // exported string-valued enums — static const-string classes.
+  for (const en of analysis.enums) {
+    try {
+      const text = convertStringEnum(en);
+      publicTypes.push(text);
+      coverageSymbols.push({ name: en.getName(), status: "converted", detail: "string-valued enum — static const string members, verbatim values" });
+    } catch (e) {
+      coverageSymbols.push({ name: en.getName(), status: "unresolved", detail: `enum conversion loud: ${(e as Error).message}` });
+    }
+  }
+
+  // exported object-shaped type aliases — same carrier idiom as interfaces.
+  for (const alias of analysis.typeAliases) {
+    const aname = alias.getName();
+    const aliasExclusion = target.exclusions?.[aname];
+    if (aliasExclusion) {
+      coverageSymbols.push({ name: aname, status: "excluded", detail: aliasExclusion });
+      continue;
+    }
+    // string-literal union aliases — no runtime presence in the reference,
+    // none in the conversion: type positions map to string, literals at use
+    // sites convert verbatim. The behavioral mirror is exact; the compile-time
+    // exhaustiveness precision loss is the coverage detail.
+    const aliasTypeNode = alias.getTypeNode();
+    if (aliasTypeNode?.getKind() === SyntaxKind.UnionType) {
+      const parts = (aliasTypeNode as import("ts-morph").UnionTypeNode).getTypeNodes();
+      const allStringLits = parts.every((pt) => pt.getKind() === SyntaxKind.LiteralType && pt.getText().startsWith('"'));
+      if (allStringLits) {
+        coverageSymbols.push({ name: aname, status: "converted", detail: "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured" });
+        continue;
+      }
+    }
+    try {
+      const mapper = target.memberSemantics === "internal" ? mapDalMemberType : undefined;
+      const text = mapper ? convertTypeAliasCarrier(alias, mapper) : convertTypeAliasCarrier(alias);
+      publicTypes.push(text);
+      coverageSymbols.push({ name: aname, status: "converted", detail: "type-alias carrier — mutable-field class" });
+    } catch (e) {
+      coverageSymbols.push({ name: aname, status: "unresolved", detail: `type-alias conversion loud: ${(e as Error).message}` });
+    }
+  }
+
+  // exported consts — deterministic data. Numeric/string literal consts
+  // emit in the class; exotic initializers are loud.
+  for (const c of analysis.moduleConsts) {
+    if (c.isExternalEngineBinding) continue;
+    const constExclusion = target.exclusions?.[c.name];
+    if (constExclusion) {
+      coverageSymbols.push({ name: c.name, status: "excluded", detail: constExclusion });
+      continue;
+    }
+    if (c.initializerKind === "NumericLiteral" || c.initializerKind === "StringLiteral") {
+      coverageSymbols.push({ name: c.name, status: "converted", detail: "deterministic data const" });
+    } else if (c.isMutable && c.initializerKind === "NullKeyword") {
+      coverageSymbols.push({ name: c.name, status: "converted", detail: "mutable module state — static backing field" });
+    } else if (c.initializerKind === "NewExpression" && (c.initializerText ?? "").startsWith("new Set(")) {
+      coverageSymbols.push({ name: c.name, status: "converted", detail: "deterministic data set — ordered-set emission" });
+    } else if (c.initializerKind === "CallExpression" && (c.initializerText ?? "").startsWith("Symbol(")) {
+      coverageSymbols.push({ name: c.name, status: "converted", detail: "unique-symbol construction token — static readonly object, reference-identity gate" });
+    } else if (!c.isRegex) {
+      coverageSymbols.push({ name: c.name, status: "unresolved", detail: `const initializer kind '${c.initializerKind}' outside the deterministic-data table` });
+    }
+  }
+
+  // support-type assembly — deterministic scan of everything emitted: an
+  // idiom's support lands exactly when the conversion used it. Dead support
+  // code is impossible by construction.
+  const scanText = bodyTextScan.join("\n") + members.map((m) => m.rawBody ?? "").join("\n")
+    + publicTypes.join("\n")
+    + members.map((m) => m.parameters.map((pp) => pp.csType).join(" ") + " " + m.returnType).join("\n");
+  // shared-support ownership gate — consuming modules reference the support
+  // cross-assembly (global::PrimeBrick.Core.…) and must never re-emit it:
+  // the duplication was the CS0104 ambiguity verified empirically (CS-W02
+  // MG1). Exactly one manifest target owns the shared support types.
+  const ownsSupport = target.supportOwner === true;
+  const supportTypes: string[] = [];
+  if (ownsSupport && (scanText.includes("ExtJsonObject") || scanText.includes("__MaterializeNative"))) supportTypes.push(EXT_JSON_OBJECT_TYPE);
+  if (ownsSupport && scanText.includes("ExtJsonException")) supportTypes.push(EXT_JSON_EXCEPTION_TYPE);
+  const engineHelpers = ownsSupport && (scanText.includes("__MaterializeNative") || scanText.includes("__IsSafeInteger")) ? ENGINE_HELPERS : undefined;
+  const auxFinal = [...auxTypes];
+  if (ownsSupport && scanText.includes("IntBox")) auxFinal.unshift(INT_BOX_TYPE);
+  // module-local support — scan-driven exactly like the shared support:
+  // ordered-set and the curated frame carriers land when conversion used
+  // them. (Single-use in the assembly today; a second consumer forces the
+  // ownership design through the compile gate — loud by construction.)
+  // OrderedSet per-assembly ownership — the second consumer arrived in
+  // CS-W03 (repository joins schema-domain inside dal-cs): exactly one
+  // target per assembly emits the type, same-assembly consumers reference
+  // it. The duplication the compile gate condemned (CS0101) is impossible
+  // again by construction.
+  if (target.orderedSetOwner === true && scanText.includes("OrderedSet<")) supportTypes.push(ORDERED_SET_TYPE);
+  if (scanText.includes("Spread.Merge")) supportTypes.push(SPREAD_TYPE);
+  for (const [frameName, frameText] of Object.entries(FRAME_CARRIERS)) {
+    if (scanText.includes(frameName)) supportTypes.push(frameText);
+  }
+  const helperTypes: string[] = [];
+  for (const iface of analysis.interfaces) {
+    if (!iface.isExported() && scanText.includes(iface.getName())) helperTypes.push(convertInterfaceToClass(iface));
+  }
+
+  const csharpText = emitSkeleton({
+    targetNamespace: target.targetNamespace,
+    sourceFingerprint: fingerprint,
+    pipelineVersion: PIPELINE_VERSION,
+    analysis,
+    members,
+    helperTypes,
+    supportTypes,
+    engineHelpers,
+    internalMethods,
+    auxTypes: auxFinal,
+    publicTypes,
+    exclusions: new Set(Object.keys(target.exclusions ?? {})),
+  });
+
+  const outputPath = path.join(resolveSibling(converterRoot, targetRepoName), target.targetFile);
+  return {
+    target,
+    csharpText,
+    outputPath,
+    coverage: { source: target.source, targetFile: target.targetFile, symbols: coverageSymbols },
+  };
+}
+
+export function isFailure(r: GenerationResult | GenerationFailure): r is GenerationFailure {
+  return "errors" in r;
+}
+
+export function generateAll(converterRoot: string, manifest: ConversionManifest): { results: GenerationResult[]; failures: GenerationFailure[] } {
+  // §6.5 resolution — TS exported symbol → qualified C# placement, across
+  // every manifest target. Surfaces compose by reference, exactly like the
+  // reference modules do (envelope consumes the already-converted ext-json).
+  const resolution = new Map<string, string>();
+  for (const t of manifest.targets) {
+    for (const [sym, placement] of Object.entries(t.symbols ?? {})) {
+      resolution.set(sym, `global::${t.targetNamespace}.${placement}`);
+    }
+  }
+  const results: GenerationResult[] = [];
+  const failures: GenerationFailure[] = [];
+  for (const target of manifest.targets) {
+    const r = generateTarget(converterRoot, target, resolution);
+    if (isFailure(r)) failures.push(r);
+    else results.push(r);
+  }
+  return { results, failures };
+}

@@ -1,0 +1,364 @@
+/**
+ * convert-class — instance-class conversion machinery (CS-W03 capstone).
+ *
+ * The reference Repository is a true OO class: constructor-injected
+ * dependencies, instance state, private/public instance methods, heavy
+ * generics. The conversion is structural isomorphism, never invention:
+ *
+ *   parameter properties  → explicit fields + constructor assignments
+ *                           (the sugar expands — TS parameter properties ARE
+ *                           field+param+assignment, never anything else)
+ *   constructor token     → object-typed identity gate (unique symbol =
+ *                           reference identity — the exact mirror)
+ *   instance methods      → scoped instance methods, bodies through the
+ *                           standard statement pipeline; unconvertible bodies
+ *                           land in the honest NotImplementedException seam
+ *   generics              → type parameters verbatim; `extends object` →
+ *                           `where T : notnull` (non-nullability IS the TS
+ *                           semantics); default type arguments — absent from
+ *                           C# — emit the forwarding-overload pair, the exact
+ *                           call-site binding mirror
+ *
+ * Total or loud: structural deviations throw ConversionUnsupported; member
+ * bodies that fail conversion count in the unresolved-member detail — the
+ * class emission still happens, exactly like function-level seams.
+ */
+import type { ClassDeclaration, MethodDeclaration, ParameterDeclaration, TypeNode } from "ts-morph";
+import type { CsStmt } from "./csharp-emit.js";
+import { emitStatements } from "./csharp-emit.js";
+import { convertStatements, typeNodeToCs } from "./convert-stmt.js";
+import { ConversionUnsupported } from "./convert-expr.js";
+import { csIdent, pascal, resolveTypeViaChecker } from "./transpile.js";
+import { buildCtx, type ConversionExtras } from "./convert-module.js";
+
+export interface ClassConversionResult {
+  /** The namespace-level class text — verbatim pipeline-owned. */
+  readonly classText: string;
+  /** Per-member conversion detail for honest coverage enumeration. */
+  readonly unresolvedMembers: readonly { readonly name: string; readonly reason: string }[];
+  readonly convertedMembers: number;
+}
+
+/** annotation → C# type with checker fallback — same rule as internalSignature. */
+function annotationToCs(typeNode: TypeNode | undefined): string {
+  const text = typeNode?.getText() ?? "unknown";
+  // typeof-token type query — `typeof REPO_INTERNAL` is the identity-token
+  // type; the converted token is object-typed, so the parameter is object.
+  if (/^typeof [A-Z][A-Z0-9_]*$/.test(text)) return "object";
+  try {
+    return typeNodeToCs(text);
+  } catch (e) {
+    if (!(e instanceof ConversionUnsupported) || typeNode === undefined) throw e;
+    const resolved = resolveTypeViaChecker(typeNode);
+    if (resolved !== null) {
+      try {
+        return typeNodeToCs(resolved);
+      } catch {
+        return resolved;
+      }
+    }
+    throw e;
+  }
+}
+
+interface CtorParamInfo {
+  readonly name: string;
+  readonly csType: string;
+  readonly isProperty: boolean;
+  readonly scope: string | undefined;
+  readonly isReadonly: boolean;
+  readonly hasDefault: boolean;
+  readonly defaultText: string | undefined;
+  readonly optional: boolean;
+}
+
+function analyzeCtorParam(p: ParameterDeclaration): CtorParamInfo {
+  const scope = p.getScope();
+  const typeNode = p.getTypeNode();
+  const csType = annotationToCs(typeNode);
+  const init = p.getInitializer();
+  return {
+    name: p.getName(),
+    csType,
+    isProperty: scope !== undefined || p.isReadonly(),
+    scope,
+    isReadonly: p.isReadonly(),
+    hasDefault: init !== undefined,
+    defaultText: init?.getText(),
+    optional: p.isOptional() || init !== undefined,
+  };
+}
+
+/** generic parameter analysis — constraints become where-clauses; defaults
+ *  are collected for the forwarding-overload pair. */
+interface GenericInfo {
+  readonly typeParamNames: readonly string[];
+  readonly whereClauses: readonly string[];
+  /** trailing type parameters carrying defaults — the overload drops them. */
+  readonly defaultedNames: readonly string[];
+  readonly suffix: string;
+}
+
+function analyzeGenerics(method: MethodDeclaration): GenericInfo {
+  const tps = method.getTypeParameters();
+  const names: string[] = [];
+  const wheres: string[] = [];
+  const defaulted: string[] = [];
+  for (const tp of tps) {
+    const name = tp.getName();
+    names.push(name);
+    const constraint = tp.getConstraint();
+    if (constraint) {
+      const cText = constraint.getText();
+      if (cText === "object") {
+        // extends object — TS non-nullability over type parameters; the C#
+        // mirror is the notnull constraint, exact since nullable reference
+        // types carry the same statics-only semantics.
+        wheres.push(`where ${name} : notnull`);
+      } else {
+        throw new ConversionUnsupported(`generic constraint 'extends ${cText.slice(0, 40)}'`, "only 'extends object' is in the constraint table — a conversion decision is required");
+      }
+    }
+    if (tp.getDefault() !== undefined) defaulted.push(name);
+  }
+  return {
+    typeParamNames: names,
+    whereClauses: wheres,
+    defaultedNames: defaulted,
+    suffix: names.length > 0 ? `<${names.join(", ")}>` : "",
+  };
+}
+
+/** Convert one instance class — structural machinery, bodies through the
+ *  standard pipeline. Never throws for member-body failures: seams emit,
+ *  members count in the unresolved detail. Structural failures throw. */
+export function convertInstanceClass(
+  cls: ClassDeclaration,
+  moduleConsts: ReadonlySet<string>,
+  internalNames: ReadonlySet<string>,
+  interfaceNames: ReadonlySet<string>,
+  extras: ConversionExtras,
+): ClassConversionResult {
+  const clsName = cls.getName() ?? "<anon>";
+  const out: string[] = [];
+  const unresolvedMembers: { name: string; reason: string }[] = [];
+  let convertedMembers = 0;
+
+  // ── constructor analysis — parameter properties expand to fields. ──
+  const ctors = cls.getConstructors();
+  if (ctors.length > 1) throw new ConversionUnsupported(`class ${clsName} constructor overloads (${ctors.length})`, "single-constructor classes only — a conversion decision is required");
+  const ctor = ctors[0];
+  const ctorParams: CtorParamInfo[] = [];
+  if (ctor) {
+    for (const p of ctor.getParameters()) {
+      try {
+        ctorParams.push(analyzeCtorParam(p));
+      } catch (e) {
+        if (e instanceof ConversionUnsupported) {
+          unresolvedMembers.push({ name: `constructor param '${p.getName()}'`, reason: e.message });
+          // unconvertible parameter types degrade the constructor itself —
+          // the honest fallback is object-typed so emission can continue.
+          ctorParams.push({
+            name: p.getName(), csType: "object?", isProperty: p.getScope() !== undefined || p.isReadonly(),
+            scope: p.getScope(), isReadonly: p.isReadonly(), hasDefault: false, defaultText: undefined, optional: true,
+          });
+        } else throw e;
+      }
+    }
+  }
+
+  // class-method roster — reserved for type-directed this-call casing when
+  // the member-access conversion consumes it (fields verbatim, methods
+  // PascalCase — never a call-shape heuristic).
+  const methodNames = new Set(cls.getMethods().map((m) => m.getName()));
+  void methodNames;
+
+  // ── class header ──
+  out.push(`/// <summary>Generated conversion of the reference class ${clsName} — instance semantics mirror, see source fingerprint in the file header.</summary>\n`);
+  out.push(`public sealed class ${clsName}\n{\n`);
+
+  // ── fields — parameter properties first, then instance properties. ──
+  for (const cp of ctorParams) {
+    if (!cp.isProperty) continue;
+    const scope = cp.scope === "public" ? "public" : "private";
+    const ro = cp.isReadonly ? "readonly " : "";
+    const nullableSuffix = cp.optional && !cp.csType.endsWith("?") && cp.csType !== "object?" && !["double", "int", "bool", "long"].some((v) => cp.csType.startsWith(v)) ? "?" : "";
+    out.push(`    /// <summary>Parameter-property field — expanded from the constructor sugar.</summary>\n`);
+    out.push(`    ${scope} ${ro}${cp.csType}${nullableSuffix} ${cp.name};\n`);
+  }
+  for (const prop of cls.getProperties()) {
+    if (prop.isStatic()) continue; // statics emit after — deterministic order
+    const name = prop.getName();
+    let typeText: string;
+    try {
+      typeText = annotationToCs(prop.getTypeNode());
+    } catch (e) {
+      unresolvedMembers.push({ name: `field '${name}'`, reason: (e as Error).message });
+      continue;
+    }
+    const optional = prop.hasQuestionToken();
+    const csType = optional && !typeText.endsWith("?") && !["double", "int", "bool", "long"].some((v) => typeText.startsWith(v)) ? `${typeText}?` : typeText;
+    out.push(`    /// <summary>Instance field converted from the reference property.</summary>\n`);
+    out.push(`    internal ${csType} ${name};\n`);
+  }
+  // static readonly properties (SEQ_SPEC_COLS et al.) — bounded emission:
+  // the initializer conversion is a member-level concern, counted honest.
+  for (const prop of cls.getProperties()) {
+    if (!prop.isStatic()) continue;
+    const name = prop.getName();
+    try {
+      const typeText = annotationToCs(prop.getTypeNode());
+      out.push(`    private static readonly ${typeText} ${pascal(name)} = default!;\n`);
+      unresolvedMembers.push({ name: `static '${name}'`, reason: "static field initializer conversion pending — default-value seam" });
+    } catch (e) {
+      unresolvedMembers.push({ name: `static '${name}'`, reason: (e as Error).message });
+    }
+  }
+  if (ctorParams.some((cp) => cp.isProperty) || cls.getProperties().length > 0) out.push("\n");
+
+  // ── constructor emission ──
+  if (ctor) {
+    const parms = ctorParams.map((cp) => {
+      const numericDefault = cp.hasDefault && cp.defaultText !== undefined && /^\d+$/.test(cp.defaultText) ? ` = ${cp.defaultText}` : undefined;
+      const def = numericDefault ?? (cp.optional ? " = null" : "");
+      const nullableSuffix = cp.optional && numericDefault === undefined && !cp.csType.endsWith("?") && cp.csType !== "object?" && !["double", "int", "bool", "long"].some((v) => cp.csType.startsWith(v)) ? "?" : "";
+      return `${cp.csType}${nullableSuffix} ${csIdent(cp.name)}${def}`;
+    }).join(", ");
+    out.push(`    /// <summary>Constructor converted from the reference — parameter properties expanded, body verbatim-converted.</summary>\n`);
+    out.push(`    public ${clsName}(${parms})\n    {\n`);
+    // body statements first (the token guard precedes assignments in the
+    // reference — order IS semantics: an invalid token never initializes).
+    const body = ctor.getBody();
+    if (body) {
+      const ctx = buildCtx(internalNames, moduleConsts, new Set(), interfaceNames, extras);
+      try {
+        const stmts = convertStatements((body as import("ts-morph").Block).getStatements(), ctx);
+        out.push(emitStatements(stmts, { indent: "    " }, 2));
+      } catch (e) {
+        unresolvedMembers.push({ name: "constructor body", reason: (e as Error).message });
+      }
+    }
+    for (const cp of ctorParams) {
+      if (!cp.isProperty) continue;
+      out.push(`        this.${cp.name} = ${csIdent(cp.name)};\n`);
+    }
+    out.push(`    }\n\n`);
+  }
+
+  // ── methods ──
+  for (const method of cls.getMethods()) {
+    try {
+      out.push(convertMethod(method, clsName, moduleConsts, internalNames, interfaceNames, extras, unresolvedMembers));
+      convertedMembers += 1;
+    } catch (e) {
+      if (e instanceof ConversionUnsupported) {
+        unresolvedMembers.push({ name: method.getName(), reason: e.message });
+      } else throw e;
+    }
+  }
+
+  out.push("}\n");
+  return { classText: out.join(""), unresolvedMembers, convertedMembers };
+}
+
+function convertMethod(
+  method: MethodDeclaration,
+  clsName: string,
+  moduleConsts: ReadonlySet<string>,
+  internalNames: ReadonlySet<string>,
+  interfaceNames: ReadonlySet<string>,
+  extras: ConversionExtras,
+  unresolvedMembers: { name: string; reason: string }[],
+): string {
+  const name = method.getName();
+  const scope = method.getScope() === "private" ? "private" : "public";
+  const asyncModifier = method.isAsync() ? "async " : "";
+  const generics = analyzeGenerics(method);
+
+  // parameters — same annotation machinery, optional-default bounded.
+  const parms: string[] = [];
+  for (const p of method.getParameters()) {
+    let csType: string;
+    try {
+      csType = annotationToCs(p.getTypeNode());
+    } catch (e) {
+      throw new ConversionUnsupported(`parameter '${p.getName()}' of ${name}`, (e as Error).message);
+    }
+    const optional = p.isOptional() || p.getInitializer() !== undefined;
+    const needsNullable = optional && !csType.endsWith("?") && !csType.includes("<") && !["double", "int", "bool", "long", "object?"].includes(csType);
+    parms.push(`${csType}${needsNullable ? "?" : ""} ${csIdent(p.getName())}${optional ? " = null" : ""}`);
+  }
+
+  // return type — the Task mapping already handles the declared shape
+  // verbatim (Promise<X> → Task<X>); async is the modifier layer.
+  let ret: string;
+  try {
+    ret = method.getReturnTypeNode() === undefined ? "void" : annotationToCs(method.getReturnTypeNode());
+  } catch (e) {
+    throw new ConversionUnsupported(`return type of ${name}`, (e as Error).message);
+  }
+
+  // body — the standard pipeline; failure degrades to the honest seam, the
+  // member still emits (exactly the function-level doctrine).
+  const bodyLines: string[] = [];
+  const body = method.getBody();
+  if (body) {
+    const ctx = buildCtx(internalNames, moduleConsts, new Set(), interfaceNames, extras);
+    try {
+      const stmts: readonly CsStmt[] = convertStatements((body as import("ts-morph").Block).getStatements(), ctx);
+      bodyLines.push(emitStatements(stmts, { indent: "    " }, 2));
+    } catch (e) {
+      if (e instanceof ConversionUnsupported) {
+        unresolvedMembers.push({ name: `${name} body`, reason: e.message });
+      } else throw e;
+    }
+  }
+
+  const whereText = generics.whereClauses.length > 0 ? `\n        ${generics.whereClauses.join("\n        ")}` : "";
+  const out: string[] = [];
+  out.push(`    /// <summary>Converted from the reference method ${name} — see the reference documentation in the source module.</summary>\n`);
+  out.push(`    ${scope} ${asyncModifier}${ret} ${pascal(name)}${generics.suffix}(${parms.join(", ")})${whereText}\n    {\n`);
+  if (bodyLines.length > 0) {
+    out.push(bodyLines.join(""));
+  } else {
+    out.push(`        throw new global::System.NotImplementedException("unresolved conversion: ${clsName}.${name} — method body conversion pending");\n`);
+  }
+  out.push(`    }\n\n`);
+
+  // default type arguments — the forwarding overload: TS `TResult = TEntity`
+  // binds the default at the call site; C# has no default type arguments,
+  // so the exact mirror is the stripped-parameters overload forwarding with
+  // the defaults applied. Bounded: the default value must BE another type
+  // parameter (the dominant reference shape); exotic defaults are loud.
+  if (generics.defaultedNames.length > 0) {
+    const tps = method.getTypeParameters();
+    const forwardMap = new Map<string, string>();
+    let bounded = true;
+    for (const dname of generics.defaultedNames) {
+      const tp = tps.find((t) => t.getName() === dname);
+      const defText = tp?.getDefault()?.getText() ?? "";
+      if (generics.typeParamNames.includes(defText) && !generics.defaultedNames.includes(defText)) {
+        forwardMap.set(dname, defText);
+      } else {
+        bounded = false;
+      }
+    }
+    if (bounded) {
+      const strippedNames = generics.typeParamNames.filter((n) => !generics.defaultedNames.includes(n));
+      const strippedSuffix = strippedNames.length > 0 ? `<${strippedNames.join(", ")}>` : "";
+      const appliedArgs = generics.typeParamNames.map((n) => forwardMap.get(n) ?? n).join(", ");
+      const paramNames = method.getParameters().map((p) => csIdent(p.getName())).join(", ");
+      const isVoidRet = ret === "void" || ret === "global::System.Threading.Tasks.Task";
+      const awaitPrefix = method.isAsync() ? "await " : "";
+      const returnKeyword = isVoidRet ? "" : "return ";
+      const defaultsDetail = [...forwardMap.entries()].map(([k, v]) => `${k} = ${v}`).join(", ");
+      out.push(`    /// <summary>Forwarding overload — the exact mirror of the reference default type arguments (${defaultsDetail}).</summary>\n`);
+      out.push(`    ${scope} ${asyncModifier}${ret} ${pascal(name)}${strippedSuffix}(${parms.join(", ")})${whereText}\n    {\n`);
+      out.push(`        ${returnKeyword}${awaitPrefix}${pascal(name)}<${appliedArgs}>(${paramNames});\n`);
+      out.push(`    }\n\n`);
+    } else {
+      unresolvedMembers.push({ name: `${name} default-type-params`, reason: "default type argument is not another type parameter — outside the forwarding-overload idiom" });
+    }
+  }
+  return out.join("");
+}

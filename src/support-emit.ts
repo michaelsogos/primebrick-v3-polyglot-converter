@@ -1,0 +1,991 @@
+/**
+ * support-emit — deterministic emission of the conversion support types.
+ * These types are pipeline-owned artifacts of the ratified T2 idioms (the
+ * value model decision, the mutation-box idiom, the engine-materialization
+ * idiom): they are regenerated verbatim every time, never hand-edited —
+ * a design change happens HERE in the pipeline, so drift is impossible.
+ */
+import type { InterfaceDeclaration } from "ts-morph";
+import { SyntaxKind } from "ts-morph";
+
+/** the ordered object node — the ratified value-model type (public API). */
+export const EXT_JSON_OBJECT_TYPE = `/// <summary>
+/// Ordered object node of the ext-json dynamic wire tree. Insertion order
+/// is contractual (the wire order); setting an existing key updates in
+/// place, a new key appends — the JavaScript object mutation semantics the
+/// reference implementation mirrors. Never rely on undocumented
+/// Dictionary ordering: this type carries ordering explicitly.
+/// </summary>
+public sealed class ExtJsonObject : global::System.Collections.Generic.IEnumerable<global::System.Collections.Generic.KeyValuePair<string, object?>>
+{
+    private readonly global::System.Collections.Generic.List<global::System.Collections.Generic.KeyValuePair<string, object?>> entries = new();
+    private readonly global::System.Collections.Generic.Dictionary<string, int> positions = new(global::System.StringComparer.Ordinal);
+
+    /// <summary>Number of keys in insertion order.</summary>
+    public int Count => entries.Count;
+
+    /// <summary>Gets or sets a value by key — upsert semantics mirroring the reference mutation model.</summary>
+    public object? this[string key]
+    {
+        get => entries[positions[key]].Value;
+        set
+        {
+            if (positions.TryGetValue(key, out var pos))
+            {
+                entries[pos] = new global::System.Collections.Generic.KeyValuePair<string, object?>(key, value);
+            }
+            else
+            {
+                positions[key] = entries.Count;
+                entries.Add(new global::System.Collections.Generic.KeyValuePair<string, object?>(key, value));
+            }
+        }
+    }
+
+    /// <summary>Keys in insertion order — a snapshot copy, so value mutation during enumeration is always safe.</summary>
+    public global::System.Collections.Generic.IReadOnlyList<string> Keys
+    {
+        get
+        {
+            var keys = new string[entries.Count];
+            for (var i = 0; i < entries.Count; i++) keys[i] = entries[i].Key;
+            return keys;
+        }
+    }
+
+    /// <summary>
+    /// Missing-key-tolerant read — the conversion of TS dynamic-property
+    /// reads (rec.type yields undefined when absent, never throws). The
+    /// undefined/null distinction collapses here: the reference only ever
+    /// type-tests those reads, and both fail every type test identically.
+    /// </summary>
+    public object? GetOrNull(string key) => positions.TryGetValue(key, out var pos) ? entries[pos].Value : null;
+
+    /// <summary>Adds or updates a key — the reference upsert semantics.</summary>
+    public void Add(string key, object? value) => this[key] = value;
+
+    /// <summary>Key membership test.</summary>
+    public bool ContainsKey(string key) => positions.ContainsKey(key);
+
+    /// <summary>Enumerates key-value pairs in insertion order.</summary>
+    public global::System.Collections.Generic.IEnumerator<global::System.Collections.Generic.KeyValuePair<string, object?>> GetEnumerator() => entries.GetEnumerator();
+
+    global::System.Collections.IEnumerator global::System.Collections.IEnumerable.GetEnumerator() => entries.GetEnumerator();
+}
+`;
+
+/** the contract exception — public, idiomatic, byte-exact marker messages. */
+export const EXT_JSON_EXCEPTION_TYPE = `/// <summary>
+/// The ext-json contract violation exception. Messages carry the
+/// byte-exact contractual marker text (ext-json: … @position) produced by
+/// the converted validator — the wire contract compares from that marker.
+/// </summary>
+public class ExtJsonException : global::System.FormatException
+{
+    /// <summary>Creates the exception with its contractual message.</summary>
+    public ExtJsonException(string message) : base(message) { }
+}
+`;
+
+/** engine helpers — the native materialization idiom support (private). */
+export const ENGINE_HELPERS = `    private static object? __MaterializeNative(string text)
+    {
+        return __Project(global::System.Text.Json.Nodes.JsonNode.Parse(text));
+    }
+
+    private static object? __Project(global::System.Text.Json.Nodes.JsonNode? node)
+    {
+        if (node is null) return null;
+        if (node is global::System.Text.Json.Nodes.JsonObject obj)
+        {
+            var result = new ExtJsonObject();
+            foreach (var kv in obj) result.Add(kv.Key, __Project(kv.Value));
+            return result;
+        }
+        if (node is global::System.Text.Json.Nodes.JsonArray arr)
+        {
+            var list = new global::System.Collections.Generic.List<object?>(arr.Count);
+            foreach (var item in arr) list.Add(__Project(item));
+            return list;
+        }
+        if (node is global::System.Text.Json.Nodes.JsonValue val)
+        {
+            if (val.TryGetValue<string>(out var s)) return s;
+            if (val.TryGetValue<bool>(out var b)) return b;
+            if (val.TryGetValue<double>(out var d)) return d;
+        }
+        return null;
+    }
+
+    private static bool __IsSafeInteger(object? v)
+    {
+        return v is double d && double.IsInteger(d) && global::System.Math.Abs(d) <= 9007199254740991d;
+    }
+`;
+
+/** the mutation-box idiom support — { i: number } counters (private). */
+export const INT_BOX_TYPE = `    private sealed class IntBox
+    {
+        public int i; // verbatim member — the mutation box mirrors a TS { i } frame, never renames
+    }
+`;
+
+/**
+ * module-internal interface → mutable state class conversion. Declared
+ * idiom: interfaces whose instances are MUTATED in the reference convert to
+ * private sealed classes with public fields; string-literal unions convert
+ * to string (the state values never cross the API boundary — isomorphism
+ * over an enum translation layer, ledgered decision). Optional members are
+ * nullable.
+ */
+export function convertInterfaceToClass(iface: InterfaceDeclaration): string {
+  const lines: string[] = [];
+  lines.push(`    private sealed class ${iface.getName()}\n    {\n`);
+  for (const prop of iface.getProperties()) {
+    const name = prop.getName();
+    const fieldName = name; // verbatim — D-CS5 niente rename: carrier data members never rename
+    const typeText = prop.getTypeNode()?.getText() ?? "unknown";
+    const optional = prop.hasQuestionToken();
+    lines.push(`        public ${mapInterfaceMemberType(typeText, optional)} ${fieldName}${fieldName === "st" || typeText.includes("|") ? " = \"\";" : ";"}\n`);
+  }
+  lines.push(`    }\n`);
+  return lines.join("");
+}
+
+
+/** reference-type test on a mapped C# type — drives the = null! carrier idiom. */
+function isReferenceMapped(mapped: string): boolean {
+  const base = mapped.replace(/\?$/, "");
+  return !["bool", "int", "double", "long", "global::System.Numerics.BigInteger", "global::System.Numerics.BigInteger?", "global::System.DateTimeOffset", "global::System.DateTimeOffset?", "global::System.DateTime"].includes(base);
+}
+
+function mapInterfaceMemberType(typeText: string, optional: boolean): string {
+  const t = typeText.trim();
+  // string-literal unions → string (declared idiom — see module doc).
+  if (/^"[^"]*"(\s*\|\s*"[^"]*")+$/.test(t)) return "string";
+  switch (t) {
+    case "boolean": return "bool";
+    case "string": return optional ? "string?" : "string";
+    case "number": return "int"; // T2-numeric-narrowing — internal machinery
+    case "Set<string>": return "OrderedSet<string>" + (optional ? "?" : ""); // JS Set iteration order is contractual — OrderedSet everywhere
+    default: return "object?" ;
+  }
+}
+
+/**
+ * PUBLIC wire-shape interface conversion — exported interfaces are the
+ * module's public data carriers (MessageEnvelope, OpenedEnvelope…). They
+ * convert to public sealed classes with public mutable fields, emitted at
+ * namespace level. Member types follow the PUBLIC §6.4 table (number →
+ * double): these are API shapes, never internal machinery.
+ */
+export function convertPublicInterface(
+  iface: InterfaceDeclaration,
+  memberMapper: (typeText: string, optional: boolean) => string = mapPublicMemberType,
+): string {
+  const lines: string[] = [];
+  const jsdoc = iface.getJsDocs()[0]?.getDescription().trim();
+  if (jsdoc) {
+    lines.push("/// <summary>");
+    for (const l of jsdoc.split("\n")) {
+      const clean = l.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      if (clean) lines.push(`/// ${clean}`);
+    }
+    lines.push("/// </summary>");
+  } else {
+    lines.push(`/// <summary>Public wire-shape carrier converted from the reference interface ${iface.getName()}.</summary>`);
+  }
+  lines.push(`public sealed class ${iface.getName()}\n{\n`);
+  for (const prop of iface.getProperties()) {
+    const name = prop.getName();
+    const fieldName = name; // verbatim — D-CS5 niente rename: carrier data members never rename
+    const typeText = prop.getTypeNode()?.getText() ?? "unknown";
+    const optional = prop.hasQuestionToken();
+    const mapped = memberMapper(typeText, optional);
+    // wire-carrier honesty: non-nullable reference fields get = null! — the
+    // reference TS interface never enforces population either (the
+    // trust-the-cast idiom); object-literal construction populates always.
+    const needsNullForgiving = !optional && isReferenceMapped(mapped) && !mapped.endsWith("?");
+    lines.push(`    /// <summary>Wire field ${name}.</summary>\n`);
+    lines.push(`    public ${mapped} ${fieldName}${needsNullForgiving ? " = null!;" : ";"}\n`);
+  }
+  lines.push("}\n");
+  return lines.join("\n");
+}
+
+function mapPublicMemberType(typeText: string, optional: boolean): string {
+  const t = typeText.trim();
+  switch (t) {
+    case "string": return optional ? "string?" : "string";
+    case "number": return optional ? "double?" : "double";
+    case "boolean": return optional ? "bool?" : "bool";
+    case "unknown": return "object?";
+    case "string[]": return "global::System.Collections.Generic.List<string>";
+    case "ReadonlySet<string>": case "Set<string>": return "OrderedSet<string>";
+    case "{ tableSchema?: string; tableName?: string }": return "EntitySchemaMeta";
+    case "{ entity?: string; schema?: string; allowed?: string[] }": return optional ? "SchemaDomainViolationDetails?" : "SchemaDomainViolationDetails";
+    case "Record<string, string>": return "object?"; // wire honesty: the value IS the tree node at runtime — the reference only type-asserts it (ledgered decision)
+    default:
+      // typeof-queries on numeric consts (enc: typeof ENVELOPE_MARKER) — the
+      // member is the numeric wire type the const carries.
+      if (t.startsWith("typeof ")) return "double";
+      // nullable-union — `X | null` over reference types.
+      if (t.endsWith(" | null") && !t.slice(0, -7).includes(" | ")) {
+        const inner = mapPublicMemberType(t.slice(0, -7).trim(), true);
+        return inner.endsWith("?") ? inner : inner + "?";
+      }
+      // converted carriers by name — interfaces/type-aliases emit same-named classes.
+      if (/^[A-Z]\w*$/.test(t)) return optional ? t + "?" : t;
+      return "object?";
+  }
+}
+
+/**
+ * error-class conversion — `class X extends Error` with the exact reference
+ * shape: constructor params, super(message) composition, `this.name` dropped
+ * (the C# type name IS the name — the reference assignment is JS-engine
+ * theater). Deviation from the shape is loud: never approximated.
+ */
+export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): string {
+  const name = cls.getName() ?? "<anon>";
+  const ext = cls.getExtends()?.getText();
+  if (ext !== "Error") throw new Error(`class ${name} extends ${ext ?? "nothing"} — the error-class idiom covers extends Error only`);
+  const ctors = cls.getConstructors();
+  if (ctors.length !== 1) throw new Error(`class ${name} has ${ctors.length} constructors — the idiom covers exactly one`);
+  const ctor = ctors[0]!;
+  const params = ctor.getParameters().map((p) => {
+    const typeText = p.getTypeNode()?.getText() ?? "unknown";
+    const optional = p.hasQuestionToken();
+    return {
+      name: p.getName(),
+      optional,
+      // parameter properties (`readonly x`) materialize as get-only
+      // properties assigned in the ctor body — the exact reference shape.
+      isParamProperty: p.isReadonly() || p.getModifiers().length > 0,
+      csType: mapPublicMemberType(typeText, optional),
+    };
+  });
+  // readonly instance fields with literal initializers (`readonly code =
+  // "X"`) — get-only initialized properties, semantically exact.
+  const readonlyFields: { readonly name: string; readonly csType: string; readonly initText: string }[] = [];
+  for (const prop of cls.getProperties()) {
+    if (!prop.isReadonly()) throw new Error(`class ${name} instance property '${prop.getName()}' is not readonly — the error-class idiom covers readonly data only`);
+    const init = prop.getInitializer();
+    if (!init || init.getKind() !== SyntaxKind.StringLiteral) throw new Error(`class ${name} readonly property '${prop.getName()}' initializer outside the literal table`);
+    readonlyFields.push({
+      name: prop.getName(),
+      csType: "string",
+      initText: (init as import("ts-morph").StringLiteral).getLiteralValue(),
+    });
+  }
+  // the body shape contract: exactly super(...) + optional this.name = …
+  const bodyStmts = (ctor.getBodyOrThrow() as import("ts-morph").Block).getStatements();
+  let superArgText: string | null = null;
+  for (const st of bodyStmts) {
+    const text = st.getText().replace(/\s+/g, " ").trim();
+    if (text.startsWith("super(")) {
+      // extract the argument verbatim — template strings included.
+      const inner = st.getText().trim().slice("super(".length).replace(/\);?\s*$/, "");
+      superArgText = inner;
+    } else if (/^this\.name\s*=/.test(text)) {
+      // dropped by design — see the module doc above.
+    } else {
+      throw new Error(`class ${name} ctor statement '${text.slice(0, 50)}' outside the error-class shape (super + this.name only)`);
+    }
+  }
+  if (superArgText === null) throw new Error(`class ${name} ctor never calls super — outside the error-class shape`);
+
+  // the super argument converts as a message expression: template strings
+  // interpolate verbatim; string literals pass through. Bounded shapes only.
+  let messageExpr: string;
+  if (superArgText.startsWith("`")) {
+    // template → C# interpolated string; expressions are the ctor params.
+    const tpl = superArgText.slice(1, -1);
+    const interpolated = tpl.replace(/\$\{(\w+)\}/g, "{$1}").replace(/"/g, '""');
+    messageExpr = `$"${interpolated}"`;
+  } else if (superArgText.startsWith('"') || superArgText.startsWith("'")) {
+    const lit = superArgText.slice(1, -1).replace(/"/g, '""');
+    messageExpr = `"${lit}"`;
+  } else if (/^\w+$/.test(superArgText) && params.some((pp) => pp.name === superArgText)) {
+    // verbatim passthrough of the message constructor parameter — the
+    // isomorphism-exact shape (schema-domain et al.).
+    messageExpr = superArgText;
+  } else {
+    throw new Error(`class ${name} super argument shape unsupported: ${superArgText.slice(0, 60)}`);
+  }
+
+  const paramList = params.map((p) => `${p.csType} ${p.name}${p.optional ? " = null" : ""}`).join(", ");
+  const assignments = params.filter((p) => p.isParamProperty);
+  const lines: string[] = [];
+  lines.push(`/// <summary>Contract error converted from the reference class ${name} — message text is byte-exact wire contract.</summary>`);
+  lines.push(`public sealed class ${name} : global::System.Exception`);
+  lines.push("{");
+  for (const f of readonlyFields) {
+    const fieldName = f.name; // verbatim — contract-error fields never rename
+    lines.push(`    /// <summary>The stable machine-readable failure code.</summary>`);
+    lines.push(`    public ${f.csType} ${fieldName} { get; } = "${f.initText.replace(/"/g, '\\"')}";`);
+  }
+  for (const pp of assignments) {
+    const propName = pp.name; // verbatim — contract-error details never rename
+    lines.push(`    /// <summary>Structured details carried by the violation.</summary>`);
+    lines.push(`    public ${pp.csType} ${propName} { get; }`);
+  }
+  lines.push(`    /// <summary>Creates the error with its contractual message.</summary>`);
+  if (assignments.length === 0) {
+    lines.push(`    public ${name}(${paramList}) : base(${messageExpr}) { }`);
+  } else {
+    lines.push(`    public ${name}(${paramList}) : base(${messageExpr})`);
+    lines.push("    {");
+    for (const pp of assignments) {
+      const propName = pp.name; // verbatim — contract-error details never rename
+      lines.push(`        this.${propName} = ${pp.name};`);
+    }
+    lines.push("    }");
+  }
+  lines.push("}");
+  return lines.join("\n") + "\n";
+}
+
+/**
+ * OrderedSet — insertion-ordered set, the fabric answer to JS Set iteration
+ * semantics (`[...set]` iterates in insertion order by contract — BCL sets
+ * never guarantee it). Emitted with the consuming module; membership is a
+ * hashset sidecar, ordering the entry list — exact mirror of ExtJsonObject's
+ * ordered-object architecture.
+ */
+export const ORDERED_SET_TYPE = `/// <summary>Insertion-ordered set — JS Set iteration semantics (insertion order is the contract); membership hashed, ordering by entry list.</summary>
+public sealed class OrderedSet<T> : global::System.Collections.Generic.IEnumerable<T>
+{
+    private readonly global::System.Collections.Generic.List<T> entries = new();
+    private readonly global::System.Collections.Generic.HashSet<T> membership = new();
+
+    /// <summary>Create an empty ordered set.</summary>
+    public OrderedSet() { }
+
+    /// <summary>Create from items, duplicates collapse at first insertion.</summary>
+    public OrderedSet(global::System.Collections.Generic.IEnumerable<T> items)
+    {
+        foreach (var item in items) Add(item);
+    }
+
+    /// <summary>Add if absent — true when the item is new.</summary>
+    public bool Add(T item)
+    {
+        if (!membership.Add(item)) return false;
+        entries.Add(item);
+        return true;
+    }
+
+    /// <summary>Membership test.</summary>
+    public bool Contains(T item) => membership.Contains(item);
+
+    /// <summary>Element count.</summary>
+    public int Count => entries.Count;
+
+    /// <summary>Insertion-ordered enumeration.</summary>
+    public global::System.Collections.Generic.IEnumerator<T> GetEnumerator() => entries.GetEnumerator();
+
+    global::System.Collections.IEnumerator global::System.Collections.IEnumerable.GetEnumerator() => entries.GetEnumerator();
+}
+`;
+
+/**
+ * Spread-merge support — the JS object-spread override semantics over
+ * record-frame row data: later operands override earlier keys while
+ * first-insertion positions hold. The copy+index-assign reproduces both
+ * exactly (an index-assignment on an existing key updates in place, never
+ * reorders). Emitted scan-driven — single consumer per assembly today.
+ */
+export const SPREAD_TYPE = `/// <summary>JS object-spread merge semantics over record frames — later operands override, insertion positions hold (copy + in-place index assignment).</summary>
+public static class Spread
+{
+    /// <summary>Merge two record frames — the exact {...a, ...b} mirror.</summary>
+    public static global::System.Collections.Generic.Dictionary<string, object?> Merge(
+        global::System.Collections.Generic.Dictionary<string, object?> first,
+        global::System.Collections.Generic.Dictionary<string, object?> second)
+    {
+        var merged = new global::System.Collections.Generic.Dictionary<string, object?>(first);
+        foreach (var kv in second) merged[kv.Key] = kv.Value;
+        return merged;
+    }
+}
+`;
+
+/**
+ * Curated frame carriers — the deterministic-named classes behind the
+ * anonymous-frame type registry. Emitted when the module conversion
+ * references them (scan-driven, dead support impossible by construction).
+ */
+export const FRAME_CARRIERS: Record<string, string> = {
+  EntitySchemaMeta: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ tableSchema?: string; tableName?: string }</c> — mutable fields, object-literal population.</summary>
+public sealed class EntitySchemaMeta
+{
+    /// <summary>Wire field tableSchema.</summary>
+    public string? tableSchema;
+    /// <summary>Wire field tableName.</summary>
+    public string? tableName;
+}
+`,
+  SchemaDomainViolationDetails: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ entity?: string; schema?: string; allowed?: string[] }</c> — mutable fields, object-literal population.</summary>
+public sealed class SchemaDomainViolationDetails
+{
+    /// <summary>Wire field entity.</summary>
+    public string? entity;
+    /// <summary>Wire field schema.</summary>
+    public string? schema;
+    /// <summary>Wire field allowed.</summary>
+    public global::System.Collections.Generic.List<string>? allowed;
+}
+`,
+  SqlColumnRef: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ sqlName: string; propertyKey: string }</c> — mutable fields, object-literal population.</summary>
+public sealed class SqlColumnRef
+{
+    /// <summary>Wire field sqlName.</summary>
+    public string sqlName = null!;
+    /// <summary>Wire field propertyKey.</summary>
+    public string propertyKey = null!;
+}
+`,
+  SqlLiteralPair: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ sqlName: string; value: string | null }</c> — mutable fields, object-literal population.</summary>
+public sealed class SqlLiteralPair
+{
+    /// <summary>Wire field sqlName.</summary>
+    public string sqlName = null!;
+    /// <summary>Wire field value.</summary>
+    public string? value;
+}
+`,
+  ReturningClauseFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ clause: string; visibleKeys: string[]; rowKeyToSqlName: Map&lt;string, string&gt; }</c> — mutable fields, object-literal population.</summary>
+public sealed class ReturningClauseFrame
+{
+    /// <summary>Wire field clause.</summary>
+    public string clause = null!;
+    /// <summary>Wire field visibleKeys.</summary>
+    public global::System.Collections.Generic.List<string> visibleKeys = null!;
+    /// <summary>Wire field rowKeyToSqlName.</summary>
+    public global::System.Collections.Generic.Dictionary<string, string> rowKeyToSqlName = null!;
+}
+`,
+  ReturningRowFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ visibleKeys: string[]; rowKeyToSqlName: Map&lt;string, string&gt; }</c> — mutable fields, object-literal population.</summary>
+public sealed class ReturningRowFrame
+{
+    /// <summary>Wire field visibleKeys.</summary>
+    public global::System.Collections.Generic.List<string> visibleKeys = null!;
+    /// <summary>Wire field rowKeyToSqlName.</summary>
+    public global::System.Collections.Generic.Dictionary<string, string> rowKeyToSqlName = null!;
+}
+`,
+  VersionExtractionFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ expectedVersion: bigint; remainingPayload: Record&lt;string, unknown&gt; }</c> — mutable fields, object-literal population.</summary>
+public sealed class VersionExtractionFrame
+{
+    /// <summary>Wire field expectedVersion.</summary>
+    public global::System.Numerics.BigInteger expectedVersion;
+    /// <summary>Wire field remainingPayload.</summary>
+    public global::System.Collections.Generic.Dictionary<string, object?> remainingPayload = null!;
+}
+`,
+  SeqGroupFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ dir: SequenceDirective | null; idxs: number[] }</c> — mutable fields, object-literal population.</summary>
+public sealed class SeqGroupFrame
+{
+    /// <summary>Frame field dir — SequenceDirective is dependency-web, resolves when the web converts.</summary>
+    public SequenceDirective? dir;
+    /// <summary>Frame field idxs.</summary>
+    public global::System.Collections.Generic.List<int> idxs = null!;
+}
+`,
+  SeqPartitionFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ partition_key: string; in_use: bigint; max_value: bigint | null }</c> — snake_case wire names verbatim (D-CS5), mutable fields.</summary>
+public sealed class SeqPartitionFrame
+{
+    /// <summary>Wire field partition_key.</summary>
+    public string partition_key = null!;
+    /// <summary>Wire field in_use.</summary>
+    public global::System.Numerics.BigInteger in_use;
+    /// <summary>Wire field max_value — nullable bigint.</summary>
+    public global::System.Numerics.BigInteger? max_value;
+}
+`,
+  RevivedLinkFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ from_uuid: string; to_uuid: string; name: string }</c> — snake_case wire names verbatim (D-CS5), mutable fields.</summary>
+public sealed class RevivedLinkFrame
+{
+    /// <summary>Wire field from_uuid.</summary>
+    public string from_uuid = null!;
+    /// <summary>Wire field to_uuid.</summary>
+    public string to_uuid = null!;
+    /// <summary>Wire field name.</summary>
+    public string name = null!;
+}
+`,
+  EqualityLiteralFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ sqlName: string; literalSql: string }</c> — mutable fields, object-literal population.</summary>
+public sealed class EqualityLiteralFrame
+{
+    /// <summary>Frame field sqlName.</summary>
+    public string sqlName = null!;
+    /// <summary>Frame field literalSql.</summary>
+    public string literalSql = null!;
+}
+`,
+  KeyRefFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ sqlName: string; ref: string }</c> — mutable fields, object-literal population.</summary>
+public sealed class KeyRefFrame
+{
+    /// <summary>Frame field sqlName.</summary>
+    public string sqlName = null!;
+    /// <summary>Frame field ref.</summary>
+    public string @ref = null!;
+}
+`,
+  ConflictPredicateFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ name: string; sql: string; keyRefs: { sqlName: string; ref: string }[] }</c> — nested frame array, mutable fields.</summary>
+public sealed class ConflictPredicateFrame
+{
+    /// <summary>Frame field name.</summary>
+    public string name = null!;
+    /// <summary>Frame field sql.</summary>
+    public string sql = null!;
+    /// <summary>Frame field keyRefs.</summary>
+    public global::System.Collections.Generic.List<KeyRefFrame> keyRefs = null!;
+}
+`,
+  TableNameOverrideFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ tableName?: string }</c> — mutable fields.</summary>
+public sealed class TableNameOverrideFrame
+{
+    /// <summary>Frame field tableName.</summary>
+    public string? tableName;
+}
+`,
+  TimeoutOverrideFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ timeoutMs?: number }</c> — mutable fields.</summary>
+public sealed class TimeoutOverrideFrame
+{
+    /// <summary>Frame field timeoutMs.</summary>
+    public int? timeoutMs;
+}
+`,
+  AuditActorPageFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ page?: number; page_size?: number; search?: string }</c> — snake_case wire names verbatim (D-CS5), mutable fields.</summary>
+public sealed class AuditActorPageFrame
+{
+    /// <summary>Frame field page.</summary>
+    public int? page;
+    /// <summary>Wire field page_size.</summary>
+    public int? page_size;
+    /// <summary>Frame field search.</summary>
+    public string? search;
+}
+`,
+  ActorFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ actor: string }</c> — mutable fields.</summary>
+public sealed class ActorFrame
+{
+    /// <summary>Frame field actor.</summary>
+    public string actor = null!;
+}
+`,
+  UuidFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ uuid: string }</c> — mutable fields.</summary>
+public sealed class UuidFrame
+{
+    /// <summary>Frame field uuid.</summary>
+    public string uuid = null!;
+}
+`,
+  SeqAllocateSpec: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ sequence_uuid: string; period_key: string; partition_key: string; count: number; step: bigint; start: bigint; actor: string }</c> — snake_case wire names verbatim (D-CS5), mutable fields.</summary>
+public sealed class SeqAllocateSpec
+{
+    /// <summary>Wire field sequence_uuid.</summary>
+    public string sequence_uuid = null!;
+    /// <summary>Wire field period_key.</summary>
+    public string period_key = null!;
+    /// <summary>Wire field partition_key.</summary>
+    public string partition_key = null!;
+    /// <summary>Frame field count.</summary>
+    public int count;
+    /// <summary>Frame field step.</summary>
+    public global::System.Numerics.BigInteger step;
+    /// <summary>Frame field start.</summary>
+    public global::System.Numerics.BigInteger start;
+    /// <summary>Frame field actor.</summary>
+    public string actor = null!;
+}
+`,
+  SeqSetSpec: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ seq: { uuid: string }; next: bigint; sez?: string | null; sez2?: string | null; sez3?: string | null; at?: Date; actor: string }</c> — nested frame member, mutable fields.</summary>
+public sealed class SeqSetSpec
+{
+    /// <summary>Frame field seq — nested uuid frame.</summary>
+    public UuidFrame seq = null!;
+    /// <summary>Frame field next.</summary>
+    public global::System.Numerics.BigInteger next;
+    /// <summary>Frame field sez.</summary>
+    public string? sez;
+    /// <summary>Frame field sez2.</summary>
+    public string? sez2;
+    /// <summary>Frame field sez3.</summary>
+    public string? sez3;
+    /// <summary>Frame field at.</summary>
+    public global::System.DateTimeOffset? at;
+    /// <summary>Frame field actor.</summary>
+    public string actor = null!;
+}
+`,
+  SeqAnalyzeSpec: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ seq: { uuid: string }; table?: string; column?: string; sez?: string | null; sez2?: string | null; sez3?: string | null; at?: Date }</c> — nested frame member, mutable fields.</summary>
+public sealed class SeqAnalyzeSpec
+{
+    /// <summary>Frame field seq — nested uuid frame.</summary>
+    public UuidFrame seq = null!;
+    /// <summary>Frame field table.</summary>
+    public string? table;
+    /// <summary>Frame field column.</summary>
+    public string? column;
+    /// <summary>Frame field sez.</summary>
+    public string? sez;
+    /// <summary>Frame field sez2.</summary>
+    public string? sez2;
+    /// <summary>Frame field sez3.</summary>
+    public string? sez3;
+    /// <summary>Frame field at.</summary>
+    public global::System.DateTimeOffset? at;
+}
+`,
+  SeqReviveSpec: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ actor: string; now?: Date; only_uuid?: string }</c> — snake_case wire names verbatim (D-CS5), mutable fields.</summary>
+public sealed class SeqReviveSpec
+{
+    /// <summary>Frame field actor.</summary>
+    public string actor = null!;
+    /// <summary>Frame field now.</summary>
+    public global::System.DateTimeOffset? now;
+    /// <summary>Wire field only_uuid.</summary>
+    public string? only_uuid;
+}
+`,
+  SeqAxesUpdateSpec: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ uuid: string; version: bigint; every?: string | null; grace?: string | null; expire_at: Date | null; switch_at: Date | null; bumpVersion: boolean; actor: string }</c> — snake_case wire names verbatim (D-CS5), mutable fields.</summary>
+public sealed class SeqAxesUpdateSpec
+{
+    /// <summary>Frame field uuid.</summary>
+    public string uuid = null!;
+    /// <summary>Frame field version.</summary>
+    public global::System.Numerics.BigInteger version;
+    /// <summary>Frame field every — undefined axis untouched, null revive off.</summary>
+    public string? every;
+    /// <summary>Frame field grace — undefined axis untouched, null immediate switch at expire.</summary>
+    public string? grace;
+    /// <summary>Wire field expire_at.</summary>
+    public global::System.DateTimeOffset? expire_at;
+    /// <summary>Wire field switch_at.</summary>
+    public global::System.DateTimeOffset? switch_at;
+    /// <summary>Frame field bumpVersion.</summary>
+    public bool bumpVersion;
+    /// <summary>Frame field actor.</summary>
+    public string actor = null!;
+}
+`,
+  TruncateOptionsFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ restartIdentity?: boolean; cascade?: boolean }</c> — mutable fields.</summary>
+public sealed class TruncateOptionsFrame
+{
+    /// <summary>Frame field restartIdentity.</summary>
+    public bool? restartIdentity;
+    /// <summary>Frame field cascade.</summary>
+    public bool? cascade;
+}
+`,
+  SeqAllocationFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ first: bigint; last: bigint }</c> — mutable fields.</summary>
+public sealed class SeqAllocationFrame
+{
+    /// <summary>Frame field first.</summary>
+    public global::System.Numerics.BigInteger first;
+    /// <summary>Frame field last.</summary>
+    public global::System.Numerics.BigInteger last;
+}
+`,
+  SeqCounterRowFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ counter_uuid: string; period_key: string; partition_key: string; counter: bigint }</c> — snake_case wire names verbatim (D-CS5), mutable fields.</summary>
+public sealed class SeqCounterRowFrame
+{
+    /// <summary>Wire field counter_uuid.</summary>
+    public string counter_uuid = null!;
+    /// <summary>Wire field period_key.</summary>
+    public string period_key = null!;
+    /// <summary>Wire field partition_key.</summary>
+    public string partition_key = null!;
+    /// <summary>Frame field counter.</summary>
+    public global::System.Numerics.BigInteger counter;
+}
+`,
+  SeqReviveResultFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ revived: Array&lt;{ from_uuid: string; to_uuid: string; name: string }&gt;; switched: string[] }</c> — nested frame array, mutable fields.</summary>
+public sealed class SeqReviveResultFrame
+{
+    /// <summary>Frame field revived.</summary>
+    public global::System.Collections.Generic.List<RevivedLinkFrame> revived = null!;
+    /// <summary>Frame field switched.</summary>
+    public global::System.Collections.Generic.List<string> switched = null!;
+}
+`,
+  AuditActorItemFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ value: string; label: string; group: number }</c> — mutable fields.</summary>
+public sealed class AuditActorItemFrame
+{
+    /// <summary>Frame field value.</summary>
+    public string value = null!;
+    /// <summary>Frame field label.</summary>
+    public string label = null!;
+    /// <summary>Frame field group.</summary>
+    public int group;
+}
+`,
+  AuditActorListFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ items: { value: string; label: string; group: number }[]; total: bigint }</c> — nested frame array, mutable fields.</summary>
+public sealed class AuditActorListFrame
+{
+    /// <summary>Frame field items.</summary>
+    public global::System.Collections.Generic.List<AuditActorItemFrame> items = null!;
+    /// <summary>Frame field total.</summary>
+    public global::System.Numerics.BigInteger total;
+}
+`,
+  SeqAnalysisFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ table: string; column: string; in_use: bigint; max_value: bigint | null; suggested_start: bigint; next_proposed: string | null; next_in_use: boolean; conflicts_above: bigint | null; partitions: { partition_key: string; in_use: bigint; max_value: bigint | null }[]; ambiguous: string[] }</c> — snake_case wire names verbatim (D-CS5), nested frame array, mutable fields.</summary>
+public sealed class SeqAnalysisFrame
+{
+    /// <summary>Frame field table.</summary>
+    public string table = null!;
+    /// <summary>Frame field column.</summary>
+    public string column = null!;
+    /// <summary>Wire field in_use.</summary>
+    public global::System.Numerics.BigInteger in_use;
+    /// <summary>Wire field max_value — nullable bigint.</summary>
+    public global::System.Numerics.BigInteger? max_value;
+    /// <summary>Wire field suggested_start.</summary>
+    public global::System.Numerics.BigInteger suggested_start;
+    /// <summary>Wire field next_proposed.</summary>
+    public string? next_proposed;
+    /// <summary>Wire field next_in_use.</summary>
+    public bool next_in_use;
+    /// <summary>Wire field conflicts_above — nullable bigint.</summary>
+    public global::System.Numerics.BigInteger? conflicts_above;
+    /// <summary>Frame field partitions.</summary>
+    public global::System.Collections.Generic.List<SeqPartitionFrame> partitions = null!;
+    /// <summary>Frame field ambiguous.</summary>
+    public global::System.Collections.Generic.List<string> ambiguous = null!;
+}
+`,
+  BulkConflictPredicateFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ name: string; sql: string; keys: string[] }</c> — mutable fields, object-literal population.</summary>
+public sealed class BulkConflictPredicateFrame
+{
+    /// <summary>Frame field name.</summary>
+    public string name = null!;
+    /// <summary>Frame field sql.</summary>
+    public string sql = null!;
+    /// <summary>Frame field keys.</summary>
+    public global::System.Collections.Generic.List<string> keys = null!;
+}
+`,
+};
+
+
+/**
+ * Object-shaped exported type aliases convert as carriers — identical shape
+ * to the public-interface carriers (mutable-field classes): the alias is a
+ * type position, the carrier is the runtime shape. Bounded: type-literal
+ * aliases only, everything else loud.
+ */
+export function convertTypeAliasCarrier(
+  alias: import("ts-morph").TypeAliasDeclaration,
+  memberMapper: (typeText: string, optional: boolean) => string = mapPublicMemberType,
+): string {
+  const name = alias.getName();
+  const typeNode = alias.getTypeNode();
+  // intersection of object shapes — the structural union of the members,
+  // lossless flattening. Bounded: exactly `AliasRef<...> & TypeLiteral`
+  // where the referenced alias is itself an object-literal carrier in the
+  // same module; everything else loud.
+  let literal: import("ts-morph").TypeLiteralNode;
+  let extraMembers: import("ts-morph").TypeElementTypes[] = [];
+  if (typeNode && typeNode.getKind() === SyntaxKind.IntersectionType) {
+    const parts = (typeNode as import("ts-morph").IntersectionTypeNode).getTypeNodes();
+    const lit = parts.find((p) => p.getKind() === SyntaxKind.TypeLiteral);
+    const refs = parts.filter((p) => p.getKind() !== SyntaxKind.TypeLiteral);
+    if (!lit || refs.length !== 1) {
+      throw new Error(`type alias ${name} intersection outside the bounded shape (one reference + one literal)`);
+    }
+    const refText = (refs[0]?.getText() ?? "").replace(/<[^>]*>$/, "");
+    const sibling = alias.getSourceFile().getTypeAlias(refText);
+    const siblingNode = sibling?.getTypeNode();
+    if (!siblingNode || siblingNode.getKind() !== SyntaxKind.TypeLiteral) {
+      throw new Error(`type alias ${name} intersection reference '${refText}' is not an object-literal sibling carrier`);
+    }
+    extraMembers = [...(siblingNode as import("ts-morph").TypeLiteralNode).getMembers(), ...(lit as import("ts-morph").TypeLiteralNode).getMembers()];
+    literal = lit as import("ts-morph").TypeLiteralNode;
+  } else if (!typeNode || typeNode.getKind() !== SyntaxKind.TypeLiteral) {
+    throw new Error(`type alias ${name} is not an object literal shape — outside the carrier idiom`);
+  } else {
+    literal = typeNode as import("ts-morph").TypeLiteralNode;
+  }
+  if (extraMembers.length === 0) extraMembers = [...literal.getMembers()];
+  const lines: string[] = [];
+  const jsdoc = alias.getJsDocs()[0]?.getDescription().trim();
+  if (jsdoc) {
+    lines.push("/// <summary>");
+    for (const l of jsdoc.split("\n")) {
+      const clean = l.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      if (clean) lines.push(`/// ${clean}`);
+    }
+    lines.push("/// </summary>");
+  } else {
+    lines.push(`/// <summary>Carrier converted from the reference type alias ${name}.</summary>`);
+  }
+  const typeParams = alias.getTypeParameters().map((tp) => tp.getName());
+  const genericSuffix = typeParams.length > 0 ? `<${typeParams.join(", ")}>` : "";
+  const constrained = alias.getTypeParameters().filter((tp) => tp.getConstraint() !== undefined).map((tp) => tp.getName());
+  lines.push(`public sealed class ${name}${genericSuffix}${constrained.map((n) => ` where ${n} : notnull`).join("")}\n{\n`);
+
+  for (const memberItem of extraMembers) {
+    if (memberItem.getKind() !== SyntaxKind.PropertySignature) {
+      throw new Error(`type alias ${name} member kind ${memberItem.getKindName()} outside the carrier shape`);
+    }
+    const prop = memberItem as import("ts-morph").PropertySignature;
+    const propName = prop.getName();
+    const fieldName = propName; // verbatim — carrier data members never rename (D-CS5)
+    const typeText = prop.getTypeNode()?.getText() ?? "unknown";
+    const optional = prop.hasQuestionToken();
+    const mapped = memberMapper(typeText, optional);
+    const needsNullForgiving = !optional && isReferenceMapped(mapped) && !mapped.endsWith("?");
+    lines.push(`    /// <summary>Wire field ${propName}.</summary>\n`);
+    lines.push(`    public ${mapped} ${fieldName}${needsNullForgiving ? " = null!;" : ";"}\n`);
+  }
+  lines.push("}\n");
+  return lines.join("\n");
+}
+
+
+/**
+ * Internal-machinery member mapper (dal types module — NOT wire carriers):
+ * `number` narrows to int per the T2 internal precedent, verbatim cross-module
+ * type names resolve by name (compile-deferred while the web lands), keyof
+ * positions evaporate to string (compile-time-only even in TS — behaviorally
+ * lossless), string-literal union aliases map to string (literals verbatim at
+ * use sites — behavioral mirror exact), multi-unions object-type with the
+ * coverage detail carrying the honesty note.
+ */
+export function mapDalMemberType(typeText: string, optional: boolean): string {
+  const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").trim();
+  const opt = (x: string) => (optional && !x.endsWith("?") && x !== "object?" ? x + "?" : x);
+  switch (t) {
+    case "string": return opt("string");
+    case "number": return opt("int");
+    case "boolean": return opt("bool");
+    case "unknown": return "object?";
+    case "bigint": return opt("global::System.Numerics.BigInteger");
+    case "Date": return opt("global::System.DateTimeOffset");
+    case "string[]": case "readonly string[]": case "ReadonlyArray<string>":
+      return opt("global::System.Collections.Generic.List<string>");
+    // string-literal union aliases + string enum — type positions are string;
+    // the literals/const-members at use sites convert verbatim (D-W5 mirror).
+    case "WithDeletedRecords": case "OnConflictMode": case "VectorDistanceOp": case "AuditAction":
+      return opt("string");
+    case "TEntity": return "TEntity";
+    case "TEntity[]": return opt("global::System.Collections.Generic.List<TEntity>");
+    default: break;
+  }
+  // keyof evaporation — a key-name is a string at runtime, the keyof
+  // constraint is compile-time-only even in the reference.
+  if (/keyof\s+\w+\s*&\s*string/.test(t)) {
+    if (t.includes("[]") || t.startsWith("ReadonlyArray") || t.includes("|")) {
+      // `(keyof T & string)[]` or the one-or-many union — array positions
+      // become string lists; the union itself collapses to object below.
+      if (t === `(keyof TEntity & string)[]`) return opt("global::System.Collections.Generic.List<string>");
+      return "object?"; // one-or-many union — behavioral mirror exact, precision loss coverage-noted
+    }
+    return opt("string");
+  }
+  // import-type references strip to the bare name — same normalizeTypeShape
+  // precedent as the wire carriers (MG1).
+  const importStripped = t.replace(/^import\("[^"]*"\)\./, "");
+  if (/^[A-Z]\w*$/.test(importStripped)) return opt(importStripped);
+  // generic applications on cross-module names — verbatim name, args recursive.
+  const gapp = importStripped.match(/^([A-Z]\w*)<(.+)>$/);
+  if (gapp) {
+    const args = (gapp[2] ?? "").split(",").map((a) => {
+      const inner = a.trim();
+      if (inner === "any" || inner === "unknown") return "object?";
+      return mapDalMemberType(inner, true).replace(/\?$/, "");
+    });
+    return opt(`${gapp[1]}<${args.join(", ")}>`);
+  }
+  // nullable single unions — `X | null` over reference shapes.
+  if (t.endsWith(" | null") && !t.slice(0, -7).includes(" | ")) {
+    return mapDalMemberType(t.slice(0, -7).trim(), true);
+  }
+  if (t === "bigint | null") return "global::System.Numerics.BigInteger?";
+  if (t === "Date | null") return "global::System.DateTimeOffset?";
+  // multi-unions of value shapes (bigint|string ids, Date|DalNow sentinel
+  // union) — object-typed: the runtime values flow through untouched (exact
+  // behavioral mirror); the compile-time precision loss is coverage-noted.
+  if (t.includes(" | ")) return "object?";
+  if (t === "Record<string, string | null>") return "global::System.Collections.Generic.Dictionary<string, string?>";
+  if (t.startsWith("Record<string,")) return "global::System.Collections.Generic.Dictionary<string, object?>";
+  // array recursion over mapped inners.
+  if (t.endsWith("[]") && !t.slice(0, -2).includes(" ")) {
+    const inner = mapDalMemberType(t.slice(0, -2), true).replace(/\?$/, "");
+    return opt(`global::System.Collections.Generic.List<${inner}>`);
+  }
+  if (t.startsWith("ReadonlyArray<") || t.startsWith("readonly ")) {
+    const inner = t.startsWith("readonly ") ? t.slice(9, -2) : t.slice(14, -1);
+    return opt(`global::System.Collections.Generic.List<${mapDalMemberType(inner.trim(), true).replace(/\?$/, "")}>`);
+  }
+  // anything else — inline frames and exotic shapes stay loud by falling to
+  // object with the coverage detail, never silently precise.
+  return "object?";
+}
+
+/**
+ * String-valued enums convert as static const-string classes — the values
+ * ARE strings at runtime (audit action written to the audit row verbatim),
+ * member accesses (`AuditAction.INSERT`) and comparisons convert verbatim,
+ * zero behavioral divergence. Numeric enums stay loud — no mirror analysis
+ * ratified for them.
+ */
+export function convertStringEnum(enumDecl: import("ts-morph").EnumDeclaration): string {
+  const name = enumDecl.getName();
+  const lines: string[] = [];
+  lines.push(`/// <summary>String-valued enum converted from the reference — static const string members, verbatim values.</summary>`);
+  lines.push(`public static class ${name}\n{\n`);
+  for (const member of enumDecl.getMembers()) {
+    const value = member.getValue();
+    if (typeof value !== "string") {
+      throw new Error(`enum ${name} member ${member.getName()} is not string-valued — outside the const-class idiom`);
+    }
+    lines.push(`    public const string ${member.getName()} = "${value}";\n`);
+  }
+  lines.push("}\n");
+  return lines.join("\n");
+}
+
+/**
+ * Behavioral port interfaces (AuditPort/LoggerPort shape — method-only) emit
+ * as C# interfaces verbatim: reference member names never rename (D-CS5),
+ * variadic `...args` mirrors to `params object?[]`, Promise<void> → Task.
+ */
+export function convertPortInterface(iface: import("ts-morph").InterfaceDeclaration): string {
+  const name = iface.getName();
+  const lines: string[] = [];
+  lines.push(`/// <summary>Port interface converted from the reference — verbatim member names, behavioral contract.</summary>`);
+  lines.push(`public interface ${name}\n{\n`);
+  for (const memberItem of iface.getMembers()) {
+    if (memberItem.getKind() !== SyntaxKind.MethodSignature) {
+      throw new Error(`port interface ${name} carries a non-method member — outside the port idiom`);
+    }
+    const method = memberItem as import("ts-morph").MethodSignature;
+    const returnText = method.getReturnTypeNode()?.getText() ?? "void";
+    let csReturn: string;
+    if (returnText === "Promise<void>") csReturn = "global::System.Threading.Tasks.Task";
+    else if (/^Promise<.+>$/.test(returnText)) {
+      const inner = returnText.slice(8, -1);
+      csReturn = `global::System.Threading.Tasks.Task<${mapDalMemberType(inner, true).replace(/\?$/, "")}>`;
+    } else if (returnText === "void") csReturn = "void";
+    else csReturn = mapDalMemberType(returnText, true).replace(/\?$/, "");
+    const parts: string[] = [];
+    for (const param of method.getParameters()) {
+      const pname = param.getName();
+      const escaped = /^params$|^ref$|^out$|^in$|^event$/.test(pname) ? `@${pname}` : pname;
+      const ptype = param.getTypeNode()?.getText() ?? "unknown";
+      if (param.getDotDotDotToken() !== undefined) {
+        parts.push(`params object?[] ${escaped}`);
+      } else {
+        const mapped = mapDalMemberType(ptype, param.hasQuestionToken());
+        parts.push(`${mapped} ${escaped}`);
+      }
+    }
+    lines.push(`    ${csReturn} ${method.getName()}(${parts.join(", ")});\n`);
+  }
+  lines.push("}\n");
+  return lines.join("\n");
+}

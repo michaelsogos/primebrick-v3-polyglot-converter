@@ -1,0 +1,302 @@
+/**
+ * transpile — the TS-module → C#-text conversion core (CS-W01).
+ *
+ * Architecture (ledgered decision): recursive-descent transpiler over the
+ * ts-morph AST emitting the light target tree of csharp-emit, preceded by an
+ * analysis pass (module shape, engine-binding detection). The plan's IR stage
+ * is realized as this analysis model — no materialized IR tree: the verify
+ * gate judges byte-identical output, never intermediate representations.
+ *
+ * Honesty contract: anything the engine cannot convert is surfaced as an
+ * `unresolved` entry in the machine coverage AND emitted as a loud seam —
+ * never silently dropped, never silently approximated.
+ */
+import type { TypeAliasDeclaration, SourceFile, FunctionDeclaration, InterfaceDeclaration, ClassDeclaration } from "ts-morph";
+import { SyntaxKind } from "ts-morph";
+
+// ── the conversion unit model (analysis output) ─────────────────────────────
+
+export interface ModuleAnalysis {
+  readonly exportedFunctions: readonly FunctionDeclaration[];
+  readonly internalFunctions: readonly FunctionDeclaration[];
+  readonly interfaces: readonly InterfaceDeclaration[];
+  readonly classes: readonly ClassDeclaration[];
+  readonly moduleConsts: readonly ModuleConst[];
+  readonly imports: readonly ImportInfo[];
+  /** exported object-shaped type aliases — public carrier conversion input. */
+  readonly typeAliases: readonly TypeAliasDeclaration[];
+  readonly enums: readonly import("ts-morph").EnumDeclaration[];
+}
+
+export interface ModuleConst {
+  readonly name: string;
+  readonly typeText: string | undefined;
+  readonly initializerKind: string;
+  /** mutable module state (`let`) — converts to a static backing field,
+   *  never a const: the module-state idiom of schema-domain et al. */
+  readonly isMutable: boolean;
+  /** verbatim initializer text for the deterministic-data table when the
+   *  shape is covered there (Set-of-literals et al.). */
+  readonly initializerText?: string | undefined;
+  readonly isRegex: boolean;
+  readonly regexPattern?: string | undefined;
+  readonly regexFlags?: string | undefined;
+  readonly isExternalEngineBinding: boolean;
+  /** verbatim literal text for numeric consts — deterministic data emission. */
+  readonly literalText?: string | undefined;
+  /** verbatim literal value for string consts — deterministic data emission. */
+  readonly stringLiteralText?: string | undefined;
+}
+
+export interface ImportInfo {
+  readonly moduleSpecifier: string;
+  readonly isExternalLibrary: boolean;
+  /** Named import symbols — the cross-target resolution input (§6.5). */
+  readonly namedImports: readonly string[];
+}
+
+export function analyzeModule(sf: SourceFile): ModuleAnalysis {
+  const exportedFunctions: FunctionDeclaration[] = [];
+  const internalFunctions: FunctionDeclaration[] = [];
+  const interfaces: InterfaceDeclaration[] = [];
+  const classes: ClassDeclaration[] = [];
+  const moduleConsts: ModuleConst[] = [];
+  const imports: ImportInfo[] = [];
+  const typeAliases: TypeAliasDeclaration[] = [];
+  const enums: import("ts-morph").EnumDeclaration[] = [];
+
+  for (const imp of sf.getImportDeclarations()) {
+    const spec = imp.getModuleSpecifierValue();
+    const named = (imp.getNamedImports() ?? []).map((n) => n.getName());
+    const ns = imp.getNamespaceImport();
+    if (ns) named.push(ns.getText());
+    imports.push({ moduleSpecifier: spec, isExternalLibrary: !spec.startsWith("."), namedImports: named });
+  }
+  for (const fn of sf.getFunctions()) {
+    (fn.isExported() ? exportedFunctions : internalFunctions).push(fn);
+  }
+  for (const iface of sf.getInterfaces()) interfaces.push(iface);
+  for (const en of sf.getEnums()) { if (en.isExported()) enums.push(en); }
+  for (const ta of sf.getTypeAliases()) {
+    // object-shaped exported aliases convert as carriers; anything else is
+    // never silently dropped — the coverage gate measures them unresolved.
+    if (ta.isExported()) typeAliases.push(ta);
+  }
+  for (const cls of sf.getClasses()) classes.push(cls);
+  for (const vs of sf.getVariableStatements()) {
+    for (const decl of vs.getDeclarations()) {
+      const init = decl.getInitializer();
+      const initText = init?.getText() ?? "";
+      const isRegex = init?.getKind() === SyntaxKind.RegularExpressionLiteral;
+      moduleConsts.push({
+        name: decl.getName(),
+        typeText: decl.getTypeNode()?.getText(),
+        initializerKind: init?.getKindName() ?? "none",
+        isMutable: vs.getDeclarationKind() === "let",
+        initializerText: initText || undefined,
+        isRegex,
+        regexPattern: isRegex ? initText.replace(/^\/(.*)\/[a-z]*$/, "$1") : undefined,
+        regexFlags: isRegex ? (initText.match(/^\/.*\/([a-z]*)$/)?.[1] ?? "") : undefined,
+        // engine-binding scaffolding: consts whose initializer reaches the
+        // host JSON engine or external serialization libraries — they belong
+        // to the T3 serializer seam, never to converted logic.
+        isExternalEngineBinding: initText.includes("JSON") || initText.includes("JSONBig"),
+        literalText: init?.getKind() === SyntaxKind.NumericLiteral ? initText : undefined,
+        stringLiteralText: init?.getKind() === SyntaxKind.StringLiteral
+          ? (init as import("ts-morph").StringLiteral).getLiteralValue() : undefined,
+      });
+    }
+  }
+  return { exportedFunctions, internalFunctions, interfaces, classes, moduleConsts, imports, typeAliases, enums };
+}
+
+// ── naming — deterministic, never improvised per call site ──────────────────
+
+/** C# keywords needing verbatim escaping — deterministic, exhaustive. */
+export const CS_KEYWORDS = new Set([
+  "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char",
+  "checked", "class", "const", "continue", "decimal", "default", "delegate",
+  "do", "double", "else", "enum", "event", "explicit", "extern", "false",
+  "finally", "fixed", "float", "for", "foreach", "goto", "if", "implicit",
+  "in", "int", "interface", "internal", "is", "lock", "long", "namespace",
+  "new", "null", "object", "operator", "out", "override", "params", "private",
+  "protected", "public", "readonly", "ref", "return", "sbyte", "sealed",
+  "short", "sizeof", "stackalloc", "static", "string", "struct", "switch",
+  "this", "throw", "true", "try", "typeof", "uint", "ulong", "unchecked",
+  "unsafe", "ushort", "using", "virtual", "void", "volatile", "while",
+]);
+
+/** identifier escaping — @-verbatim when the TS name collides with a keyword. */
+export function csIdent(name: string): string {
+  return CS_KEYWORDS.has(name) ? `@${name}` : name;
+}
+
+/** camelCase TS → PascalCase C# (deterministic first-letter upper). */
+export function pascal(name: string): string {
+  return name.length === 0 ? name : name[0]!.toUpperCase() + name.slice(1);
+}
+
+/** UPPER_SNAKE module const → PascalCase private const (BSLASH → Bslash). */
+export function constName(name: string): string {
+  if (/^[A-Z][A-Z0-9_]*$/.test(name)) {
+    return name
+      .split("_")
+      .map((w) => w[0] + w.slice(1).toLowerCase())
+      .join("");
+  }
+  return pascal(name);
+}
+
+// ── type mapping (§6.4) — the explicit table, never heuristics ──────────────
+
+/**
+ * Map a TS type annotation to its C# target type. null when the mapping is
+ * not yet decided — the caller counts the symbol unresolved, never guesses.
+ * The table grows deliberately surface-by-surface; every entry is a ratified
+ * §6.4 row or a T2 idiom declared in this file.
+ */
+export function mapType(typeText: string): string | null {
+  const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
+  switch (t) {
+    case "string": return "string";
+    case "boolean": return "bool";
+    case "number": return "double"; // §6.4 — floating contract default; integer-semantic narrowing is a T2 refinement
+    case "void": return "void";
+    case "unknown": return "object?";
+    case "never": return "void"; // never-returning helpers emit void — the throw is the semantics
+    case "number[]": return "global::System.Collections.Generic.List<double>";
+    case "string[]": return "global::System.Collections.Generic.List<string>";
+    case "bigint": return "global::System.Numerics.BigInteger";
+    case "Date": return "global::System.DateTimeOffset"; // the ratified instant mirror (type-mapping shell precedent — always UTC)
+    case "Buffer": return "byte[]";
+    case "Record<string, string>": return "global::System.Collections.Generic.Dictionary<string, string>";
+    case "Record<string, unknown>": return "global::System.Collections.Generic.Dictionary<string, object?>";
+    case "Buffer | null": return "byte[]?";
+    case "ReadonlySet<string>": case "Set<string>": return "OrderedSet<string>";
+    case "Promise<void>": case "Promise<never>": return "global::System.Threading.Tasks.Task";
+    case "Map<string, string>": return "global::System.Collections.Generic.Dictionary<string, string>";
+    // anonymous frames — curated registry, deterministic-named carriers.
+    case "{ tableSchema?: string; tableName?: string }": return "EntitySchemaMeta";
+    case "{ entity?: string; schema?: string; allowed?: string[] }": return "SchemaDomainViolationDetails";
+    // repository module frames — internal write-path machinery shapes
+    // (curated, one carrier per shape, ledgered conversion decisions).
+    case "{ sqlName: string; propertyKey: string }": return "SqlColumnRef";
+    case "{ sqlName: string; value: string | null }": return "SqlLiteralPair";
+    case "{ clause: string; visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }": return "ReturningClauseFrame";
+    case "{ visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }": return "ReturningRowFrame";
+    case "{ expectedVersion: bigint; remainingPayload: Record<string, unknown> }": return "VersionExtractionFrame";
+    case "{ dir: SequenceDirective | null; idxs: number[] }": return "SeqGroupFrame";
+    case "{ partition_key: string; in_use: bigint; max_value: bigint | null }": return "SeqPartitionFrame";
+    case "{ from_uuid: string; to_uuid: string; name: string }": return "RevivedLinkFrame";
+    case "{ sqlName: string; literalSql: string }": return "EqualityLiteralFrame";
+    case "{ sqlName: string; ref: string }": return "KeyRefFrame";
+    case "{ name: string; sql: string; keyRefs: { sqlName: string; ref: string }[] }": return "ConflictPredicateFrame";
+    case "{ name: string; sql: string; keys: string[] }": return "BulkConflictPredicateFrame";
+    case "{ tableName?: string }": return "TableNameOverrideFrame";
+    case "{ timeoutMs?: number }": return "TimeoutOverrideFrame";
+    case "{ page?: number; page_size?: number; search?: string }": return "AuditActorPageFrame";
+    case "{ actor: string }": return "ActorFrame";
+    case "{ uuid: string }": return "UuidFrame";
+    case "{ sequence_uuid: string; period_key: string; partition_key: string; count: number; step: bigint; start: bigint; actor: string }": return "SeqAllocateSpec";
+    case "{ seq: { uuid: string }; next: bigint; sez?: string | null; sez2?: string | null; sez3?: string | null; at?: Date; actor: string }": return "SeqSetSpec";
+    case "{ seq: { uuid: string }; table?: string; column?: string; sez?: string | null; sez2?: string | null; sez3?: string | null; at?: Date }": return "SeqAnalyzeSpec";
+    case "{ actor: string; now?: Date; only_uuid?: string }": return "SeqReviveSpec";
+    case "{ uuid: string; version: bigint; every?: string | null; grace?: string | null; expire_at: Date | null; switch_at: Date | null; bumpVersion: boolean; actor: string }": return "SeqAxesUpdateSpec";
+    case "{ restartIdentity?: boolean; cascade?: boolean }": return "TruncateOptionsFrame";
+    case "{ first: bigint; last: bigint }": return "SeqAllocationFrame";
+    case "{ counter_uuid: string; period_key: string; partition_key: string; counter: bigint }": return "SeqCounterRowFrame";
+    case "{ revived: Array<{ from_uuid: string; to_uuid: string; name: string }>; switched: string[] }": return "SeqReviveResultFrame";
+    case "{ items: { value: string; label: string; group: number }[]; total: bigint }": return "AuditActorListFrame";
+    case "{ value: string; label: string; group: number }": return "AuditActorItemFrame";
+    case "{ table: string; column: string; in_use: bigint; max_value: bigint | null; suggested_start: bigint; next_proposed: string | null; next_in_use: boolean; conflicts_above: bigint | null; partitions: { partition_key: string; in_use: bigint; max_value: bigint | null }[]; ambiguous: string[] }": return "SeqAnalysisFrame";
+    default:
+      // nullable-union — `X | null` over reference types: the nullable
+      // reference. multi-unions stay loud, never silently lossy. Function
+      // types are excluded: their trailing `| null` belongs to the RETURN
+      // type, not to a union over the function itself.
+      if (t.endsWith(" | null") && !t.slice(0, -7).includes(" | ") && !t.includes("=>")) {
+        const inner = mapType(t.slice(0, -7).trim());
+        if (inner !== null) return inner.endsWith("?") ? inner : inner + "?";
+      }
+      // type predicates (x is T) are type theater over the wire — the
+      // runtime semantics is a plain boolean test.
+      if (/\w+ is \w+/.test(t)) return "bool";
+      // converted-interface types — the public wire-shape class carries the same name.
+      if (/^[A-Z]\w+$/.test(t)) return t;
+      // string-literal union aliases + string enums — type positions are
+      // string; literals/const-members at use sites convert verbatim (D-W5).
+      if (t === "WithDeletedRecords" || t === "OnConflictMode" || t === "VectorDistanceOp" || t === "AuditAction") return "string";
+      // keyof positions — a key name is a string at runtime; the constraint
+      // is compile-time-only even in the reference (behaviorally lossless).
+      if (/^keyof \w+ & string$/.test(t)) return "string";
+      // generic applications on converted carrier names — verbatim name,
+      // arguments recursive. Bounded: single uppercase-led identifier head.
+      const carrierGapp = t.match(/^([A-Z]\w*)<(.+)>$/);
+      if (carrierGapp && !t.startsWith("Array<") && !t.startsWith("Record<") && !t.startsWith("Promise<") && !t.startsWith("ReadonlyArray<") && !t.startsWith("Map<") && !t.startsWith("Set<")) {
+        const head = carrierGapp[1];
+        const args = (carrierGapp[2] ?? "").split(",").map((a) => {
+          const inner = a.trim();
+          if (inner === "any" || inner === "unknown") return "object?";
+          if (inner === "TEntity" || inner === "TResult" || /^T[A-Z]\w*$/.test(inner)) return inner;
+          return mapType(inner) ?? "object?";
+        });
+        return `${head}<${args.join(", ")}>`;
+      }
+      // undefined-union — symmetric to the null-union: absence over reference
+      // types is the nullable mirror. (null/undefined stay distinct in the
+      // wire-semantics layer; type-space both narrow to nullable.)
+      if (t.endsWith(" | undefined") && !t.slice(0, -12).includes(" | ") && !t.includes("=>")) {
+        const inner = mapType(t.slice(0, -12).trim());
+        if (inner !== null) return inner.endsWith("?") ? inner : inner + "?";
+      }
+      // arrays — the collection mirror is recursive over ANY convertible
+      // element type, never a per-element-type table row. Element types that
+      // don't map keep the whole array loud.
+      if (t.endsWith("[]") && (!t.includes(" ") || (t.startsWith("{") && t.slice(0, -2).trimEnd().endsWith("}")))) {
+        const inner = mapType(t.slice(0, -2));
+        if (inner !== null) return `global::System.Collections.Generic.List<${inner}>`;
+      }
+      if (t.startsWith("Array<") && t.endsWith(">")) {
+        const inner = mapType(t.slice(6, -1).trim());
+        if (inner !== null) return `global::System.Collections.Generic.List<${inner}>`;
+      }
+      // Promise<T> — the async mirror: Task of the recursively mapped inner.
+      if (t.startsWith("Promise<") && t.endsWith(">")) {
+        const inner = mapType(t.slice(8, -1).trim());
+        if (inner !== null) return `global::System.Threading.Tasks.Task<${inner}>`;
+      }
+      // single-function types — the resolver/injection port shape.
+      const fnMatch = t.match(/^\((\w+): (\w+)\) => (.+)$/);
+      if (fnMatch) {
+        const pt = mapType(fnMatch[2]!);
+        const rt = mapType(fnMatch[3]!.trim());
+        if (pt && rt) return `global::System.Func<${pt}, ${rt}>`;
+      }
+      return null;
+  }
+}
+
+/**
+ * Resolve a type annotation through the compiler when the text tables fail.
+ * Bounded scope: type-operator expressions (`ReturnType<typeof X>` et al.)
+ * whose text is not a type but a TYPE COMPUTATION — the checker evaluates it
+ * (compiler semantics, never a guess) and the resolved symbol name is the
+ * annotation. Returns null when the resolution is anonymous or absent —
+ * loudness preserved, never approximation.
+ */
+export function resolveTypeViaChecker(typeNode: import("ts-morph").TypeNode): string | null {
+  try {
+    const t = typeNode.getType();
+    // `__type` is the checker's name for anonymous shapes — the genuine name
+    // of an alias-to-anonymous (ReturnType<typeof X> resolving to an object
+    // alias) lives in the ALIAS symbol. Prefer the real symbol, fall to the
+    // alias when the shape itself is anonymous.
+    const symName = t.getSymbol()?.getName();
+    const aliasName = t.getAliasSymbol()?.getName();
+    const name = (symName && symName !== "__type") ? symName : aliasName;
+    if (!name || name === "__type" || name === "Promise" || name === "Array") return null;
+    return name;
+  } catch {
+    return null;
+  }
+}

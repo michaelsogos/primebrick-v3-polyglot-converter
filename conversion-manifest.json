@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "targets": [
+    {
+      "source": "src/ext-json.ts",
+      "referenceRepo": "core",
+      "targetNamespace": "PrimeBrick.Core",
+      "targetFile": "src/PrimeBrick.Core/Generated/ExtJson.cs",
+      "targetRepo": "core-cs",
+      "symbols": {
+        "extJsonParse": "ExtJson.Parse",
+        "extJsonStringify": "ExtJson.Stringify"
+      },
+      "supportOwner": true,
+      "orderedSetOwner": true
+    },
+    {
+      "source": "src/nats/message-envelope.ts",
+      "referenceRepo": "sdk",
+      "targetNamespace": "PrimeBrick.Sdk",
+      "targetFile": "src/PrimeBrick.Sdk/Generated/MessageEnvelope.cs",
+      "targetRepo": "sdk-cs",
+      "symbols": {
+        "isEnvelope": "MessageEnvelopeOps.IsEnvelope",
+        "sealEnvelope": "MessageEnvelopeOps.SealEnvelope",
+        "openEnvelope": "MessageEnvelopeOps.OpenEnvelope",
+        "rewrapEnvelope": "MessageEnvelopeOps.RewrapEnvelope"
+      }
+    },
+    {
+      "source": "src/nats/message-key-provider.ts",
+      "referenceRepo": "sdk",
+      "targetNamespace": "PrimeBrick.Sdk",
+      "targetFile": "src/PrimeBrick.Sdk/Generated/MessageKeyProvider.cs",
+      "targetRepo": "sdk-cs",
+      "symbols": {
+        "deriveMessageKey": "MessageKeyDerivation.DeriveMessageKey"
+      },
+      "exclusions": {
+        "MessageKeyProvider": "runtime async machinery (PG reader port, debounce, cache) \u2014 its conformance surface is inventory row 27 message-key-provider; conversion deferred there, never silently dropped",
+        "setMessageKeyProvider": "process-lifetime singleton registry \u2014 runtime machinery of the row-27 surface, same deferral",
+        "getMessageKeyProvider": "process-lifetime singleton registry \u2014 runtime machinery of the row-27 surface, same deferral",
+        "activeMessageKeyProvider": "singleton registry backing field \u2014 same row-27 runtime machinery deferral",
+        "MessageKeyMaterialReader": "reader type alias of the row-27 MessageKeyProvider class machinery \u2014 same deferral (async Promise surface, MG2 investment)"
+      }
+    },
+    {
+      "source": "src/meta/schema-domain.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/SchemaDomain.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "configureSchemaDomain": "SchemaDomainOps.ConfigureSchemaDomain",
+        "resetSchemaDomain": "SchemaDomainOps.ResetSchemaDomain",
+        "getSchemaDomain": "SchemaDomainOps.GetSchemaDomain",
+        "resolveEntitySchema": "SchemaDomainOps.ResolveEntitySchema"
+      },
+      "orderedSetOwner": true
+    },
+    {
+      "source": "src/repository/repository.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/Repository.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "eventSafeRecord": "RepositoryOps.EventSafeRecord",
+        "isAuditableEntity": "RepositoryOps.IsAuditableEntity",
+        "buildReturningClause": "RepositoryOps.BuildReturningClause",
+        "pickReturningRow": "RepositoryOps.PickReturningRow",
+        "finalizeReturningRow": "RepositoryOps.FinalizeReturningRow"
+      },
+      "exclusions": {
+        "Queryable": "driver-boundary seam \u2014 hand-written native shell per the ratified MG2 design (recording fake in testee, Npgsql thin shell live); the generated references resolve to the shell type verbatim",
+        "noopLogger": "LoggerPort engine-port binding \u2014 the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
+      }
+    },
+    {
+      "source": "src/types/types.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DalTypes.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {},
+      "memberSemantics": "internal"
+    }
+  ]
+}

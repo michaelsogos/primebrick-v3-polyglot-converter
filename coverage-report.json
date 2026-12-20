@@ -1,0 +1,425 @@
+{
+  "pipelineVersion": "0.1.0-w01",
+  "generatedAt": "deterministic — never a timestamp",
+  "targets": [
+    {
+      "source": "src/ext-json.ts",
+      "targetFile": "src/PrimeBrick.Core/Generated/ExtJson.cs",
+      "symbols": [
+        {
+          "name": "validateStrict",
+          "status": "converted",
+          "detail": "T2-closures restructuring — state-bearing private class"
+        },
+        {
+          "name": "bigintWalk",
+          "status": "converted"
+        },
+        {
+          "name": "extJsonParse",
+          "status": "converted"
+        },
+        {
+          "name": "extJsonStringify",
+          "status": "fragment",
+          "detail": "T3 fragment woven — ledger hash b5af8a0ee78baae0 — engine-binding residual: the TS body is a JSON"
+        },
+        {
+          "name": "jsonBigInstance",
+          "status": "excluded",
+          "detail": "host-engine serialization binding — replaced by the target-platform serializer seam (T3 fragment candidate)"
+        },
+        {
+          "name": "rawJSON",
+          "status": "excluded",
+          "detail": "host-engine serialization binding — replaced by the target-platform serializer seam (T3 fragment candidate)"
+        },
+        {
+          "name": "hasRawJSON",
+          "status": "excluded",
+          "detail": "host-engine serialization binding — replaced by the target-platform serializer seam (T3 fragment candidate)"
+        },
+        {
+          "name": "BSLASH",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "QUOTE",
+          "status": "converted",
+          "detail": "deterministic data const"
+        }
+      ]
+    },
+    {
+      "source": "src/nats/message-envelope.ts",
+      "targetFile": "src/PrimeBrick.Sdk/Generated/MessageEnvelope.cs",
+      "symbols": [
+        {
+          "name": "decryptRawPlaintext",
+          "status": "converted"
+        },
+        {
+          "name": "isEnvelope",
+          "status": "converted"
+        },
+        {
+          "name": "sealEnvelope",
+          "status": "converted"
+        },
+        {
+          "name": "openEnvelope",
+          "status": "converted"
+        },
+        {
+          "name": "rewrapEnvelope",
+          "status": "converted"
+        },
+        {
+          "name": "MessageKeyUnknownError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "MessagePlaintextRejectedError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "MessageIntegrityViolationError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "MessageEnvelope",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "OpenedEnvelope",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "ENVELOPE_MARKER",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "IV_BYTES",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "TAG_BYTES",
+          "status": "converted",
+          "detail": "deterministic data const"
+        }
+      ]
+    },
+    {
+      "source": "src/nats/message-key-provider.ts",
+      "targetFile": "src/PrimeBrick.Sdk/Generated/MessageKeyProvider.cs",
+      "symbols": [
+        {
+          "name": "deriveMessageKey",
+          "status": "converted"
+        },
+        {
+          "name": "setMessageKeyProvider",
+          "status": "excluded",
+          "detail": "process-lifetime singleton registry — runtime machinery of the row-27 surface, same deferral"
+        },
+        {
+          "name": "getMessageKeyProvider",
+          "status": "excluded",
+          "detail": "process-lifetime singleton registry — runtime machinery of the row-27 surface, same deferral"
+        },
+        {
+          "name": "MessageKeyProvider",
+          "status": "excluded",
+          "detail": "runtime async machinery (PG reader port, debounce, cache) — its conformance surface is inventory row 27 message-key-provider; conversion deferred there, never silently dropped"
+        },
+        {
+          "name": "MessageKeyMaterial",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "MessageKeyMaterialReader",
+          "status": "excluded",
+          "detail": "reader type alias of the row-27 MessageKeyProvider class machinery — same deferral (async Promise surface, MG2 investment)"
+        },
+        {
+          "name": "MESSAGE_KEY_PART_A",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "activeMessageKeyProvider",
+          "status": "excluded",
+          "detail": "singleton registry backing field — same row-27 runtime machinery deferral"
+        }
+      ]
+    },
+    {
+      "source": "src/meta/schema-domain.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/SchemaDomain.cs",
+      "symbols": [
+        {
+          "name": "configureSchemaDomain",
+          "status": "converted"
+        },
+        {
+          "name": "resetSchemaDomain",
+          "status": "converted"
+        },
+        {
+          "name": "getSchemaDomain",
+          "status": "converted"
+        },
+        {
+          "name": "resolveEntitySchema",
+          "status": "converted"
+        },
+        {
+          "name": "SchemaDomainViolationError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "SchemaDomain",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "domain",
+          "status": "converted",
+          "detail": "mutable module state — static backing field"
+        },
+        {
+          "name": "PLATFORM_SHARED_TABLES",
+          "status": "converted",
+          "detail": "deterministic data set — ordered-set emission"
+        }
+      ]
+    },
+    {
+      "source": "src/repository/repository.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/Repository.cs",
+      "symbols": [
+        {
+          "name": "resolveReasonSets",
+          "status": "converted"
+        },
+        {
+          "name": "escapeLiteral",
+          "status": "converted"
+        },
+        {
+          "name": "findPkColumn",
+          "status": "converted"
+        },
+        {
+          "name": "hasSurrogateId",
+          "status": "converted"
+        },
+        {
+          "name": "assertUuidV7Value",
+          "status": "converted"
+        },
+        {
+          "name": "auditEntityId",
+          "status": "converted"
+        },
+        {
+          "name": "entityUpdatedAt",
+          "status": "unresolved",
+          "detail": "unsupported construct: type annotation '{ columns: Record<string, { auditableType?: unknown; sqlName: string }> }' — not in the internal type table"
+        },
+        {
+          "name": "identityWhere",
+          "status": "converted"
+        },
+        {
+          "name": "identitySelfExclusion",
+          "status": "converted"
+        },
+        {
+          "name": "findVersionColumn",
+          "status": "converted"
+        },
+        {
+          "name": "extractVersion",
+          "status": "converted"
+        },
+        {
+          "name": "disambiguateZeroRows",
+          "status": "converted"
+        },
+        {
+          "name": "assertWriteActor",
+          "status": "converted"
+        },
+        {
+          "name": "applyWriteOnlyAuditDelta",
+          "status": "converted"
+        },
+        {
+          "name": "remapReturningRow",
+          "status": "converted"
+        },
+        {
+          "name": "autoBatchSize",
+          "status": "converted"
+        },
+        {
+          "name": "eventSafeRecord",
+          "status": "converted"
+        },
+        {
+          "name": "isAuditableEntity",
+          "status": "converted"
+        },
+        {
+          "name": "buildReturningClause",
+          "status": "converted"
+        },
+        {
+          "name": "pickReturningRow",
+          "status": "converted"
+        },
+        {
+          "name": "finalizeReturningRow",
+          "status": "converted"
+        },
+        {
+          "name": "Repository",
+          "status": "unresolved",
+          "detail": "instance-class emitted with 34 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent: unsupported construct: parameter 'evt' of emitEntityEvent; bulkBegin: unsupported construct: return type of bulkBegin; obliviateRows: unsupported construct: parameter 'targets' of obliviateRows; fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findById: unsupported construct: parameter 'id'"
+        },
+        {
+          "name": "Queryable",
+          "status": "excluded",
+          "detail": "driver-boundary seam — hand-written native shell per the ratified MG2 design (recording fake in testee, Npgsql thin shell live); the generated references resolve to the shell type verbatim"
+        },
+        {
+          "name": "REPO_INTERNAL",
+          "status": "converted",
+          "detail": "unique-symbol construction token — static readonly object, reference-identity gate"
+        },
+        {
+          "name": "noopLogger",
+          "status": "excluded",
+          "detail": "LoggerPort engine-port binding — the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
+        }
+      ]
+    },
+    {
+      "source": "src/types/types.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DalTypes.cs",
+      "symbols": [
+        {
+          "name": "TimeoutOverrideOptions",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "AuditWriteResult",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "AuditPort",
+          "status": "converted",
+          "detail": "behavioral port interface — verbatim members"
+        },
+        {
+          "name": "LoggerPort",
+          "status": "converted",
+          "detail": "behavioral port interface — verbatim members"
+        },
+        {
+          "name": "AuditAction",
+          "status": "converted",
+          "detail": "string-valued enum — static const string members, verbatim values"
+        },
+        {
+          "name": "WithDeletedRecords",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "FindByIdOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "FindOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "VectorDistanceOp",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "VectorSearchOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "FindByUUIDOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "PaginatedEntity",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "OnConflictMode",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "WriteOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "AuditableWriteOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "MatchByOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "BulkResult",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "BulkOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "UpsertOptions",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "AuditParams",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        }
+      ]
+    }
+  ]
+}

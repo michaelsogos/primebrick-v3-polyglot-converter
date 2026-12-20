@@ -1,0 +1,79 @@
+var indentWidth = space is null ? 0 : (int)space.Value;
+if (indentWidth < 0) indentWidth = 0;
+if (indentWidth > 10) indentWidth = 10;
+var sb = new global::System.Text.StringBuilder();
+
+void WriteString(string s)
+{
+    sb.Append('"');
+    foreach (var ch in s)
+    {
+        switch (ch)
+        {
+            case '"': sb.Append("\\\""); break;
+            case '\\': sb.Append("\\\\"); break;
+            case '\b': sb.Append("\\b"); break;
+            case '\f': sb.Append("\\f"); break;
+            case '\n': sb.Append("\\n"); break;
+            case '\r': sb.Append("\\r"); break;
+            case '\t': sb.Append("\\t"); break;
+            default:
+                if (ch < 0x20) sb.Append("\\u").Append(((int)ch).ToString("x4", global::System.Globalization.CultureInfo.InvariantCulture));
+                else sb.Append(ch);
+                break;
+        }
+    }
+    sb.Append('"');
+}
+
+void WriteIndent(int depth)
+{
+    if (indentWidth == 0) return;
+    sb.Append('\n');
+    for (var i = 0; i < depth * indentWidth; i++) sb.Append(' ');
+}
+
+void WriteValue(object? v, int depth)
+{
+    switch (v)
+    {
+        case null: sb.Append("null"); return;
+        case bool b: sb.Append(b ? "true" : "false"); return;
+        case string s: WriteString(s); return;
+        case global::System.Numerics.BigInteger bi: sb.Append(bi.ToString(global::System.Globalization.CultureInfo.InvariantCulture)); return;
+        case double d: sb.Append(d.ToString(global::System.Globalization.CultureInfo.InvariantCulture).Replace("E+", "e+").Replace("E-", "e-")); return;
+        case global::System.Collections.Generic.List<object?> arr:
+            if (arr.Count == 0) { sb.Append("[]"); return; }
+            sb.Append('[');
+            for (var i = 0; i < arr.Count; i++)
+            {
+                if (i > 0) sb.Append(',');
+                WriteIndent(depth + 1);
+                WriteValue(arr[i], depth + 1);
+            }
+            WriteIndent(depth);
+            sb.Append(']');
+            return;
+        case ExtJsonObject obj:
+            if (obj.Count == 0) { sb.Append("{}"); return; }
+            sb.Append('{');
+            var first = true;
+            foreach (var key in obj.Keys)
+            {
+                if (!first) sb.Append(',');
+                first = false;
+                WriteIndent(depth + 1);
+                WriteString(key);
+                sb.Append(indentWidth == 0 ? ":" : ": ");
+                WriteValue(obj[key], depth + 1);
+            }
+            WriteIndent(depth);
+            sb.Append('}');
+            return;
+        default:
+            throw new global::PrimeBrick.Core.ExtJsonException($"ext-json: unsupported value type in stringify: {v.GetType().Name}");
+    }
+}
+
+WriteValue(data, 0);
+return sb.ToString();

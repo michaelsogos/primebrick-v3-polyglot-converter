@@ -1,0 +1,352 @@
+/**
+ * convert-stmt — TS statement AST → CsStmt target tree.
+ *
+ * T2-numeric-narrowing (declared idiom): inside module-internal functions,
+ * number-typed locals/params are positions, counters, indexes or flags —
+ * they convert to `int`. Tree VALUES never live in number-typed locals of
+ * internal machinery (they flow as object?); the idiom is enumerable in the
+ * registry and the oracle owns behavioral verification. Exported API
+ * signatures follow the §6.4 table instead (number → double).
+ */
+import type { Node, Statement, VariableDeclaration } from "ts-morph";
+import { SyntaxKind } from "ts-morph";
+import type { CsExpr, CsStmt } from "./csharp-emit.js";
+import { convertExpr, convertCondition, ConversionUnsupported, pushScope, popScope, resolveIdent, type ConversionContext } from "./convert-expr.js";
+import { csIdent, mapType } from "./transpile.js";
+
+const exprStmt = (expr: CsExpr): CsStmt => ({ kind: "expr", expr });
+
+/** TS type node → C# type name — internal-machinery numeric narrowing applies. */
+export function typeNodeToCs(typeText: string): string {
+  // whitespace normalization FIRST — reference annotations span lines
+  // (`{\n  sqlName: string;\n}`) and the table keys are single-line:
+  // without collapsing, multiline annotations never match. Same rule as
+  // the public table, never a second normalization regime.
+  const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
+  if (t === "string") return "string";
+  if (t === "number") return "int"; // T2-numeric-narrowing — internal machinery
+  if (t === "boolean") return "bool";
+  if (t === "void") return "void";
+  if (t === "never") return "void";
+  if (t === "unknown") return "object?";
+  if (t === "number[]") return "global::System.Collections.Generic.List<int>";
+  if (t === "string[]") return "global::System.Collections.Generic.List<string>";
+  if (t === "Scope[]") return "global::System.Collections.Generic.List<Scope>";
+  if (t === "{ i: number }") return "IntBox";
+  if (t === "Buffer") return "byte[]";
+  if (t === "Buffer | null") return "byte[]?";
+  // nullable-union normalization — `X | null` over reference types converts
+  // to the nullable reference; multi-unions stay loud (never silently lossy).
+  if (t.endsWith(" | null") && !t.slice(0, -7).includes(" | ")) {
+    const inner = typeNodeToCs(t.slice(0, -7).trim());
+    return inner.endsWith("?") ? inner : inner + "?";
+  }
+  // fabric ordered-set — insertion-ordered set semantics (the contract of
+  // [...set] iteration order); the support type emits with the module.
+  if (t === "ReadonlySet<string>" || t === "Set<string>") return "OrderedSet<string>";
+  // anonymous frames — curated registry entries, deterministic-named carriers.
+  // The shape text is the key: same shape, same carrier, never improvised.
+  if (t === "{ tableSchema?: string; tableName?: string }") return "EntitySchemaMeta";
+  if (t === "{ entity?: string; schema?: string; allowed?: string[] }") return "SchemaDomainViolationDetails";
+  if (t === "Record<string, string>") return "global::System.Collections.Generic.Dictionary<string, string>";
+  // resolver/injection function types — the port shape.
+  const fnMatch = t.match(/^\((\w+): (\w+)\) => (.+)$/);
+  if (fnMatch) {
+    const pt = typeNodeToCs(fnMatch[2]!);
+    const rt = typeNodeToCs(fnMatch[3]!.trim());
+    return `global::System.Func<${pt === "int" ? "double" : pt}, ${rt}>`;
+  }
+  // converted interfaces — the class carries the same name.
+  if (/^[A-Z]\w+$/.test(t)) return t;
+  if (t.startsWith("Record<string,")) return "global::PrimeBrick.Core.ExtJsonObject";
+  // the public table is the generalized superset — internal narrowing owns
+  // the entries above (number→int et al.); everything else delegates before
+  // loudness. One type system, two narrowing contexts — never two tables.
+  const generalized = mapType(t);
+  if (generalized !== null) return generalized;
+  throw new ConversionUnsupported(`type annotation '${typeText}'`, "not in the internal type table");
+}
+
+/** declaration type decision: explicit annotation wins; var otherwise. */
+function declType(decl: VariableDeclaration): string | null {
+  const typeNode = decl.getTypeNode();
+  if (typeNode) return typeNodeToCs(typeNode.getText());
+  return null;
+}
+
+function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] {
+  const vs = node as import("ts-morph").VariableStatement;
+  const out: CsStmt[] = [];
+  for (const decl of vs.getDeclarations()) {
+    const name = decl.getName();
+    const init = decl.getInitializer();
+    const typeName = declType(decl);
+    if (!init) {
+      if (typeName === null) throw new ConversionUnsupported(`uninitialized untyped decl '${name}'`, "cannot infer target type");
+      out.push({ kind: "decl", typeName, name, init: null });
+      continue;
+    }
+    const csInit = convertExpr(init, ctx);
+    // alpha-renamed when the declaration space demanded it — decl and usage
+    // resolve through the same chain, so they can never diverge.
+    const emittedName = csIdent(resolveIdent(ctx, name));
+    // empty collection literals need the annotated target type — var + []
+    // cannot infer. With annotation present the typed decl carries it.
+    out.push({ kind: "decl", typeName: typeName ?? "var", name: emittedName, init: csInit });
+  }
+  return out;
+}
+
+/** single-statement bodies normalize to one-element lists; blocks flatten. */
+function convertBody(node: Node, ctx: ConversionContext): readonly CsStmt[] {
+  if (node.getKind() === SyntaxKind.Block) {
+    return convertStatements((node as import("ts-morph").Block).getStatements(), ctx);
+  }
+  return convertStatements([node as Statement], ctx);
+}
+
+export function convertStatements(stmts: readonly Statement[], ctx: ConversionContext): CsStmt[] {
+  // pre-scan direct declarations of this block — the TS block binding covers
+  // the whole block regardless of textual position, so collisions against
+  // enclosing declaration spaces are decided before converting anything.
+  const declared: string[] = [];
+  for (const s of stmts) {
+    if (s.getKind() === SyntaxKind.VariableStatement) {
+      for (const d of (s as import("ts-morph").VariableStatement).getDeclarations()) declared.push(d.getName());
+    }
+  }
+  pushScope(ctx, declared);
+  try {
+    const out: CsStmt[] = [];
+    for (const s of stmts) out.push(...convertStatement(s, ctx));
+    return out;
+  } finally {
+    popScope(ctx);
+  }
+}
+
+export function convertStatement(node: Statement | Node, ctx: ConversionContext): CsStmt[] {
+  const kind = node.getKind();
+
+  if (kind === SyntaxKind.VariableStatement) {
+    return convertVariableStatement(node, ctx);
+  }
+
+  if (kind === SyntaxKind.ExpressionStatement) {
+    const expr = (node as import("ts-morph").ExpressionStatement).getExpression();
+    // array pop in statement position — the Count-dance idiom; result unused.
+    if (expr.getKind() === SyntaxKind.CallExpression) {
+      const ce = expr as import("ts-morph").CallExpression;
+      const target = ce.getExpression();
+      if (target.getKind() === SyntaxKind.PropertyAccessExpression) {
+        const pa = target as import("ts-morph").PropertyAccessExpression;
+        if (pa.getName() === "pop") {
+          const recv = convertExpr(pa.getExpression(), ctx);
+          return [exprStmt({
+            kind: "call",
+            target: { kind: "member", obj: recv, name: "RemoveAt" },
+            args: [{ kind: "bin", op: "-", left: { kind: "member", obj: recv, name: "Count" }, right: { kind: "raw", text: "1" } }],
+          })];
+        }
+      }
+    }
+    return [exprStmt(convertExpr(expr, ctx))];
+  }
+
+  if (kind === SyntaxKind.IfStatement) {
+    const ifs = node as import("ts-morph").IfStatement;
+    const cond = convertCondition(ifs.getExpression(), ctx);
+    const then = convertBody(ifs.getThenStatement(), ctx);
+    const elseStmt = ifs.getElseStatement();
+    return [{ kind: "if", cond, then, else: elseStmt ? convertBody(elseStmt, ctx) : null }];
+  }
+
+  if (kind === SyntaxKind.WhileStatement) {
+    const ws = node as import("ts-morph").WhileStatement;
+    return [{ kind: "while", cond: convertCondition(ws.getExpression(), ctx), body: convertBody(ws.getStatement(), ctx) }];
+  }
+
+  if (kind === SyntaxKind.ForStatement) {
+    const fs = node as import("ts-morph").ForStatement;
+    const initNode = fs.getInitializer();
+    const init: CsStmt[] = [];
+    if (initNode) {
+      if (initNode.getKind() === SyntaxKind.VariableDeclarationList) {
+        for (const decl of (initNode as import("ts-morph").VariableDeclarationList).getDeclarations()) {
+          const name = decl.getName();
+          const initExpr = decl.getInitializer();
+          // loop counters — the numeric-narrowing idiom: int, always.
+          init.push({
+            kind: "decl", typeName: "int", name: csIdent(name),
+            init: initExpr ? convertExpr(initExpr, ctx) : null,
+          });
+        }
+      } else {
+        init.push(exprStmt(convertExpr(initNode as import("ts-morph").Expression, ctx)));
+      }
+    }
+    const condNode = fs.getCondition();
+    const incs: CsExpr[] = [];
+    const incNode = fs.getIncrementor();
+    for (const inc of incNode ? [incNode] : []) incs.push(convertExpr(inc, ctx));
+    // for(;;) — the empty-shape infinite loop converts to while(true):
+    // strict isomorphism, canonical C# shape.
+    if (!initNode && !condNode && incs.length === 0) {
+      return [{ kind: "while", cond: { kind: "raw", text: "true" }, body: convertBody(fs.getStatement(), ctx) }];
+    }
+    return [{
+      kind: "for", init,
+      cond: condNode ? convertCondition(condNode, ctx) : null,
+      inc: incs,
+      body: convertBody(fs.getStatement(), ctx),
+    }];
+  }
+
+  if (kind === SyntaxKind.ForInStatement) {
+    const fi = node as import("ts-morph").ForInStatement;
+    const initNode = fi.getInitializer();
+    const name = initNode.getKind() === SyntaxKind.VariableDeclarationList
+      ? (initNode as import("ts-morph").VariableDeclarationList).getDeclarations()[0]!.getName()
+      : initNode.getText();
+    const exprNode = fi.getExpression();
+    const csExpr = convertExpr(exprNode, ctx);
+    // for-in over tree objects — ordered keys; the snapshot copy in the
+    // support type makes value-mutation during the walk enum-safe.
+    return [{
+      kind: "foreach", typeName: "string", name,
+      iterable: { kind: "member", obj: csExpr, name: "Keys" },
+      body: convertBody(fi.getStatement(), ctx),
+    }];
+  }
+
+  // for-of — the exact mirror is foreach. Two bounded forms:
+  //   for (const x of iterable)                → foreach (var x in iterable)
+  //   for (const [k, v] of Object.entries(o))  → foreach (var (k, v) in o)
+  // The Object.entries wrapper DROPS: C# dictionaries enumerate key-value
+  // pairs directly and deconstruction is the language-native mirror. Anything
+  // else (destructuring over non-entries, no declaration list) is loud.
+  if (kind === SyntaxKind.ForOfStatement) {
+    const fo = node as import("ts-morph").ForOfStatement;
+    const initNode = fo.getInitializer();
+    if (initNode.getKind() !== SyntaxKind.VariableDeclarationList) {
+      throw new ConversionUnsupported("for-of without declaration list", "the idiom covers for (const x of ...) forms only");
+    }
+    const decl = (initNode as import("ts-morph").VariableDeclarationList).getDeclarations()[0]!;
+    const exprNode = fo.getExpression();
+    const nameNode = decl.getNameNode();
+    if (nameNode.getKind() === SyntaxKind.ArrayBindingPattern) {
+      const elements = (nameNode as import("ts-morph").ArrayBindingPattern).getElements();
+      if (elements.length !== 2) throw new ConversionUnsupported("for-of destructuring arity ≠ 2", "the idiom covers the entries pair only");
+      // entries unwrap: Object.entries(x) → x — pairs enumerate directly.
+      const isEntriesCall = exprNode.getKind() === SyntaxKind.CallExpression
+        && (exprNode as import("ts-morph").CallExpression).getExpression().getText() === "Object.entries";
+      if (isEntriesCall) {
+        const inner = (exprNode as import("ts-morph").CallExpression).getArguments()[0]!;
+        const names = elements.map((e) => csIdent(e.getText()));
+        return [{
+          kind: "foreach", typeName: "var", name: `(${names[0]}, ${names[1]})`,
+          iterable: convertExpr(inner, ctx),
+          body: convertBody(fo.getStatement(), ctx),
+        }];
+      }
+      // array.entries() — JS yields [index, element] pairs. The exact mirror
+      // is the indexed loop: same order, same index semantics, no lazy
+      // enumeration theater. The element binding prepends inside the body.
+      const isArrayEntries = exprNode.getKind() === SyntaxKind.CallExpression
+        && (exprNode as import("ts-morph").CallExpression).getExpression().getKind() === SyntaxKind.PropertyAccessExpression
+        && ((exprNode as import("ts-morph").CallExpression).getExpression() as import("ts-morph").PropertyAccessExpression).getName() === "entries"
+        && (((exprNode as import("ts-morph").CallExpression).getExpression() as import("ts-morph").PropertyAccessExpression).getExpression().getType().getText().endsWith("[]")
+          || ((exprNode as import("ts-morph").CallExpression).getExpression() as import("ts-morph").PropertyAccessExpression).getExpression().getType().getText().startsWith("Array<")
+          || ((exprNode as import("ts-morph").CallExpression).getExpression() as import("ts-morph").PropertyAccessExpression).getExpression().getType().getText().startsWith("readonly "));
+      if (isArrayEntries) {
+        const arrExpr = ((exprNode as import("ts-morph").CallExpression).getExpression() as import("ts-morph").PropertyAccessExpression).getExpression();
+        const idxName = csIdent(elements[0]!.getText());
+        const elemName = csIdent(elements[1]!.getText());
+        const arrCs = convertExpr(arrExpr, ctx);
+        const elemInit: import("./csharp-emit.js").CsStmt = {
+          kind: "decl", typeName: "var", name: elemName,
+          init: { kind: "index", obj: arrCs, index: { kind: "ident", name: idxName } },
+        };
+        return [{
+          kind: "for",
+          init: [{ kind: "decl", typeName: "var", name: idxName, init: { kind: "raw", text: "0" } }],
+          cond: { kind: "bin", op: "<", left: { kind: "ident", name: idxName }, right: { kind: "member", obj: arrCs, name: "Count" } },
+          inc: [{ kind: "un", op: "++", operand: { kind: "ident", name: idxName }, postfix: true }],
+          body: [elemInit, ...convertBody(fo.getStatement(), ctx)],
+        }];
+      }
+      // Map-typed iteration — TS Map iteration yields [key, value] pairs in
+      // insertion order; the Dictionary mirror enumerates KeyValuePair which
+      // deconstructs in the foreach head. Same shape as Object.entries.
+      const iterType = exprNode.getType().getText();
+      if (iterType.startsWith("Map<") || iterType.startsWith("ReadonlyMap<")) {
+        const names = elements.map((e) => csIdent(e.getText()));
+        return [{
+          kind: "foreach", typeName: "var", name: `(${names[0]}, ${names[1]})`,
+          iterable: convertExpr(exprNode, ctx),
+          body: convertBody(fo.getStatement(), ctx),
+        }];
+      }
+      throw new ConversionUnsupported("for-of pair destructuring outside Object.entries/Map/array.entries", `the mirror requires pair enumeration — receiver type '${iterType.slice(0, 50)}'`);
+    }
+    return [{
+      kind: "foreach", typeName: "var", name: csIdent(decl.getName()),
+      iterable: convertExpr(exprNode, ctx),
+      body: convertBody(fo.getStatement(), ctx),
+    }];
+  }
+
+  if (kind === SyntaxKind.ReturnStatement) {
+    const rs = node as import("ts-morph").ReturnStatement;
+    const expr = rs.getExpression();
+    return [{ kind: "return", expr: expr ? convertExpr(expr, ctx) : null }];
+  }
+
+  if (kind === SyntaxKind.ThrowStatement) {
+    const ts2 = node as import("ts-morph").ThrowStatement;
+    return [{ kind: "throw", expr: convertExpr(ts2.getExpression(), ctx) }];
+  }
+
+  if (kind === SyntaxKind.BreakStatement) return [{ kind: "break" }];
+  if (kind === SyntaxKind.ContinueStatement) return [{ kind: "continue" }];
+
+  // try/catch/finally — the structural mirror is exact: C# has the same
+  // three-clause construct. A catch binding converts to Exception-typed —
+  // in .NET only exceptions propagate through catch, so the binding type IS
+  // the honest mirror (JS throwability of non-Error values has no .NET
+  // counterpart — the reference never throws non-errors, contract errors
+  // already mirror as Exceptions).
+  if (kind === SyntaxKind.TryStatement) {
+    const tr = node as import("ts-morph").TryStatement;
+    const catchClause = tr.getCatchClause();
+    const finallyBlock = tr.getFinallyBlock();
+    if (!catchClause && !finallyBlock) throw new ConversionUnsupported("bare try", "try without catch/finally is not a construct");
+    const binding = catchClause?.getVariableDeclaration();
+    let catchVar: string | undefined;
+    let catchStmts: readonly import("./csharp-emit.js").CsStmt[] | undefined;
+    if (catchClause) {
+      // the binding scopes over the catch block — the standard scope
+      // machinery handles collisions (rename resolution is automatic).
+      const names = binding ? [binding.getName()] : [];
+      pushScope(ctx, names);
+      // the head name is the rename resolution at push time — collisions
+      // rename consistently between head and body references.
+      if (binding) catchVar = csIdent(resolveIdent(ctx, binding.getName()));
+      catchStmts = convertStatements(catchClause.getBlock().getStatements(), ctx);
+      popScope(ctx);
+    }
+    return [{
+      kind: "try",
+      body: convertStatements(tr.getTryBlock().getStatements(), ctx),
+      ...(catchStmts !== undefined ? { catchBody: catchStmts } : {}),
+      ...(catchVar !== undefined ? { catchVar } : {}),
+      ...(finallyBlock ? { finallyBody: convertStatements(finallyBlock.getStatements(), ctx) } : {}),
+    }];
+  }
+
+  if (kind === SyntaxKind.Block) {
+    return [{ kind: "block", body: convertStatements((node as import("ts-morph").Block).getStatements(), ctx) }];
+  }
+
+  throw new ConversionUnsupported(node.getKindName(), `statement kind not in the conversion table: ${node.getText().slice(0, 60)}`);
+}
