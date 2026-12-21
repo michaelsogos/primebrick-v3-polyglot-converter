@@ -245,8 +245,33 @@ function mapPublicMemberType(typeText: string, optional: boolean): string {
       // string-literal union aliases — type positions are string, literals verbatim.
       if (t === "SqlOperator" || t === "SqlSortDirection" || t === "SqlJoinType" || t === "SqlExpressionOperand" || t === "WithDeletedRecords" || t === "OnConflictMode" || t === "VectorDistanceOp" || t === "AuditAction" || t === "IndexMethod" || t === "ForeignKeyAction" || t === "ColumnDefault" || t === "PgColumnType" || t === "AuditableFieldType" || t === "DeletableFieldType" || t === "CloneFieldType" || t === "SynchronizableFieldType") return optional ? "string?" : "string";
       if (t === "JsType") return optional ? "object?" : "object";
+      // PropertyKey — entity keys are SQL-named strings in practice (the
+      // ratified collapse of the transpile table, coverage-noted): symbols/
+      // numbers never key a wire column.
+      if (t === "PropertyKey") return "string";
       // constructor token — the reified class mirror.
       if (t === "EntityClass") return "global::System.Type";
+      // Map<K, V> member positions — recursive depth-aware fold, same mirror
+      // as the expression-layer dictionary conversion. The verbatim-gapp
+      // branch below deliberately excludes Map<>; without this handler the
+      // member collapsed to object? (the batch-12 indexSpecs census family —
+      // foreach/destructuring over the object-typed field never compiles).
+      if (t.startsWith("Map<") || t.startsWith("WeakMap<") || t.startsWith("ReadonlyMap<")) {
+        const innerArgs = t.slice(t.indexOf("<") + 1, -1);
+        let mdepth = 0; let mcommaAt = -1;
+        for (let ci = 0; ci < innerArgs.length; ci++) {
+          const ch = innerArgs[ci];
+          if (ch === "<") mdepth++;
+          else if (ch === ">") mdepth--;
+          else if (ch === "," && mdepth === 0) { mcommaAt = ci; break; }
+        }
+        if (mcommaAt > 0) {
+          const k = mapPublicMemberType(innerArgs.slice(0, mcommaAt).trim(), false).replace(/\?$/, "");
+          const v = mapPublicMemberType(innerArgs.slice(mcommaAt + 1).trim(), false).replace(/\?$/, "");
+          const dict = `global::System.Collections.Generic.Dictionary<${k}, ${v}>`;
+          return optional ? dict + "?" : dict;
+        }
+      }
       // generic applications on converted carriers — verbatim head, args recursive.
       const gapp = t.match(/^([A-Z]\w*)<(.+)>$/);
       if (gapp && !t.startsWith("Record<") && !t.startsWith("Array<") && !t.startsWith("ReadonlyArray<") && !t.startsWith("Promise<") && !t.startsWith("Map<") && !t.startsWith("Set<")) {
@@ -1430,6 +1455,7 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
     case "any": return "object?";
     case "bigint": return opt("global::System.Numerics.BigInteger");
     case "Date": return opt("global::System.DateTimeOffset");
+    case "PropertyKey": return "string"; // SQL-named collapse — same ratified rule as the transpile table
     case "EntityClass": return opt("global::System.Type");
     case "Function": return opt("global::System.Type");
     case "string | symbol": return opt("string");
@@ -1489,6 +1515,24 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
     if (commaAt > 0) {
       const k = mapDalMemberType(innerArgs.slice(0, commaAt).trim(), false).replace(/\?$/, "");
       const v = mapDalMemberType(innerArgs.slice(commaAt + 1).trim(), true);
+      return opt(`global::System.Collections.Generic.Dictionary<${k}, ${v}>`);
+    }
+  }
+  // Map<K, V> member positions — recursive depth-aware fold: the verbatim
+  // gapp branch below would emit the TS container name as-is (no such C#
+  // type); the dictionary mirror is the exact collection contract.
+  if (importStripped.startsWith("Map<") || importStripped.startsWith("WeakMap<") || importStripped.startsWith("ReadonlyMap<")) {
+    const innerArgs = importStripped.slice(importStripped.indexOf("<") + 1, -1);
+    let mdepth = 0; let mcommaAt = -1;
+    for (let ci = 0; ci < innerArgs.length; ci++) {
+      const ch = innerArgs[ci];
+      if (ch === "<") mdepth++;
+      else if (ch === ">") mdepth--;
+      else if (ch === "," && mdepth === 0) { mcommaAt = ci; break; }
+    }
+    if (mcommaAt > 0) {
+      const k = mapDalMemberType(innerArgs.slice(0, mcommaAt).trim(), false).replace(/\?$/, "");
+      const v = mapDalMemberType(innerArgs.slice(mcommaAt + 1).trim(), false).replace(/\?$/, "");
       return opt(`global::System.Collections.Generic.Dictionary<${k}, ${v}>`);
     }
   }

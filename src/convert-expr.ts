@@ -222,6 +222,14 @@ function convertStringMethod(recv: CsExpr, name: string, args: readonly Expressi
       const cargs = args.map((a) => convertExpr(a, ctx));
       return call(member(recv, "Contains"), cargs);
     }
+    case "toLowerCase": {
+      // JS case folding is locale-independent by construction — the exact
+      // mirror is the invariant family, never the culture-sensitive instance.
+      return call(member(recv, "ToLowerInvariant"), []);
+    }
+    case "toUpperCase": {
+      return call(member(recv, "ToUpperInvariant"), []);
+    }
     case "charCodeAt": {
       // JS charCodeAt is the UTF-16 code unit — C# char index cast is exactly that.
       const cargs = args.map((a) => convertExpr(a, ctx));
@@ -555,6 +563,24 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // T2-length: arrays Count, strings Length — the checker decides.
     // unknown-shaped receivers carry the narrowing cast, exactly like the
     // tree-index idiom: TS narrowing never reaches the C# static type.
+    // .name — on constructor receivers (TS Function → System.Type mirror)
+    // the member is the BCL Type.Name; on carrier receivers name is a wire
+    // field and stays verbatim. type-directed, never the bare name.
+    if (propName === "name") {
+      const nameRecvText = objNode.getType().getText();
+      if (nameRecvText === "Function" || /^typeof\s/.test(nameRecvText) || nameRecvText === "Type") {
+        return member(convertExpr(objNode, ctx), "Name");
+      }
+    }
+    // .size — JS Map/Set cardinality property: the mirror is Count. Same
+    // type-direction doctrine as length: only collection receivers rename,
+    // anything else keeps the wire name verbatim.
+    if (propName === "size") {
+      const sizeRecvText = objNode.getType().getText();
+      if (sizeRecvText.startsWith("Map<") || sizeRecvText.startsWith("WeakMap<") || sizeRecvText.startsWith("ReadonlyMap<") || sizeRecvText.startsWith("Set<")) {
+        return member(convertExpr(objNode, ctx), "Count");
+      }
+    }
     if (propName === "length") {
       const obj = convertExpr(objNode, ctx);
       const objText2 = objNode.getType().getText();
@@ -922,18 +948,33 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // would be a behavioral lie), join → string.Join. The spread-then-join
       // composition (`[...x].join(s)`) is copy-theater over an iterable —
       // the idiom joins the operand directly (ledgered semantic no-op).
+      // spread-copy theater unwrap — [...x].scan(f) copies then iterates:
+      // for pure-scan idioms the copy is a semantic no-op (same doctrine as
+      // the ratified spread-then-join composition); the operand feeds the
+      // conversion directly, so the emission never carries a target-typed
+      // collection expression into an inference-dead LINQ static call.
+      const scanRecvNode = (recvNode.getKind() === SyntaxKind.ArrayLiteralExpression
+        && (recvNode as import("ts-morph").ArrayLiteralExpression).getElements().length === 1
+        && (recvNode as import("ts-morph").ArrayLiteralExpression).getElements()[0]!.getKind() === SyntaxKind.SpreadElement)
+        ? ((recvNode as import("ts-morph").ArrayLiteralExpression).getElements()[0] as import("ts-morph").SpreadElement).getExpression() as Expression
+        : recvNode;
       if (methodName === "filter" && isArrayTyped(recvNode)) {
-        const recv = convertExpr(recvNode, ctx);
-        return call(member(recv, "FindAll"), args.map((a) => convertExpr(a, ctx)));
+        // uniform static LINQ — instance FindAll exists on List<T> only and
+        // the spread-unwrap doctrine legitimately feeds iterable receivers
+        // (ValueCollections et al.); Where+ToList is the same eager
+        // materialization on every receiver shape, exact either way.
+        const recv = convertExpr(scanRecvNode, ctx);
+        const filtered = call(member(ident("global::System.Linq.Enumerable"), "Where"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
+        return call(member(ident("global::System.Linq.Enumerable"), "ToList"), [filtered]);
       }
       if (methodName === "map" && isArrayTyped(recvNode)) {
-        const recv = convertExpr(recvNode, ctx);
+        const recv = convertExpr(scanRecvNode, ctx);
         const mapped = call(member(ident("global::System.Linq.Enumerable"), "Select"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
         return call(member(ident("global::System.Linq.Enumerable"), "ToList"), [mapped]);
       }
       if (methodName === "includes" && isArrayTyped(recvNode)) {
         // array membership — same mirror as the string family: Contains.
-        const recv = convertExpr(recvNode, ctx);
+        const recv = convertExpr(scanRecvNode, ctx);
         return call(member(recv, "Contains"), args.map((a) => convertExpr(a, ctx)));
       }
       // array scan idioms — the static-LINQ mirror exactly like .map
@@ -943,15 +984,15 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // collapses to null for the reference-typed carriers in play, the
       // ratified absence mirror.
       if (methodName === "some" && isArrayTyped(recvNode)) {
-        const recv = convertExpr(recvNode, ctx);
+        const recv = convertExpr(scanRecvNode, ctx);
         return call(member(ident("global::System.Linq.Enumerable"), "Any"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
       }
       if (methodName === "every" && isArrayTyped(recvNode)) {
-        const recv = convertExpr(recvNode, ctx);
+        const recv = convertExpr(scanRecvNode, ctx);
         return call(member(ident("global::System.Linq.Enumerable"), "All"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
       }
       if (methodName === "find" && isArrayTyped(recvNode)) {
-        const recv = convertExpr(recvNode, ctx);
+        const recv = convertExpr(scanRecvNode, ctx);
         return call(member(ident("global::System.Linq.Enumerable"), "FirstOrDefault"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
       }
       if (methodName === "join") {
@@ -978,7 +1019,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           return call(member(ident("global::System.Convert"), "ToString"), [convertExpr(recvNode, ctx), raw(String(radix))]);
         }
       }
-      if (["slice", "indexOf", "includes", "charCodeAt", "startsWith", "endsWith"].includes(methodName) && isStringTyped(recvNode)) {
+      if (["slice", "indexOf", "includes", "charCodeAt", "startsWith", "endsWith", "toLowerCase", "toUpperCase"].includes(methodName) && isStringTyped(recvNode)) {
         return convertStringMethod(convertExpr(recvNode, ctx), methodName, args, ctx);
       }
 
@@ -1163,6 +1204,34 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         // conversion warning lives inside the cast, outside suppression
         // never reaches it).
         return { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject", expr: { kind: "nullforgive", operand: convertExpr(ae.getExpression(), ctx) } };
+      }
+    }
+    // narrowing casts from object-ish operands to concrete mirror types are
+    // NOT theater — TS needs them because narrowing does not reach inside
+    // call arguments (`META.get(value as Function)`), and the mirror needs
+    // them twice over: generic type inference does not consult flow-based
+    // narrowing in Roslyn, so the guarded call only compiles with the
+    // explicit conversion materialized. Theater-drop stays correct for
+    // carrier-to-carrier assertions (same shape at runtime either way).
+    if (typeNode) {
+      const targetMapped = mapType(typeNode.getText()) ?? resolveFallback(typeNode.getText());
+      // the checker reports the flow-NARROWED type at the cast site (TS
+      // narrowing reaches across && chains) — but the mirror question is
+      // about the DECLARED shape: a parameter typed unknown whose value was
+      // typeof-guarded still needs the explicit conversion materialized in
+      // C# (Roslyn inference ignores flow narrowing). Resolve the declared
+      // annotation through the symbol when the operand is an identifier.
+      let operandText = ae.getExpression().getType().getText();
+      if (ae.getExpression().getKind() === SyntaxKind.Identifier) {
+        const sym = (ae.getExpression() as import("ts-morph").Identifier).getSymbol();
+        const decl = sym?.getDeclarations()[0];
+        const anno = decl && (decl as import("ts-morph").ParameterDeclaration).getTypeNode?.()?.getText();
+        if (anno) operandText = anno;
+      }
+      const operandIsObjectish = /^(unknown|any|object)(|$)/.test(operandText) || /^object\??$/.test(operandText);
+      const targetIsConcrete = targetMapped.startsWith("global::System.") || targetMapped.startsWith("global::PrimeBrick.") || /^(string|double|int|bool|long)(\?)?$/.test(targetMapped);
+      if (operandIsObjectish && targetIsConcrete) {
+        return { kind: "cast", typeName: targetMapped, expr: convertExpr(ae.getExpression(), ctx) };
       }
     }
     return convertExpr(ae.getExpression(), ctx);
