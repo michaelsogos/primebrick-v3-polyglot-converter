@@ -46,6 +46,7 @@ export interface ConversionTarget {
    * compile error CS0104 was the honest signal (CS-W02 MG1 empirical).
    */
   readonly supportOwner?: boolean;
+  readonly assemblySupportOwner?: boolean;
   /** per-assembly OrderedSet ownership — within one targetRepo exactly one
    *  target emits the type; consumers in the same assembly reference it.
    *  Same ownership doctrine as the shared support (CS-W02 MG1), scoped to
@@ -78,7 +79,7 @@ export function validateManifest(raw: unknown): ManifestValidation {
     errors.push("targets must be an array");
     return { ok: false, errors };
   }
-  const allowedTarget = new Set(["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions", "supportOwner", "orderedSetOwner", "memberSemantics"]);
+  const allowedTarget = new Set(["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions", "supportOwner", "orderedSetOwner", "assemblySupportOwner", "memberSemantics"]);
   (raw["targets"] as unknown[]).forEach((t, i) => {
     if (!isRecord(t)) {
       errors.push(`targets[${i}] must be an object`);

@@ -229,8 +229,19 @@ function annotationToCs(typeNode: import("ts-morph").TypeNode | undefined): stri
     return typeNodeToCs(text);
   } catch (e) {
     if (!(e instanceof ConversionUnsupported) || typeNode === undefined) throw e;
+    // resolution tiers cascade — each tier's own conversion failure falls
+    // through to the next, never aborts the chain: the checker prints bare
+    // `Record` for indexed-access it cannot project (loud since batch-12),
+    // while the structural print carries the full parametrized shape that
+    // the Record fold converts (collectUniqueMemberGroups census case).
     const resolved = resolveTypeViaChecker(typeNode);
-    if (resolved !== null) return typeNodeToCs(resolved);
+    if (resolved !== null) {
+      try {
+        return typeNodeToCs(resolved);
+      } catch (e2) {
+        if (!(e2 instanceof ConversionUnsupported)) throw e2;
+      }
+    }
     // indexed-access / type-computation shapes — the compiler evaluates the
     // computation; the structural print re-enters the ordinary pipeline.
     const structural = resolveStructuralText(typeNode);

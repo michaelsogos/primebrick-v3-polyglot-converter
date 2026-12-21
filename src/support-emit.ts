@@ -243,7 +243,8 @@ function mapPublicMemberType(typeText: string, optional: boolean): string {
         return inner.endsWith("?") ? inner : inner + "?";
       }
       // string-literal union aliases — type positions are string, literals verbatim.
-      if (t === "SqlOperator" || t === "SqlSortDirection" || t === "SqlJoinType" || t === "SqlExpressionOperand" || t === "WithDeletedRecords" || t === "OnConflictMode" || t === "VectorDistanceOp" || t === "AuditAction") return optional ? "string?" : "string";
+      if (t === "SqlOperator" || t === "SqlSortDirection" || t === "SqlJoinType" || t === "SqlExpressionOperand" || t === "WithDeletedRecords" || t === "OnConflictMode" || t === "VectorDistanceOp" || t === "AuditAction" || t === "IndexMethod" || t === "ForeignKeyAction" || t === "ColumnDefault" || t === "PgColumnType" || t === "AuditableFieldType" || t === "DeletableFieldType" || t === "CloneFieldType" || t === "SynchronizableFieldType") return optional ? "string?" : "string";
+      if (t === "JsType") return optional ? "object?" : "object";
       // constructor token — the reified class mirror.
       if (t === "EntityClass") return "global::System.Type";
       // generic applications on converted carriers — verbatim head, args recursive.
@@ -443,6 +444,14 @@ public sealed class OrderedSet<T> : global::System.Collections.Generic.IEnumerab
  * exactly (an index-assignment on an existing key updates in place, never
  * reorders). Emitted scan-driven — single consumer per assembly today.
  */
+export const TYPE_ERROR_TYPE = `/// <summary>Mirror of the JavaScript TypeError builtin — the exception type NAME is wire contract (the entity-meta-derivation oracle measures thrown outcomes as "TypeError: &lt;message&gt;").</summary>
+public class TypeError : global::System.Exception
+{
+    /// <summary>Create with the verbatim reference message.</summary>
+    public TypeError(string message) : base(message) { }
+}
+`;
+
 export const SPREAD_TYPE = `/// <summary>JS object-spread merge semantics over record frames — later operands override, insertion positions hold (copy + in-place index assignment).</summary>
 public static class Spread
 {
@@ -497,6 +506,64 @@ export function escapeCarrierDocXml(carrierText: string): string {
  * references them (scan-driven, dead support impossible by construction).
  */
 export const FRAME_CARRIERS: Record<string, string> = {
+  DictDirectionalFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ forward_label_field: string; inverse_label_field: string }</c> — mutable fields, object-literal population.</summary>
+public sealed class DictDirectionalFrame
+{
+    /// <summary>Wire field forward_label_field.</summary>
+    public string forward_label_field = null!;
+    /// <summary>Wire field inverse_label_field.</summary>
+    public string inverse_label_field = null!;
+}
+`,
+  DictFacet: `/// <summary>Carrier curated from the reference interface <c>DictFacet</c> (@primebrick/core entity-meta.ts) — pure-data wire shape outside the dal conversion perimeter; retires when core entity-meta converts (batch-12 ledgered transitional).</summary>
+public sealed class DictFacet
+{
+    /// <summary>Wire field group_field.</summary>
+    public string? group_field;
+    /// <summary>Wire field order_field.</summary>
+    public string? order_field;
+    /// <summary>Wire field directional.</summary>
+    public DictDirectionalFrame? directional;
+}
+`,
+  RelationFacet: `/// <summary>Carrier curated from the reference interface <c>RelationFacet</c> (@primebrick/core entity-meta.ts) — pure-data wire shape outside the dal conversion perimeter; retires when core entity-meta converts (batch-12 ledgered transitional).</summary>
+public sealed class RelationFacet
+{
+    /// <summary>Wire field parent_field.</summary>
+    public string parent_field = null!;
+    /// <summary>Wire field child_field.</summary>
+    public string child_field = null!;
+    /// <summary>Wire field type_field.</summary>
+    public string? type_field;
+    /// <summary>Wire field hierarchical.</summary>
+    public bool? hierarchical;
+}
+`,
+  SequenceDecl: `/// <summary>Carrier curated from the reference interface <c>SequenceDecl</c> (@primebrick/core sequence.ts) — pure-data wire shape outside the dal conversion perimeter; retires when core sequence converts (batch-12 ledgered transitional). SequenceSezToken positions are string per the ratified string-union precedent.</summary>
+public sealed class SequenceDecl
+{
+    /// <summary>Wire field pattern.</summary>
+    public string pattern = null!;
+    /// <summary>Wire field step.</summary>
+    public global::System.Numerics.BigInteger step;
+    /// <summary>Wire field start.</summary>
+    public global::System.Numerics.BigInteger start;
+    /// <summary>Wire field tz.</summary>
+    public string? tz;
+    /// <summary>Wire field sez.</summary>
+    public string? sez;
+    /// <summary>Wire field sez2.</summary>
+    public string? sez2;
+    /// <summary>Wire field sez3.</summary>
+    public string? sez3;
+    /// <summary>Wire field revive_every.</summary>
+    public string? revive_every;
+    /// <summary>Wire field revive_grace.</summary>
+    public string? revive_grace;
+    /// <summary>Wire field revive_slot.</summary>
+    public string? revive_slot;
+}
+`,
   ReasonVocabularyOfFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ ownerTable: string; parentField: string }</c> — mutable fields, object-literal population.</summary>
 public sealed class ReasonVocabularyOfFrame
 {
@@ -1371,7 +1438,10 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
     // string-literal union aliases + string enum — type positions are string;
     // the literals/const-members at use sites convert verbatim (D-W5 mirror).
     case "WithDeletedRecords": case "OnConflictMode": case "VectorDistanceOp": case "AuditAction": case "SqlOperator": case "SqlSortDirection": case "SqlJoinType": case "SqlExpressionOperand":
+    case "IndexMethod": case "ForeignKeyAction": case "ColumnDefault": case "PgColumnType":
+    case "AuditableFieldType": case "DeletableFieldType": case "CloneFieldType": case "SynchronizableFieldType":
       return opt("string");
+    case "JsType": return opt("object");
     case "TEntity": return "TEntity";
     case "TEntity[]": return opt("global::System.Collections.Generic.List<TEntity>");
     default: break;

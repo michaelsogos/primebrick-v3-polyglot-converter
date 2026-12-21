@@ -264,7 +264,8 @@
         },
         {
           "name": "applyWriteOnlyAuditDelta",
-          "status": "converted"
+          "status": "unresolved",
+          "detail": "unsupported construct: type annotation '{ old: unknown; new: unknown }' — not in the internal type table"
         },
         {
           "name": "remapReturningRow",

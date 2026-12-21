@@ -93,8 +93,37 @@ export function typeNodeToCs(typeText: string): string {
     const el = typeNodeToCs(t.slice(4, -1).trim());
     return `OrderedSet<${el}>`;
   }
-  // converted interfaces — the class carries the same name.
-  if (/^[A-Z]\w+$/.test(t)) return t;
+  // Record<K, V> recursion — MUST precede the uppercase-verbatim rule: Record
+  // is an uppercase-led generic head too, and verbatim re-emission is a type
+  // that does not exist in the mirror world (the batch-12 census leak —
+  // EntityPersistenceMeta["columns"] resolving to Record<string, {meta shape}>).
+  // Depth-aware top-level comma — nested generic arguments carry commas of
+  // their own. unknown/any values keep the ExtJsonObject json-tree collapse —
+  // the indexer/GetOrNull machinery the bodies use is load-bearing there.
+  if (t.startsWith("Record<") && t.endsWith(">")) {
+    const recArgs = t.slice("Record<".length, -1);
+    let rdepth = 0; let rcommaAt = -1;
+    for (let ci = 0; ci < recArgs.length; ci++) {
+      const ch = recArgs[ci];
+      if (ch === "<") rdepth++;
+      else if (ch === ">") rdepth--;
+      else if (ch === "," && rdepth === 0) { rcommaAt = ci; break; }
+    }
+    if (rcommaAt > 0) {
+      const rawVal = recArgs.slice(rcommaAt + 1).trim();
+      if (rawVal === "unknown" || rawVal === "any") return "global::PrimeBrick.Core.ExtJsonObject";
+      const rk = typeNodeToCs(recArgs.slice(0, rcommaAt).trim());
+      const rv = typeNodeToCs(rawVal);
+      return `global::System.Collections.Generic.Dictionary<${rk}, ${rv}>`;
+    }
+  }
+  // converted interfaces — the class carries the same name. TypeScript
+  // generic container heads are NEVER verbatim-convertible — bare `Record`
+  // is what the checker prints for an indexed-access it cannot project
+  // (the batch-12 census leak): verbatim emission is a type that does not
+  // exist in the mirror world, so the heads fall loud and the structural
+  // resolution path produces the full parametrized shape instead.
+  if (/^[A-Z]\w+$/.test(t) && !["Record", "Map", "WeakMap", "ReadonlyMap", "Set", "ReadonlySet", "Array", "ReadonlyArray", "Promise"].includes(t)) return t;
   if (t.startsWith("Record<string,")) return "global::PrimeBrick.Core.ExtJsonObject";
   // the public table is the generalized superset — internal narrowing owns
   // the entries above (number→int et al.); everything else delegates before

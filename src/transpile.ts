@@ -26,6 +26,12 @@ export interface ModuleAnalysis {
   readonly imports: readonly ImportInfo[];
   /** exported object-shaped type aliases — public carrier conversion input. */
   readonly typeAliases: readonly TypeAliasDeclaration[];
+  /** non-exported object-shaped type aliases — the internal registration-model
+   *  shapes (ColumnRegistration/ClassEntityMeta family). Never part of the
+   *  coverage surface (zero exported presence); emitted scan-driven when
+   *  converted code references them — the interface-helper idiom extended
+   *  to type aliases (CS-W03 batch-12). */
+  readonly internalTypeAliases: readonly TypeAliasDeclaration[];
   readonly enums: readonly import("ts-morph").EnumDeclaration[];
 }
 
@@ -78,10 +84,12 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
   }
   for (const iface of sf.getInterfaces()) interfaces.push(iface);
   for (const en of sf.getEnums()) { if (en.isExported()) enums.push(en); }
+  const internalTypeAliases: TypeAliasDeclaration[] = [];
   for (const ta of sf.getTypeAliases()) {
     // object-shaped exported aliases convert as carriers; anything else is
     // never silently dropped — the coverage gate measures them unresolved.
     if (ta.isExported()) typeAliases.push(ta);
+    else if (ta.getTypeNode()?.getKind() === SyntaxKind.TypeLiteral) internalTypeAliases.push(ta);
   }
   for (const cls of sf.getClasses()) classes.push(cls);
   for (const vs of sf.getVariableStatements()) {
@@ -108,7 +116,7 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
       });
     }
   }
-  return { exportedFunctions, internalFunctions, interfaces, classes, moduleConsts, imports, typeAliases, enums };
+  return { exportedFunctions, internalFunctions, interfaces, classes, moduleConsts, imports, typeAliases, internalTypeAliases, enums };
 }
 
 // ── naming — deterministic, never improvised per call site ──────────────────
@@ -250,7 +258,8 @@ export function mapType(typeText: string): string | null {
       // string-literal union aliases + string enums — type positions are
       // string; literals/const-members at use sites convert verbatim (D-W5).
       // BEFORE the uppercase-verbatim rule: these names are uppercase-led too.
-      if (t === "WithDeletedRecords" || t === "OnConflictMode" || t === "VectorDistanceOp" || t === "AuditAction" || t === "SqlOperator" || t === "SqlSortDirection" || t === "SqlJoinType" || t === "SqlExpressionOperand") return "string";
+      if (t === "WithDeletedRecords" || t === "OnConflictMode" || t === "VectorDistanceOp" || t === "AuditAction" || t === "SqlOperator" || t === "SqlSortDirection" || t === "SqlJoinType" || t === "SqlExpressionOperand" || t === "IndexMethod" || t === "ForeignKeyAction" || t === "ColumnDefault" || t === "PgColumnType" || t === "AuditableFieldType" || t === "DeletableFieldType" || t === "CloneFieldType" || t === "SynchronizableFieldType") return "string";
+      if (t === "JsType") return "object";
       if (t === "EntityClass") return "global::System.Type"; // constructor token — the reified class mirror (decorator-metadata reflection seam)
       // key-type + collection mirrors — MUST precede the uppercase-verbatim
       // rule: PropertyKey/Map/Set are uppercase-led too and verbatim emission
@@ -275,8 +284,34 @@ export function mapType(typeText: string): string | null {
         const el = mapType(t.slice(4, -1).trim()) ?? "object?";
         return `OrderedSet<${el}>`;
       }
-      // converted-interface types — the public wire-shape class carries the same name.
-      if (/^[A-Z]\w+$/.test(t)) return t;
+      // Record<K, V> recursion — the batch-12 indexed-access family
+      // (EntityPersistenceMeta["columns"] → Record<string, {meta shape}>):
+      // verbatim re-emission is a type that does not exist in the mirror
+      // world. Depth-aware top-level comma; unknown/any values keep the
+      // ExtJsonObject json-tree collapse (the indexer machinery is
+      // load-bearing in the bodies).
+      if (t.startsWith("Record<") && t.endsWith(">")) {
+        const recArgs = t.slice("Record<".length, -1);
+        let rdepth = 0; let rcommaAt = -1;
+        for (let ci = 0; ci < recArgs.length; ci++) {
+          const ch = recArgs[ci];
+          if (ch === "<") rdepth++;
+          else if (ch === ">") rdepth--;
+          else if (ch === "," && rdepth === 0) { rcommaAt = ci; break; }
+        }
+        if (rcommaAt > 0) {
+          const rawVal = recArgs.slice(rcommaAt + 1).trim();
+          if (rawVal === "unknown" || rawVal === "any") return "global::PrimeBrick.Core.ExtJsonObject";
+          const rk = mapType(recArgs.slice(0, rcommaAt).trim()) ?? "object?";
+          const rv = mapType(rawVal) ?? "object?";
+          return `global::System.Collections.Generic.Dictionary<${rk}, ${rv}>`;
+        }
+      }
+      // converted-interface types — the public wire-shape class carries the
+      // same name. TypeScript generic container heads are never
+      // verbatim-convertible (the batch-12 bare-Record census leak) — they
+      // fall loud so resolution paths produce the parametrized shape.
+      if (/^[A-Z]\w+$/.test(t) && !["Record", "Map", "WeakMap", "ReadonlyMap", "Set", "ReadonlySet", "Array", "ReadonlyArray", "Promise"].includes(t)) return t;
       // keyof positions — a key name is a string at runtime; the constraint
       // is compile-time-only even in the reference (behaviorally lossless).
       if (/^keyof \w+ & string$/.test(t)) return "string";

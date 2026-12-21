@@ -83,7 +83,8 @@
       "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DalTypes.cs",
       "targetRepo": "dal-cs",
       "symbols": {},
-      "memberSemantics": "internal"
+      "memberSemantics": "internal",
+      "assemblySupportOwner": true
     },
     {
       "source": "src/entity/events.ts",
