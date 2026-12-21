@@ -672,6 +672,17 @@ public sealed class PartitionChildOfDeclFrame
     public string parentRefColumn = null!;
 }
 `,
+  IndexSpecColFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ sqlName: string; sort?: "asc" | "desc"; nulls?: "first" | "last" }</c> — mutable fields, object-literal population.</summary>
+public sealed class IndexSpecColFrame
+{
+    /// <summary>Wire field sqlName.</summary>
+    public string sqlName = null!;
+    /// <summary>Wire field sort.</summary>
+    public string? sort;
+    /// <summary>Wire field nulls.</summary>
+    public string? nulls;
+}
+`,
   IndexDeclFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ name: string; columns: string[]; using: IndexMethod; opclass?: string; where?: string; sort?: ("asc" | "desc")[]; nulls?: ("first" | "last")[]; with?: Record<string, string | number>; expressions?: string[]; isUnique?: boolean }</c> — mutable fields, object-literal population.</summary>
 public sealed class IndexDeclFrame
 {
@@ -1553,6 +1564,18 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
   // compile-time-only type as a verbatim reference (no such carrier exists
   // in the mirror world — the batch-11 exclusion ratification).
   if (importStripped === "EntityEventsConfig") return "object?";
+  // union-element arrays — `(string | IndexSpecColumn)[]`: the element
+  // collapses to object? exactly like every union position (the ratified
+  // collapse doctrine) but the COLLECTION shape is never part of the
+  // collapse — iteration/.map/.length are the reference semantics the
+  // bodies use. Twin rule of the transpile-table entry — same doctrine,
+  // member-narrowing context.
+  if (importStripped.endsWith("[]")) {
+    const elem = importStripped.slice(0, -2).trim();
+    if (elem.startsWith("(") && elem.endsWith(")") && elem.includes(" | ")) {
+      return opt("global::System.Collections.Generic.List<object?>");
+    }
+  }
   if (/^[A-Z]\w*$/.test(importStripped)) return opt(importStripped);
   // Omit<X, keys> — compile-time-only field subtraction with zero runtime
   // presence: the runtime shape is identical to X (the omitted fields are
@@ -1630,6 +1653,7 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
   if (t === COLUMN_META_SHAPE) return opt("EntityPersistenceColumnMeta");
   if (t === "{ sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }") return opt("IndexGroupColFrame");
   if (t === "{ cols: { sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }[]; using: IndexMethod; opclass?: string; where?: string; with?: Record<string, string | number> }") return opt("IndexGroupFrame");
+  if (t === "{ sqlName: string; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }") return opt("IndexSpecColFrame");
   if (t === "{ ownerTable: string; parentField: string }") return opt("ReasonVocabularyOfFrame");
   if (t === "{ propertyKey: string; sqlName: string; expr: string; pgType?: string; nullable?: boolean }") return opt("CalculatedMetaFrame");
   if (t === "{ column: string; interval: string; keepTable: boolean; premake?: number }") return opt("PartitionDeclFrame");

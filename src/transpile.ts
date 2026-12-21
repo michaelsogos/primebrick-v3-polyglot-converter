@@ -219,6 +219,12 @@ export const FRAME_SHAPES: readonly (readonly [string, string])[] = [
   ["{ entity?: string; schema?: string; allowed?: string[] }", "SchemaDomainViolationDetails"],
   ["{ ownerTable: string; parentField: string; kind: \"vocab\" | \"graph\" }", "ReasonCompanionOfFrame"],
   ["{ sqlName: string; propertyKey: string }", "SqlColumnRef"],
+  // the reference interface IndexSpecColumn — shape registered so structural
+  // unification can construct the carrier (`{ name: entry }` inside the
+  // columns-member normalization ternary). Emission is NOT duplicated:
+  // the interface-conversion path owns the class; FRAME_CARRIERS never
+  // carries this name.
+  ["{ name: string; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }", "IndexSpecColumn"],
   ["{ sqlName: string; value: string | null }", "SqlLiteralPair"],
   ["{ clause: string; visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }", "ReturningClauseFrame"],
   ["{ as: string; sql: string }", "AsSqlFrame"],
@@ -253,6 +259,7 @@ export const FRAME_SHAPES: readonly (readonly [string, string])[] = [
   [COLUMN_META_SHAPE, "EntityPersistenceColumnMeta"],
   ["{ sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }", "IndexGroupColFrame"],
   ["{ cols: { sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }[]; using: IndexMethod; opclass?: string; where?: string; with?: Record<string, string | number> }", "IndexGroupFrame"],
+  ["{ sqlName: string; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }", "IndexSpecColFrame"],
   ["{ ownerTable: string; parentField: string }", "ReasonVocabularyOfFrame"],
   ["{ propertyKey: string; sqlName: string; expr: string; pgType?: string; nullable?: boolean }", "CalculatedMetaFrame"],
   ["{ column: string; interval: string; keepTable: boolean; premake?: number }", "PartitionDeclFrame"],
@@ -411,6 +418,19 @@ export function mapType(typeText: string): string | null {
       if (t.endsWith("[]") && (!t.includes(" ") || (t.startsWith("{") && t.slice(0, -2).trimEnd().endsWith("}")))) {
         const inner = mapType(t.slice(0, -2));
         if (inner !== null) return `global::System.Collections.Generic.List<${inner}>`;
+      }
+      // union-element arrays — `(string | IndexSpecColumn)[]`: C# has no union
+      // types, the element collapses to object? exactly like every union
+      // position does (the ratified collapse doctrine) — but the COLLECTION
+      // shape is never part of the collapse: iteration, .map and .length are
+      // the reference semantics the bodies use, a bare object? would lie
+      // about all three. Parenthesized unions only — bare multi-unions stay
+      // loud exactly like before.
+      if (t.endsWith("[]")) {
+        const elem = t.slice(0, -2).trim();
+        if (elem.startsWith("(") && elem.endsWith(")") && elem.includes(" | ")) {
+          return "global::System.Collections.Generic.List<object?>";
+        }
       }
       if (t.startsWith("Array<") && t.endsWith(">")) {
         const inner = mapType(t.slice(6, -1).trim());

@@ -183,6 +183,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   interfaceMembers.set("RetentionDeclFrame", ["column", "duration"]);
   interfaceMembers.set("PartitionChildOfDeclFrame", ["parentTable", "parentSchema", "refColumn", "parentRefColumn"]);
   interfaceMembers.set("IndexDeclFrame", ["name", "columns", "using", "opclass", "where", "sort", "nulls", "with", "expressions", "isUnique"]);
+  interfaceMembers.set("IndexSpecColFrame", ["sqlName", "sort", "nulls"]);
   interfaceMembers.set("ForeignKeyDeclFrame", ["column", "refSchema", "refTable", "refColumn", "onDelete", "onUpdate", "name"]);
   interfaceMembers.set("RetentionOptsFrame", ["duration"]);
   // discriminated-union flattened carriers — the subset-match direction uses

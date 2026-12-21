@@ -460,6 +460,59 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // distinction (the doctrine verified across the converted surfaces).
     if (name === "undefined") return raw(ctx.undefinedAsDefault === true ? "default" : "null");
     if (ctx.moduleConsts.has(name)) return ident(constEmissionName(name));
+    // union-collapse narrowing cast — `entry` declared `string | IndexSpecColumn`
+    // collapses to object? in the mirror world (C# has no unions). TypeScript
+    // control-flow narrowing then REFINES the type at use sites; the mirror of
+    // the refinement is the cast — the same runtime assertion TS proved
+    // statically. Bounded: declared type must be a genuine multi-member union,
+    // the narrowed use-site type a single constituent that maps cleanly, and
+    // the position a read (never an assignment target — a cast cannot be
+    // assigned to). Everything else flows through untouched.
+    {
+      const parent = (node as import("ts-morph").Identifier).getParent();
+      const isWriteTarget = parent !== undefined
+        && parent.getKind() === SyntaxKind.BinaryExpression
+        && (parent as import("ts-morph").BinaryExpression).getLeft() === node
+        && (parent as import("ts-morph").BinaryExpression).getOperatorToken().getKind() === SyntaxKind.EqualsToken;
+      if (!isWriteTarget) {
+        const sym = (node as import("ts-morph").Identifier).getSymbol();
+        const decls = sym?.getDeclarations() ?? [];
+        if (decls.length > 0) {
+          const declaredText = decls[0]!.getType().getText();
+          const declaredUnion = declaredText.includes(" | ") && !declaredText.startsWith("(");
+          // the cast matters ONLY when the union genuinely collapses to
+          // object? in the mirror world — heterogeneous constituents with
+          // different mirrors. `T | undefined` (one real constituent),
+          // string-literal unions (all constituents mirror as string) and
+          // same-mirror unions never collapse: a cast there is noise that
+          // rewrites every surface. The collapse test: strip null/undefined,
+          // map each constituent to its mirror — two or more DISTINCT
+          // mirrors means object? at the declared position.
+          const constituents = declaredText.split(" | ")
+            .map((c) => c.trim().replace(/import\("[^"]*"\)\./g, ""))
+            .filter((c) => c !== "undefined" && c !== "null");
+          const constituentMirrors = new Set(constituents.map((c) =>
+            c.startsWith('"') ? "string"
+              : c === "string" || c === "number" || c === "boolean" ? c
+              : /^[A-Z]/.test(c) ? `carrier:${c}`
+              : c));
+          const genuineCollapse = declaredUnion && constituents.length >= 2 && constituentMirrors.size >= 2;
+          if (genuineCollapse) {
+            const narrowed = (node as import("ts-morph").Identifier).getType();
+            if (!narrowed.isUnion()) {
+              const narrowedText = narrowed.getText().replace(/import\("[^"]*"\)\./g, "");
+              const constituentMatch = declaredText.split(" | ").some((c) => c.trim().replace(/import\("[^"]*"\)\./g, "") === narrowedText);
+              if (constituentMatch) {
+                const mapped = mapType(narrowedText) ?? (/^[A-Z]\w*$/.test(narrowedText) ? narrowedText : null);
+                if (mapped !== null && mapped !== "object" && mapped !== "object?") {
+                  return { kind: "cast", typeName: mapped, expr: ident(csIdent(resolveIdent(ctx, name))) } as CsExpr;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
     return ident(csIdent(resolveIdent(ctx, name)));
   }
 
@@ -779,9 +832,24 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // (never two tables): a normalized object shape that resolves to a
       // curated frame is a carrier — direct field access, never tree reads.
       const frameMapped = normalized.startsWith("{") ? mapDalMemberType(normalized, false) : null;
+      // structural unification for anonymous-frame receivers — the exact-text
+      // lookup above cannot fire when the checker prints optional fields as
+      // `T | undefined` unions (the flow-sensitive print): the same shape,
+      // textually drifted. Field-by-field comparison after normalization —
+      // the identical doctrine the object-literal unification uses.
+      // mapDalMemberType never returns null — unmatched shapes fall to
+      // object? — so the structural probe must run whenever the exact-text
+      // lookup did not resolve to a bare carrier name. The `?`-vs-undefined
+      // print drift is exactly what the field-by-field comparison
+      // normalizes away (same doctrine as the literal unification).
+      const frameExactHit = frameMapped !== null && /^[A-Z]\w*$/.test(frameMapped);
+      const unifiedFrame = !frameExactHit && normalized.startsWith("{")
+        ? unifyLiteralFrame(objNode.getType(), objNode)
+        : null;
       const isCarrier =
         (carrierMapped !== null && /^[A-Z]\w*$/.test(carrierMapped))
-        || (frameMapped !== null && /^[A-Z]\w*$/.test(frameMapped))
+        || frameExactHit
+        || unifiedFrame !== null
         || ctx.interfaceNames.has(normalized) || ctx.interfaceNames.has(simple);
       if (isCarrier) {
         // verbatim member names — D-CS5 'niente rename/DTO' applied to
@@ -1893,7 +1961,7 @@ function frameFields(shape: string) {
 /** literal-type → frame-name unification, or null. Structural exactness:
  *  no extra literal fields, every frame-required field present non-optional
  *  in the literal, field types print-identical after normalization. */
-function unifyLiteralFrame(literalType: import("ts-morph").Type, ol: import("ts-morph").ObjectLiteralExpression): string | null {
+function unifyLiteralFrame(literalType: import("ts-morph").Type, ol: import("ts-morph").Node): string | null {
   const litProps = literalType.getProperties();
   if (litProps.length === 0) return null;
   const litFields = new Map<string, { optional: boolean; typeText: string }>();
@@ -1929,6 +1997,36 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
   // level mirror — loud, a conversion decision.
   const props = ol.getProperties();
   const hasSpread = props.some((p) => p.getKind() === SyntaxKind.SpreadAssignment);
+  // structural unification, plain literal — same frame decision as the
+  // spread-conditional path below: when the checker type of the literal
+  // unifies exactly with a curated frame, the mirror is typed carrier
+  // construction. `{ name: entry }` inside a normalization ternary is the
+  // batch-12 case: TS structural typing treats it AS the carrier; the
+  // mirror constructs it. Consumption is member access by construction of
+  // the frame doctrine — never key-existence — so absence-is-null stays
+  // exact.
+  if (!hasSpread) {
+    const frameName = unifyLiteralFrame(ol.getType(), ol);
+    if (frameName !== null) {
+      const entries: [string, CsExpr][] = [];
+      let plainOk = true;
+      for (const prop of props) {
+        if (prop.getKind() === SyntaxKind.PropertyAssignment) {
+          const pa = prop as import("ts-morph").PropertyAssignment;
+          entries.push([pa.getName(), convertExpr(pa.getInitializerOrThrow(), ctx)]);
+          continue;
+        }
+        if (prop.getKind() === SyntaxKind.ShorthandPropertyAssignment) {
+          const spa = prop as import("ts-morph").ShorthandPropertyAssignment;
+          entries.push([spa.getName(), convertExpr(spa.getNameNode() as unknown as Expression, ctx)]);
+          continue;
+        }
+        plainOk = false;
+        break;
+      }
+      if (plainOk) return { kind: "objinit", typeName: frameName, entries } as CsExpr;
+    }
+  }
   if (hasSpread) {
     // structural unification first — the literal type decides, never the
     // syntax: when the checker unifies the literal with a curated frame the
