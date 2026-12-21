@@ -801,6 +801,44 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     if ((recvText === "RegExpMatchArray" || recvText === "RegExpExecArray" || recvText === "Match") && isNumberTyped(idxNode)) {
       return member({ kind: "index", obj: member(recv, "Groups"), index: idx }, "Value");
     }
+    // lookup-table indexing — Record<string, X> receivers are Dictionaries in
+    // the mirror. TS object-index is missing-key-tolerant BY CONSTRUCTION:
+    // absent keys yield undefined at runtime whatever the type system claims,
+    // and the reference ??-fallthroughs depend on it (PG_TYPE_ALIASES[k] ?? k).
+    // The strict indexer compiles but THROWS — a silent behavioral inversion,
+    // the worst kind. MapGetOrNull is the exact mirror, same doctrine as the
+    // .get conversion. The key cast: union-typed keys collapse wider than
+    // string in the mirror (the JsType codec union → object?) while the TS
+    // narrowing asserts the runtime string — the narrowing cast is declared,
+    // exactly like the tree-index idiom; plain-string keys stay verbatim.
+    {
+      // the mirror direction decides, never the bare Record shape: json-tree
+      // records (value unknown/any/object-ish) collapse to ExtJsonObject —
+      // their indexer IS the exact tree mirror and MapGetOrNull does not
+      // exist there (the MG1 ext-json regression family). Typed-value records
+      // are true dictionaries in the mirror — the missing-key-tolerant read.
+      const recordMatch = recvText.match(/^Record<string,\s*(.+?)>$/);
+      if (recordMatch) {
+        const valueText = recordMatch[1]!.trim();
+        const isTreeValue = /^(unknown|any|object|\{\})$/.test(valueText) || valueText.includes("unknown") || valueText.includes("ExtJson");
+        if (!isTreeValue) {
+          // write-position exclusion — `table[k] = v`: the indexer SET is the
+          // exact mirror (TS object-write always writes); only READS are
+          // missing-key tolerant. A method result is never assignable.
+          const parent = node.getParent();
+          const isWriteTarget = parent !== undefined
+            && parent.getKind() === SyntaxKind.BinaryExpression
+            && (parent as import("ts-morph").BinaryExpression).getLeft() === node
+            && (parent as import("ts-morph").BinaryExpression).getOperatorToken().getKind() === SyntaxKind.EqualsToken;
+          if (!isWriteTarget) {
+            const idxTypeText = idxNode.getType().getText();
+            const idxIsStringExact = idxTypeText === "string";
+            const keyExpr = idxIsStringExact ? idx : ({ kind: "cast", typeName: "string", expr: { kind: "nullforgive", operand: idx } } as CsExpr);
+            return call(member(recv, "MapGetOrNull"), [keyExpr]);
+          }
+        }
+      }
+    }
     return { kind: "index", obj: recv, index: idx };
   }
 
