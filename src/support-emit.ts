@@ -712,6 +712,15 @@ public sealed class ForeignKeyDeclFrame
     public string name = null!;
 }
 `,
+  ForeignKeyRegistrationFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ target: () => EntityClass; opts: ForeignKeyOptions }</c> — the lazy target thunk mirrors as the exact reified-constructor factory delegate (circular-dependency contract unchanged); mutable fields, object-literal population.</summary>
+public sealed class ForeignKeyRegistrationFrame
+{
+    /// <summary>Wire field target — the lazy thunk, invoked at metadata-assembly time exactly like the reference.</summary>
+    public global::System.Func<global::System.Type> target = null!;
+    /// <summary>Wire field opts.</summary>
+    public ForeignKeyOptions opts = null!;
+}
+`,
   IndexGroupColFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ sqlName: string; order: number; sort?: "asc" | "desc"; nulls?: "first" | "last" }</c> — mutable fields, object-literal population.</summary>
 public sealed class IndexGroupColFrame
 {
@@ -1599,6 +1608,7 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
   if (t === "{ column: string; refSchema: string; refTable: string; refColumn: string; onDelete: ForeignKeyAction; onUpdate: ForeignKeyAction; name: string }") return opt("ForeignKeyDeclFrame");
   if (t === "{ name: string; order: number }") return opt("UniqueMembershipFrame");
   if (t === "{ duration: string }") return opt("RetentionOptsFrame");
+  if (t === "{ target: () => EntityClass; opts: ForeignKeyOptions }") return opt("ForeignKeyRegistrationFrame");
   // Record<string, frame> recursion — the indexed-access-resolved columns
   // meta is the family head: typed dictionaries, never object? collapse.
   if (t.startsWith("Record<string, {") && t.endsWith("}>")) {

@@ -22,6 +22,7 @@ import type { Expression, Node } from "ts-morph";
 import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr } from "./csharp-emit.js";
 import { csIdent, mapType } from "./transpile.js";
+import { mapDalMemberType } from "./support-emit.js";
 // circular by design — recursive-descent mutual recursion, deferred use only
 // (neither module touches the partner's exports at initialization time).
 import { convertStatements } from "./convert-stmt.js";
@@ -696,8 +697,13 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // bare-PascalCase mappings ARE the carrier family (frame registry,
       // converted interfaces, type-alias carriers): BCL mappings are always
       // global::-qualified or lowercase keywords, never bare PascalCase.
+      // The frame oracle is the SAME registry the member-position tables use
+      // (never two tables): a normalized object shape that resolves to a
+      // curated frame is a carrier — direct field access, never tree reads.
+      const frameMapped = normalized.startsWith("{") ? mapDalMemberType(normalized, false) : null;
       const isCarrier =
         (carrierMapped !== null && /^[A-Z]\w*$/.test(carrierMapped))
+        || (frameMapped !== null && /^[A-Z]\w*$/.test(frameMapped))
         || ctx.interfaceNames.has(normalized) || ctx.interfaceNames.has(simple);
       if (isCarrier) {
         // verbatim member names — D-CS5 'niente rename/DTO' applied to
