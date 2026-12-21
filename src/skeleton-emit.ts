@@ -91,7 +91,10 @@ export function emitSkeleton(input: SkeletonInput): string {
 
   for (const [className, members] of classes) {
     out.push(`/// <summary>Generated conversion of the reference TypeScript module — see source fingerprint in the file header.</summary>\n`);
-    out.push(`public static class ${className}\n{\n`);
+    // partial — converted module classes stay extensible by hand-written shell
+    // siblings without ever touching Generated/ (DR-9): the batch-12 attribute
+    // loader registration seam lives in such a partial extension.
+    out.push(`public static partial class ${className}\n{\n`);
 
     // module constants — converted deterministic data, never engine bindings.
     let anyConst = false;
