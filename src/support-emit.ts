@@ -533,16 +533,24 @@ public static class Spread
     {
         var result = new global::System.Collections.Generic.Dictionary<string, object?>();
         if (source is null) return result;
-        if (source is global::System.Collections.Generic.IDictionary<string, object?> dict)
+        // non-generic IDictionary recognition — typed Dictionary<string, V> does
+        // NOT implement IDictionary<string, object?> (no generic variance): the
+        // generic-only check dropped typed dictionaries into the reflection path,
+        // where the Item indexer invoke explodes (parameter count mismatch).
+        // Every converted record/map carrier is a typed dictionary — the
+        // non-generic interface is the honest recognition seam.
+        if (source is global::System.Collections.IDictionary dict)
         {
-            foreach (var kv in dict) result[kv.Key] = kv.Value;
+            foreach (global::System.Collections.DictionaryEntry kv in dict) result[(string)kv.Key] = kv.Value;
             return result;
         }
         var type = source.GetType();
         foreach (var field in type.GetFields(global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.Public))
             result[field.Name] = field.GetValue(source);
         foreach (var prop in type.GetProperties(global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.Public))
-            if (prop.CanRead) result[prop.Name] = prop.GetValue(source);
+            // indexers are parameterized members — never enumerable own keys in
+            // the JS sense, and invoking them without index arguments throws.
+            if (prop.CanRead && prop.GetIndexParameters().Length == 0) result[prop.Name] = prop.GetValue(source);
         return result;
     }
 }
