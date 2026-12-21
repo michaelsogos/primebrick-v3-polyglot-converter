@@ -15,6 +15,35 @@
       "orderedSetOwner": true
     },
     {
+      "source": "src/sequence.ts",
+      "referenceRepo": "core",
+      "targetNamespace": "PrimeBrick.Core",
+      "targetFile": "src/PrimeBrick.Core/Generated/Sequence.cs",
+      "targetRepo": "core-cs",
+      "symbols": {
+        "parseSequencePattern": "SequenceMeta.ParseSequencePattern",
+        "validateSequencePartitions": "SequenceMeta.ValidateSequencePartitions",
+        "sequencePartitionKey": "SequenceMeta.SequencePartitionKey",
+        "derivePeriodKey": "SequenceMeta.DerivePeriodKey",
+        "parseReviveInterval": "SequenceMeta.ParseReviveInterval",
+        "parseReviveSpec": "SequenceMeta.ParseReviveSpec",
+        "parseGraceSpec": "SequenceMeta.ParseGraceSpec",
+        "reviveAdvanceSpec": "SequenceMeta.ReviveAdvanceSpec",
+        "reviveAddInterval": "SequenceMeta.ReviveAddInterval",
+        "reviveExpireAt": "SequenceMeta.ReviveExpireAt",
+        "derivePeriodLabel": "SequenceMeta.DerivePeriodLabel",
+        "renderSequenceValue": "SequenceMeta.RenderSequenceValue",
+        "renderSequenceRange": "SequenceMeta.RenderSequenceRange",
+        "sequencePreview": "SequenceMeta.SequencePreview",
+        "sequenceTokenCatalog": "SequenceMeta.SequenceTokenCatalog",
+        "usedSequenceTokens": "SequenceMeta.UsedSequenceTokens",
+        "removeSequenceToken": "SequenceMeta.RemoveSequenceToken"
+      },
+      "frameExclusions": [
+        "SequenceDecl"
+      ]
+    },
+    {
       "source": "src/nats/message-envelope.ts",
       "referenceRepo": "sdk",
       "targetNamespace": "PrimeBrick.Sdk",
@@ -117,7 +146,9 @@
       "targetNamespace": "PrimeBrick.Dal.Pg",
       "targetFile": "src/PrimeBrick.Dal.Pg/Generated/EntityDecorators.cs",
       "memberSemantics": "internal",
-    "frameExclusions": ["EntitySchemaMeta"],
+      "frameExclusions": [
+        "EntitySchemaMeta"
+      ],
       "targetRepo": "dal-cs",
       "symbols": {
         "syncImplicitEntityColumns": "EntityDecorators.SyncImplicitEntityColumns",
@@ -188,8 +219,8 @@
         "columnTypeWarnings": "EntityTsToPg.ColumnTypeWarnings"
       },
       "exclusions": {
-        "JsType": "value-space union (codec-name strings | class constructors) — the runtime values flow through untouched as object? in every member position exactly like the reference; typeof-discrimination converts to the System.Type test verbatim. The exhaustiveness precision loss is compile-time-only even in the reference, coverage-noted here.",
-        "JsTypeCtor": "constructor-signature intersection of the JsType union — class constructors as values are System.Type in the mirror (the EntityClass design); positions collapse to object? with the same coverage note"
+        "JsType": "value-space union (codec-name strings | class constructors) \u2014 the runtime values flow through untouched as object? in every member position exactly like the reference; typeof-discrimination converts to the System.Type test verbatim. The exhaustiveness precision loss is compile-time-only even in the reference, coverage-noted here.",
+        "JsTypeCtor": "constructor-signature intersection of the JsType union \u2014 class constructors as values are System.Type in the mirror (the EntityClass design); positions collapse to object? with the same coverage note"
       }
     },
     {
@@ -226,16 +257,16 @@
         "use time::OffsetDateTime;"
       ],
       "exclusions": {
-        "validateStrict": "semantics woven inside the extJsonParse T3 fragment — the rust direct-parse architecture restructures the reference validator as a nested fn of the parse item itself (byte-exact error positions preserved); no standalone item exists because nothing else consumes it",
-        "bigintWalk": "dropped by architecture, honestly accounted: the walk exists only to re-type the JavaScript-engine materialization — the rust direct parse types each token at scan time, so the positional flags/walk alignment mechanism has no counterpart; the typing RULES are ported verbatim inside the fragment",
-        "Scope": "scanner-state shape internal to the validateStrict port — nested inside the parse item, never a module-level type",
-        "BSLASH": "byte literal inlined at the two scan sites inside the fragment — a two-use one-character constant adds indirection without information",
-        "QUOTE": "byte literal inlined at the scan sites inside the fragment — same motivation as BSLASH",
-        "INT_TOKEN": "the reference regex is rewritten as the hand-written is_plain_integer matcher inside the fragment — no regex crate is admitted in the rust lane dependency register",
-        "NUM_LITERAL": "the reference regex is rewritten as the hand-written num_literal_valid matcher inside the fragment — same no-regex admission constraint",
-        "jsonBigInstance": "host-engine serialization binding — no json-bigint engine exists in rust; the fragment serializer writes digits directly",
-        "rawJSON": "host-engine feature detection — no JSON.rawJSON exists outside JavaScript engines",
-        "hasRawJSON": "host-engine feature detection — same as rawJSON"
+        "validateStrict": "semantics woven inside the extJsonParse T3 fragment \u2014 the rust direct-parse architecture restructures the reference validator as a nested fn of the parse item itself (byte-exact error positions preserved); no standalone item exists because nothing else consumes it",
+        "bigintWalk": "dropped by architecture, honestly accounted: the walk exists only to re-type the JavaScript-engine materialization \u2014 the rust direct parse types each token at scan time, so the positional flags/walk alignment mechanism has no counterpart; the typing RULES are ported verbatim inside the fragment",
+        "Scope": "scanner-state shape internal to the validateStrict port \u2014 nested inside the parse item, never a module-level type",
+        "BSLASH": "byte literal inlined at the two scan sites inside the fragment \u2014 a two-use one-character constant adds indirection without information",
+        "QUOTE": "byte literal inlined at the scan sites inside the fragment \u2014 same motivation as BSLASH",
+        "INT_TOKEN": "the reference regex is rewritten as the hand-written is_plain_integer matcher inside the fragment \u2014 no regex crate is admitted in the rust lane dependency register",
+        "NUM_LITERAL": "the reference regex is rewritten as the hand-written num_literal_valid matcher inside the fragment \u2014 same no-regex admission constraint",
+        "jsonBigInstance": "host-engine serialization binding \u2014 no json-bigint engine exists in rust; the fragment serializer writes digits directly",
+        "rawJSON": "host-engine feature detection \u2014 no JSON.rawJSON exists outside JavaScript engines",
+        "hasRawJSON": "host-engine feature detection \u2014 same as rawJSON"
       }
     },
     {

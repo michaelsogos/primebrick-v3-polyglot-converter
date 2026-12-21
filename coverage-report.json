@@ -52,6 +52,257 @@
       ]
     },
     {
+      "source": "src/sequence.ts",
+      "targetFile": "src/PrimeBrick.Core/Generated/Sequence.cs",
+      "symbols": [
+        {
+          "name": "dateParts",
+          "status": "unresolved",
+          "detail": "unsupported construct: field inference of 'parts: Intl.DateTimeFormatPart[]' — no annotation and no declared inference rule"
+        },
+        {
+          "name": "renderDateToken",
+          "status": "unresolved",
+          "detail": "unsupported construct: String(number) — non-string operand stringification is a conversion decision — the identity covers string operands exactly"
+        },
+        {
+          "name": "renderTimeToken",
+          "status": "converted"
+        },
+        {
+          "name": "renderCounter",
+          "status": "converted"
+        },
+        {
+          "name": "parseInstantLiteral",
+          "status": "unresolved",
+          "detail": "unsupported construct: new Date(args) — epoch/string construction is a conversion decision — zero-arg (now) only in the table"
+        },
+        {
+          "name": "wallToInstant",
+          "status": "unresolved",
+          "detail": "unsupported construct: new Date(args) — epoch/string construction is a conversion decision — zero-arg (now) only in the table"
+        },
+        {
+          "name": "isoWeekParts",
+          "status": "unresolved",
+          "detail": "unsupported construct: new Date(args) — epoch/string construction is a conversion decision — zero-arg (now) only in the table"
+        },
+        {
+          "name": "tokenCtx",
+          "status": "unresolved",
+          "detail": "unsupported construct: type annotation '{ counter: bigint; at: Date; tz?: string; partitions: Required<Partial<Record<SequenceSezToken, string>>> }' — not in the internal type table"
+        },
+        {
+          "name": "parseSequencePattern",
+          "status": "converted"
+        },
+        {
+          "name": "validateSequencePartitions",
+          "status": "converted"
+        },
+        {
+          "name": "sequencePartitionKey",
+          "status": "converted"
+        },
+        {
+          "name": "derivePeriodKey",
+          "status": "unresolved",
+          "detail": "unsupported construct: String(number) — non-string operand stringification is a conversion decision — the identity covers string operands exactly — no fragment ledger entry for structural hash 710304c86dd68f67"
+        },
+        {
+          "name": "parseReviveInterval",
+          "status": "unresolved",
+          "detail": "return type '{ count: number; unit: SequenceReviveUnit } | null' has no §6.4 mapping"
+        },
+        {
+          "name": "parseReviveSpec",
+          "status": "converted"
+        },
+        {
+          "name": "parseGraceSpec",
+          "status": "converted"
+        },
+        {
+          "name": "reviveAdvanceSpec",
+          "status": "unresolved",
+          "detail": "return type '{ count: number; unit: SequenceReviveUnit } | null' has no §6.4 mapping"
+        },
+        {
+          "name": "reviveAddInterval",
+          "status": "unresolved",
+          "detail": "unsupported construct: new Date(args) — epoch/string construction is a conversion decision — zero-arg (now) only in the table — no fragment ledger entry for structural hash 47b40b0c02c45016"
+        },
+        {
+          "name": "reviveExpireAt",
+          "status": "unresolved",
+          "detail": "unsupported construct: new Date(args) — epoch/string construction is a conversion decision — zero-arg (now) only in the table — no fragment ledger entry for structural hash 0338117a918fa1ed"
+        },
+        {
+          "name": "derivePeriodLabel",
+          "status": "unresolved",
+          "detail": "unsupported construct: new Date(args) — epoch/string construction is a conversion decision — zero-arg (now) only in the table — no fragment ledger entry for structural hash d6cd412147c0b305"
+        },
+        {
+          "name": "renderSequenceValue",
+          "status": "unresolved",
+          "detail": "parameter 'opts' type '{ tz?: string; partitions?: SequencePartitions }' has no §6.4 mapping"
+        },
+        {
+          "name": "renderSequenceRange",
+          "status": "unresolved",
+          "detail": "parameter 'opts' type '{ tz?: string; partitions?: SequencePartitions }' has no §6.4 mapping"
+        },
+        {
+          "name": "sequencePreview",
+          "status": "unresolved",
+          "detail": "parameter 'opts' type '{ tz?: string; partitions?: SequencePartitions }' has no §6.4 mapping"
+        },
+        {
+          "name": "sequenceTokenCatalog",
+          "status": "converted"
+        },
+        {
+          "name": "usedSequenceTokens",
+          "status": "converted"
+        },
+        {
+          "name": "removeSequenceToken",
+          "status": "converted"
+        },
+        {
+          "name": "SequencePattern",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "SequenceTokenContext",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "SequenceTokenSpec",
+          "status": "unresolved",
+          "detail": "port conversion loud: port interface SequenceTokenSpec carries a non-method member — outside the port idiom"
+        },
+        {
+          "name": "SequenceDecl",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "SequenceDirectiveContext",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "SequenceDateToken",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "SequenceTimeToken",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "SequenceSezToken",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "SequencePeriodKind",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "SequenceSegment",
+          "status": "converted",
+          "detail": "discriminated-union flattened carrier — case fields nullable, kind tag verbatim (behaviorally exact); compile-time case precision coverage-noted"
+        },
+        {
+          "name": "SequencePartitions",
+          "status": "unresolved",
+          "detail": "type-alias conversion loud: type alias SequencePartitions is not an object literal shape — outside the carrier idiom"
+        },
+        {
+          "name": "SequenceReviveUnit",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "ReviveSpec",
+          "status": "converted",
+          "detail": "discriminated-union flattened carrier — case fields nullable, kind tag verbatim (behaviorally exact); compile-time case precision coverage-noted"
+        },
+        {
+          "name": "SequenceDirective",
+          "status": "converted",
+          "detail": "discriminated-union flattened carrier — case fields nullable, kind tag verbatim (behaviorally exact); compile-time case precision coverage-noted"
+        },
+        {
+          "name": "DEFAULT_COUNTER_WIDTH",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "MAX_COUNTER_WIDTH",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "DATE_TOKENS",
+          "status": "unresolved",
+          "detail": "const initializer kind 'NewExpression' outside the deterministic-data table"
+        },
+        {
+          "name": "TIME_TOKENS",
+          "status": "unresolved",
+          "detail": "const initializer kind 'NewExpression' outside the deterministic-data table"
+        },
+        {
+          "name": "SEZ_TOKENS",
+          "status": "unresolved",
+          "detail": "const initializer kind 'NewExpression' outside the deterministic-data table"
+        },
+        {
+          "name": "PERIOD_ORDER",
+          "status": "unresolved",
+          "detail": "const initializer kind 'ArrayLiteralExpression' outside the deterministic-data table"
+        },
+        {
+          "name": "SEZ_JOIN",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "pad2",
+          "status": "unresolved",
+          "detail": "const initializer kind 'ArrowFunction' outside the deterministic-data table"
+        },
+        {
+          "name": "SEQUENCE_REVIVE_UNITS",
+          "status": "unresolved",
+          "detail": "const initializer kind 'ArrayLiteralExpression' outside the deterministic-data table"
+        },
+        {
+          "name": "LABEL_SHAPES",
+          "status": "unresolved",
+          "detail": "const initializer kind 'ArrayLiteralExpression' outside the deterministic-data table"
+        },
+        {
+          "name": "sequenceTokenExampleDefaults",
+          "status": "unresolved",
+          "detail": "const initializer kind 'AsExpression' outside the deterministic-data table"
+        },
+        {
+          "name": "TOKEN_EXAMPLE_DEFAULTS",
+          "status": "unresolved",
+          "detail": "const initializer kind 'Identifier' outside the deterministic-data table"
+        }
+      ]
+    },
+    {
       "source": "src/nats/message-envelope.ts",
       "targetFile": "src/PrimeBrick.Sdk/Generated/MessageEnvelope.cs",
       "symbols": [
