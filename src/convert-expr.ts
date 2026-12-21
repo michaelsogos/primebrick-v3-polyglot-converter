@@ -62,6 +62,13 @@ export interface ConversionContext {
   readonly scopes: ScopeFrame[];
   readonly renameCounters: Map<string, number>;
   /**
+   * Inside an unconstrained-generic local function body the absence literal
+   * mirrors to `default`, never `null` — null never converts to a bare type
+   * parameter (CS0403), while default(T) IS the generic absence (null for
+   * reference instantiations — the exact behavioral mirror of undefined).
+   */
+  undefinedAsDefault?: boolean | undefined;
+  /**
    * Cross-target imported symbols (§6.5) — TS symbol → qualified C# placement
    * (e.g. extJsonParse → global::PrimeBrick.Core.ExtJson.Parse). Populated from
    * the manifest: a conversion target never re-implements what another target
@@ -451,7 +458,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // ratified absence collapse (undefined≡null in the C# mirror) applies at
     // every value position. The reference never relies on the undefined/null
     // distinction (the doctrine verified across the converted surfaces).
-    if (name === "undefined") return raw("null");
+    if (name === "undefined") return raw(ctx.undefinedAsDefault === true ? "default" : "null");
     if (ctx.moduleConsts.has(name)) return ident(constEmissionName(name));
     return ident(csIdent(resolveIdent(ctx, name)));
   }
@@ -600,6 +607,20 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         const leftFolded: CsExpr = leftIsBareObject ? raw("typeof(object)") : convertExpr(leftNode, ctx);
         const rightFolded: CsExpr = rightIsBareObject ? raw("typeof(object)") : convertExpr(rightNode, ctx);
         return bin(isNeq ? "!=" : "==", leftFolded, rightFolded);
+      }
+      // undefined comparison inside an unconstrained-generic local function —
+      // `v !== undefined` can never mirror to `!= default`: operator != is
+      // not defined on bare type parameters. The null pattern IS the absence
+      // test in the mirror world (exact for reference and nullable-value
+      // instantiations — the whole realistic instantiation space of the
+      // idiom), and it compiles for every T.
+      if (ctx.undefinedAsDefault === true) {
+        const leftIsUndefined = leftNode.getKind() === SyntaxKind.Identifier && leftText === "undefined";
+        const rightIsUndefined = rightNode.getKind() === SyntaxKind.Identifier && rightText === "undefined";
+        if (leftIsUndefined || rightIsUndefined) {
+          const operand = leftIsUndefined ? rightNode : leftNode;
+          return { kind: "is", expr: convertExpr(operand, ctx), pattern: isNeq ? "not null" : "null" };
+        }
       }
     }
 

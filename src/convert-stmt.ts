@@ -17,7 +17,7 @@ import { csIdent, mapType, resolveStructuralText } from "./transpile.js";
 const exprStmt = (expr: CsExpr): CsStmt => ({ kind: "expr", expr });
 
 /** TS type node → C# type name — internal-machinery numeric narrowing applies. */
-export function typeNodeToCs(typeText: string): string {
+export function typeNodeToCs(typeText: string, typeParamsInScope: ReadonlySet<string> = new Set<string>()): string {
   // whitespace normalization FIRST — reference annotations span lines
   // (`{\n  sqlName: string;\n}`) and the table keys are single-line:
   // without collapsing, multiline annotations never match. Same rule as
@@ -45,8 +45,8 @@ export function typeNodeToCs(typeText: string): string {
   if (t === "Uint8Array | null") return "byte[]?";
   // nullable-union normalization — `X | null` over reference types converts
   // to the nullable reference; multi-unions stay loud (never silently lossy).
-  if (t.endsWith(" | null") && !t.slice(0, -7).includes(" | ")) {
-    const inner = typeNodeToCs(t.slice(0, -7).trim());
+  if (!t.startsWith("(") && t.endsWith(" | null") && !t.slice(0, -7).includes(" | ")) {
+    const inner = typeNodeToCs(t.slice(0, -7).trim(), typeParamsInScope);
     return inner.endsWith("?") ? inner : inner + "?";
   }
   // trailing ` | undefined` — the resolution-preserved nullability signal.
@@ -54,8 +54,8 @@ export function typeNodeToCs(typeText: string): string {
   // shapes (`sort?: "asc" | "desc"`) are structural noise the recursion
   // already handles; genuine top-level multi-unions throw loud inside the
   // recursion exactly like before — nothing approximates silently either way.
-  if (t.endsWith(" | undefined")) {
-    const inner = typeNodeToCs(t.slice(0, -12).trim());
+  if (!t.startsWith("(") && t.endsWith(" | undefined")) {
+    const inner = typeNodeToCs(t.slice(0, -12).trim(), typeParamsInScope);
     return inner.endsWith("?") ? inner : inner + "?";
   }
   // fabric ordered-set — insertion-ordered set semantics (the contract of
@@ -69,8 +69,8 @@ export function typeNodeToCs(typeText: string): string {
   // resolver/injection function types — the port shape.
   const fnMatch = t.match(/^\((\w+): (\w+)\) => (.+)$/);
   if (fnMatch) {
-    const pt = typeNodeToCs(fnMatch[2]!);
-    const rt = typeNodeToCs(fnMatch[3]!.trim());
+    const pt = typeNodeToCs(fnMatch[2]!, typeParamsInScope);
+    const rt = typeNodeToCs(fnMatch[3]!.trim(), typeParamsInScope);
     return `global::System.Func<${pt === "int" ? "double" : pt}, ${rt}>`;
   }
   // constructor tokens + key types — MUST precede the uppercase-verbatim
@@ -93,13 +93,13 @@ export function typeNodeToCs(typeText: string): string {
       else if (ch === "," && depth === 0) { commaAt = ci; break; }
     }
     if (commaAt > 0) {
-      const k = typeNodeToCs(innerArgs.slice(0, commaAt).trim());
-      const v = typeNodeToCs(innerArgs.slice(commaAt + 1).trim());
+      const k = typeNodeToCs(innerArgs.slice(0, commaAt).trim(), typeParamsInScope);
+      const v = typeNodeToCs(innerArgs.slice(commaAt + 1).trim(), typeParamsInScope);
       return `global::System.Collections.Generic.Dictionary<${k}, ${v}>`;
     }
   }
   if (t.startsWith("Set<") && t.endsWith(">")) {
-    const el = typeNodeToCs(t.slice(4, -1).trim());
+    const el = typeNodeToCs(t.slice(4, -1).trim(), typeParamsInScope);
     return `OrderedSet<${el}>`;
   }
   // Record<K, V> recursion — MUST precede the uppercase-verbatim rule: Record
@@ -121,8 +121,8 @@ export function typeNodeToCs(typeText: string): string {
     if (rcommaAt > 0) {
       const rawVal = recArgs.slice(rcommaAt + 1).trim();
       if (rawVal === "unknown" || rawVal === "any") return "global::PrimeBrick.Core.ExtJsonObject";
-      const rk = typeNodeToCs(recArgs.slice(0, rcommaAt).trim());
-      const rv = typeNodeToCs(rawVal);
+      const rk = typeNodeToCs(recArgs.slice(0, rcommaAt).trim(), typeParamsInScope);
+      const rv = typeNodeToCs(rawVal, typeParamsInScope);
       return `global::System.Collections.Generic.Dictionary<${rk}, ${rv}>`;
     }
   }
@@ -132,6 +132,7 @@ export function typeNodeToCs(typeText: string): string {
   // (the batch-12 census leak): verbatim emission is a type that does not
   // exist in the mirror world, so the heads fall loud and the structural
   // resolution path produces the full parametrized shape instead.
+  if (typeParamsInScope.has(t)) return t;
   if (/^[A-Z]\w+$/.test(t) && !["Record", "Map", "WeakMap", "ReadonlyMap", "Set", "ReadonlySet", "Array", "ReadonlyArray", "Promise"].includes(t)) return t;
   if (t.startsWith("Record<string,")) return "global::PrimeBrick.Core.ExtJsonObject";
   // the public table is the generalized superset — internal narrowing owns
@@ -220,6 +221,56 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
     // have no type without a target. The checker knows the arrow type in the
     // reference; when it is concrete (never generic — those are the local-
     // function family) the Func/Action-typed decl is the exact mirror.
+    // generic-arrow var-decls — `const f = <T>(…) => …`: a bare lambda can
+    // never carry per-callsite generic instantiation (the typed-var family
+    // below collapses T to object — a silent lie). C# local functions are
+    // generic and capture exactly like the arrow — the exact mirror.
+    if (init.getKind() === SyntaxKind.ArrowFunction) {
+      const arrowInit = init as import("ts-morph").ArrowFunction;
+      const typeParams = arrowInit.getTypeParameters();
+      if (typeParams.length > 0) {
+        const emittedLocal = csIdent(resolveIdent(ctx, name));
+        const tpNames = typeParams.map((tp) => tp.getName());
+        const lfParams: (readonly [string, string])[] = [];
+        for (const pp of arrowInit.getParameters()) {
+          if (pp.getNameNode().getKind() !== SyntaxKind.Identifier) {
+            throw new ConversionUnsupported("destructured parameter in generic arrow", "the local-function mirror binds simple identifier parameters only");
+          }
+          const tn = pp.getTypeNode();
+          if (!tn) {
+            throw new ConversionUnsupported(`untyped parameter '${pp.getName()}' in generic arrow`, "the local-function mirror requires the explicit annotations the reference idiom carries");
+          }
+          lfParams.push([typeNodeToCs(tn.getText(), new Set(tpNames)), csIdent(pp.getName())] as const);
+        }
+        const rtn = arrowInit.getReturnTypeNode();
+        if (!rtn) {
+          throw new ConversionUnsupported("generic arrow without return annotation", "the local-function mirror requires the explicit annotations the reference idiom carries");
+        }
+        const returnType = typeNodeToCs(rtn.getText(), new Set(tpNames));
+        const paramNames = arrowInit.getParameters().map((pp) => pp.getName());
+        pushScope(ctx, paramNames);
+        // unconstrained-generic absence — `return undefined` mirrors to
+        // `default` inside the local function body (CS0403: null never
+        // converts to a bare type parameter). Restored on every exit path:
+        // a conversion failure upstream must never leak the flag sideways.
+        const prevUad = ctx.undefinedAsDefault;
+        ctx.undefinedAsDefault = true;
+        let lfBody: readonly CsStmt[];
+        try {
+          const arrowBody = arrowInit.getBody();
+          if (arrowBody.getKind() === SyntaxKind.Block) {
+            lfBody = convertStatements((arrowBody as import("ts-morph").Block).getStatements(), ctx);
+          } else {
+            lfBody = [{ kind: "return", expr: convertExpr(arrowBody as import("ts-morph").Expression, ctx) }];
+          }
+        } finally {
+          ctx.undefinedAsDefault = prevUad;
+          popScope(ctx);
+        }
+        out.push({ kind: "localfunc", name: emittedLocal, typeParams: tpNames, params: lfParams, returnType, body: lfBody });
+        continue;
+      }
+    }
     const initIsLambda = init.getKind() === SyntaxKind.ArrowFunction || init.getKind() === SyntaxKind.FunctionExpression;
     let lambdaTypeOverride: string | null = null;
     if (initIsLambda && typeName === null) {

@@ -196,6 +196,7 @@ export type CsStmt =
   | { readonly kind: "continue" }
   | { readonly kind: "try"; readonly body: readonly CsStmt[]; readonly catchBody?: readonly CsStmt[]; readonly catchVar?: string; readonly finallyBody?: readonly CsStmt[] }
   | { readonly kind: "switch"; readonly expr: CsExpr; readonly cases: readonly SwitchCase[] }
+  | { readonly kind: "localfunc"; readonly name: string; readonly typeParams: readonly string[]; readonly params: readonly (readonly [string, string])[]; readonly returnType: string; readonly body: readonly CsStmt[] }
   | { readonly kind: "block"; readonly body: readonly CsStmt[] };
 
 /** one switch section — test null is the default clause. */
@@ -254,6 +255,14 @@ function emitStatement(s: CsStmt, opt: EmitOptions, level: number, pad: string):
       return `${pad}for (${initText}; ${s.cond ? emitExpr(s.cond) : ""}; ${incText})\n${pad}{\n${inner(s.body)}${pad}}\n`;
     }
     case "foreach": return `${pad}foreach (${s.typeName ?? "var"} ${s.name} in ${emitExpr(s.iterable)})\n${pad}{\n${inner(s.body)}${pad}}\n`;
+    case "localfunc": {
+      const tps = s.typeParams.length > 0 ? `<${s.typeParams.join(", ")}>` : "";
+      const ps = s.params.map(([t, n]) => `${t} ${n}`).join(", ");
+      return `${pad}${s.returnType} ${s.name}${tps}(${ps})
+${pad}{
+${inner(s.body)}${pad}}
+`;
+    }
     case "return": return `${pad}return${s.expr ? ` ${emitExpr(s.expr)}` : ""};\n`;
     case "throw": return `${pad}throw ${emitExpr(s.expr)};\n`;
     case "break": return `${pad}break;\n`;
