@@ -7,12 +7,42 @@ import fs from "node:fs";
 import path from "node:path";
 import { validateManifest, type ConversionManifest } from "./manifest.js";
 
+/** The conversion lanes the pipeline knows — mirrors ConversionTarget.lang. */
+export type Lang = "cs" | "rs";
+
+export type LangArg =
+  | { readonly ok: true; readonly lang: Lang }
+  | { readonly ok: false; readonly error: string };
+
+/**
+ * `--lang` CLI parsing — ONE implementation shared by generate/verify/coverage
+ * so the three commands can never drift (the same doctrine as loadManifest).
+ * No flag means "cs" — byte-identical backward compatibility. Unknown or
+ * malformed arguments are rejected fail-closed: silently ignoring a typo'd
+ * flag is how a cs verification masquerades as an rs one (RS-W00 RED proof:
+ * before this gate `--lang rs` was ignored and the cs targets verified).
+ */
+export function parseLangArg(argv: readonly string[]): LangArg {
+  const args = argv.filter((a) => a !== "--");
+  if (args.length === 0) return { ok: true, lang: "cs" };
+  if (args.length === 2 && args[0] === "--lang") {
+    if (args[1] === "cs" || args[1] === "rs") return { ok: true, lang: args[1] };
+    return { ok: false, error: `--lang must be exactly "cs" or "rs" — got "${args[1]}"` };
+  }
+  if (args.length === 1 && args[0].startsWith("--lang=")) {
+    const v = args[0].slice("--lang=".length);
+    if (v === "cs" || v === "rs") return { ok: true, lang: v };
+    return { ok: false, error: `--lang must be exactly "cs" or "rs" — got "${v}"` };
+  }
+  return { ok: false, error: `unrecognized arguments: ${args.join(" ")} — the only accepted flag is --lang cs|rs` };
+}
+
 export type ManifestLoad =
   | { readonly state: "loaded"; readonly manifest: ConversionManifest }
   | { readonly state: "no-targets" }
   | { readonly state: "invalid"; readonly errors: readonly string[] };
 
-export function loadManifest(root: string): ManifestLoad {
+export function loadManifest(root: string, lang: Lang = "cs"): ManifestLoad {
   const file = path.join(root, "conversion-manifest.json");
   if (!fs.existsSync(file)) return { state: "no-targets" };
   let parsed: unknown;
@@ -23,8 +53,12 @@ export function loadManifest(root: string): ManifestLoad {
   }
   const v = validateManifest(parsed);
   if (!v.ok) return { state: "invalid", errors: v.errors };
-  if (v.manifest.targets.length === 0) return { state: "no-targets" };
-  return { state: "loaded", manifest: v.manifest };
+  // Lane filtering — absent target.lang means "cs" (backward compatibility,
+  // ratified in the manifest schema). A lane with zero declared targets is
+  // exactly the fail-closed condition: never an empty success.
+  const laneTargets = v.manifest.targets.filter((t) => (t.lang ?? "cs") === lang);
+  if (laneTargets.length === 0) return { state: "no-targets" };
+  return { state: "loaded", manifest: { ...v.manifest, targets: laneTargets } };
 }
 
 /** The exact fail-closed contract phrase — §10.3 exit spec quotes it verbatim. */

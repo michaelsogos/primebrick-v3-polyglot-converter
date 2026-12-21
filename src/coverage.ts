@@ -6,11 +6,26 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { loadManifest, NO_TARGETS_MESSAGE } from "./shared.js";
+import { loadManifest, NO_TARGETS_MESSAGE, parseLangArg } from "./shared.js";
 import { generateAll, PIPELINE_VERSION } from "./generate-core.js";
 
 const root = process.cwd();
-const load = loadManifest(root);
+const langArg = parseLangArg(process.argv.slice(2));
+if (!langArg.ok) {
+  console.error(`coverage: FAIL-CLOSED — ${langArg.error}`);
+  process.exit(1);
+}
+const lang = langArg.lang;
+const load = loadManifest(root, lang);
+
+// The emission pipeline is cs-only today — the rs emitter is RS-W02 scope
+// (arch-polyglot-rust-microservices.md §10.4). If rs targets are ever declared
+// before it exists, running the cs emitter on them would be a silent wrong
+// output — the only unacceptable outcome. Fail closed first.
+if (lang !== "cs" && load.state === "loaded") {
+  console.error(`coverage: FAIL-CLOSED — lang '${lang}' emission is not implemented yet (RS-W02 scope) — refusing to run the cs emitter on ${lang} targets`);
+  process.exit(1);
+}
 
 if (load.state === "no-targets") {
   console.error(`coverage: FAIL-CLOSED — ${NO_TARGETS_MESSAGE}`);

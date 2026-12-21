@@ -1,0 +1,127 @@
+/**
+ * Lane-filter internal tests (RS-W00) — the `--lang` gate plumbing only.
+ * The contract under test: a lane selects exactly its own targets, a lane
+ * without targets fails closed, malformed flags are rejected — never ignored
+ * (the RS-W00 RED proof: before this gate `--lang rs` was silently ignored
+ * and the cs targets verified, a verification masquerade).
+ */
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { validateManifest } from "../src/manifest.js";
+import { loadManifest, parseLangArg } from "../src/shared.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const csTarget = {
+  source: "src/ext-json.ts",
+  referenceRepo: "core",
+  targetNamespace: "PrimeBrick.Core",
+  targetFile: "src/PrimeBrick.Core/Generated/ExtJson.cs",
+  targetRepo: "core-cs",
+};
+const rsTarget = {
+  lang: "rs",
+  source: "src/ext-json.ts",
+  referenceRepo: "core",
+  targetNamespace: "primebrick_core",
+  targetFile: "src/generated/ext_json.rs",
+  targetRepo: "core-rs",
+};
+
+const withManifest = (targets: unknown[], fn: (root: string) => void) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lang-filter-"));
+  fs.writeFileSync(path.join(root, "conversion-manifest.json"), JSON.stringify({ schemaVersion: 1, targets }));
+  try {
+    fn(root);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+};
+
+describe("parseLangArg — the CLI gate", () => {
+  test("no arguments means cs — byte-identical backward compatibility", () => {
+    const r = parseLangArg([]);
+    assert.deepEqual(r, { ok: true, lang: "cs" });
+  });
+
+  test("--lang cs and --lang rs parse in both spellings", () => {
+    assert.deepEqual(parseLangArg(["--lang", "cs"]), { ok: true, lang: "cs" });
+    assert.deepEqual(parseLangArg(["--lang", "rs"]), { ok: true, lang: "rs" });
+    assert.deepEqual(parseLangArg(["--lang=rs"]), { ok: true, lang: "rs" });
+    assert.deepEqual(parseLangArg(["--lang=cs"]), { ok: true, lang: "cs" });
+  });
+
+  test("an unknown language value is rejected fail-closed", () => {
+    const r = parseLangArg(["--lang", "python"]);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.ok(r.error.includes('"cs" or "rs"'));
+  });
+
+  test("unknown flags are rejected — never silently ignored", () => {
+    const r = parseLangArg(["--lanes", "rs"]);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.ok(r.error.includes("unrecognized arguments"));
+  });
+
+  test("extra positional arguments are rejected", () => {
+    const r = parseLangArg(["--lang", "rs", "extra"]);
+    assert.equal(r.ok, false);
+  });
+});
+
+describe("manifest validation — the lang field", () => {
+  test("accepts targets without lang (backward-compatible cs default)", () => {
+    assert.equal(validateManifest({ schemaVersion: 1, targets: [csTarget] }).ok, true);
+  });
+
+  test("accepts lang cs and lang rs explicitly", () => {
+    assert.equal(validateManifest({ schemaVersion: 1, targets: [{ ...csTarget, lang: "cs" }] }).ok, true);
+    assert.equal(validateManifest({ schemaVersion: 1, targets: [rsTarget] }).ok, true);
+  });
+
+  test("rejects unknown lang values — exactness, never tolerance", () => {
+    const v = validateManifest({ schemaVersion: 1, targets: [{ ...csTarget, lang: "python" }] });
+    assert.equal(v.ok, false);
+    if (!v.ok) assert.ok(v.errors.join().includes("targets[0].lang"));
+  });
+});
+
+describe("loadManifest — lane filtering", () => {
+  test("cs lane selects cs-declared and langless targets, never rs ones", () => {
+    withManifest([csTarget, rsTarget], (root) => {
+      const load = loadManifest(root, "cs");
+      assert.equal(load.state, "loaded");
+      if (load.state === "loaded") {
+        assert.equal(load.manifest.targets.length, 1);
+        assert.equal(load.manifest.targets[0].targetRepo, "core-cs");
+      }
+    });
+  });
+
+  test("rs lane selects only rs-declared targets", () => {
+    withManifest([csTarget, rsTarget], (root) => {
+      const load = loadManifest(root, "rs");
+      assert.equal(load.state, "loaded");
+      if (load.state === "loaded") {
+        assert.equal(load.manifest.targets.length, 1);
+        assert.equal(load.manifest.targets[0].targetRepo, "core-rs");
+      }
+    });
+  });
+
+  test("a lane with zero declared targets fails closed as no-targets", () => {
+    withManifest([csTarget], (root) => {
+      assert.equal(loadManifest(root, "rs").state, "no-targets");
+    });
+  });
+
+  test("the current committed manifest has zero rs targets — the RS-W00 contract", () => {
+    // process.cwd() is the converter repo when tests run through `bun test`
+    // from the repo root — the only supported invocation.
+    const load = loadManifest(process.cwd(), "rs");
+    assert.equal(load.state, "no-targets");
+    const csLoad = loadManifest(process.cwd(), "cs");
+    assert.equal(csLoad.state, "loaded");
+  });
+});
