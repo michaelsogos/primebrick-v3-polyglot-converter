@@ -1000,6 +1000,12 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       if (methodName === "values" && isMapRecv) {
         return member(convertExpr(recvNode, ctx), "Values");
       }
+      if (methodName === "entries" && isMapRecv) {
+        // the dictionary itself IS the pair sequence in the mirror — foreach
+        // and the destructured-lambda machinery consume KeyValuePair directly;
+        // the entries() call is identity theater over the receiver.
+        return convertExpr(recvNode, ctx);
+      }
       if (methodName === "add" || methodName === "push") {
         return call(member(convertExpr(recvNode, ctx), "Add"), args.map((a) => convertExpr(a, ctx)));
       }
@@ -1716,7 +1722,36 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
   // empty literal — the empty tree object: object literals in converted
   // modules are wire shapes by default (the interface keyset match above
   // wins when applicable). Ledgered conversion decision.
-  if (entries.length === 0) return { kind: "extobjinit", entries };
+  if (entries.length === 0) {
+    // empty literal direction — the json-tree object is the DEFAULT mirror
+    // even with zero entries (the object-literal doctrine: trees by default,
+    // carriers/typed-collections by proven shape). The one exception that
+    // must agree with its mirror-world surroundings: the direct initializer
+    // of a variable declaration whose EXPLICIT ANNOTATION resolves to the
+    // typed dictionary (the batch-12 `const columns:
+    // EntityPersistenceMeta["columns"] = {}` census root) — downstream the
+    // local converts as a typed registry, and the construction must match.
+    // Contextual types alone are the wrong oracle: tree-domain expressions
+    // carry Record annotations in the TS world while their mirror is the
+    // tree (the MessageEnvelope headers ?? {} regression, sdk-cs MG1).
+    const parent = ol.getParent();
+    if (parent && parent.getKind() === SyntaxKind.VariableDeclaration) {
+      const anno = (parent as import("ts-morph").VariableDeclaration).getTypeNode();
+      if (anno) {
+        const annoText = normalizeTypeShape(anno.getText());
+        // indexed-access annotations resolve through the structural
+        // machinery — the checker expands the reference to the full shape.
+        const resolved = mapType(annoText) ?? (() => {
+          const t = (parent as import("ts-morph").VariableDeclaration).getType().getText();
+          return mapType(normalizeTypeShape(t));
+        })();
+        if (resolved !== null && resolved.startsWith("global::System.Collections.Generic.Dictionary<")) {
+          return { kind: "new", typeName: resolved, args: [] };
+        }
+      }
+    }
+    return { kind: "extobjinit", entries };
+  }
 
   // generic-carrier construction fill — type args evaporate to object? per
   // the doctrine on the context field: runtime-erased in both languages, and
