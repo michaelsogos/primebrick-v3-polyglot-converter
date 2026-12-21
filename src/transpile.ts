@@ -26,6 +26,12 @@ export interface ModuleAnalysis {
   readonly imports: readonly ImportInfo[];
   /** exported object-shaped type aliases — public carrier conversion input. */
   readonly typeAliases: readonly TypeAliasDeclaration[];
+  /** non-exported object-shaped type aliases — the internal registration-model
+   *  shapes (ColumnRegistration/ClassEntityMeta family). Never part of the
+   *  coverage surface (zero exported presence); emitted scan-driven when
+   *  converted code references them — the interface-helper idiom extended
+   *  to type aliases (CS-W03 batch-12). */
+  readonly internalTypeAliases: readonly TypeAliasDeclaration[];
   readonly enums: readonly import("ts-morph").EnumDeclaration[];
 }
 
@@ -53,6 +59,12 @@ export interface ModuleConst {
   readonly literalText?: string | undefined;
   /** verbatim literal value for string consts — deterministic data emission. */
   readonly stringLiteralText?: string | undefined;
+  /** lookup-table entries for deterministic-data object literals — extracted
+   *  structurally at analysis time: string-literal keys, values either string
+   *  literals or arrays of string literals, homogeneous per table. Absent
+   *  when ANY entry breaks the shape — the table stays loud, never parsed
+   *  out of raw text. */
+  readonly lookupEntries?: readonly (readonly [string, string | readonly string[]])[] | undefined;
 }
 
 export interface ImportInfo {
@@ -60,6 +72,43 @@ export interface ImportInfo {
   readonly isExternalLibrary: boolean;
   /** Named import symbols — the cross-target resolution input (§6.5). */
   readonly namedImports: readonly string[];
+}
+
+/** structural extraction of deterministic-data lookup tables — object
+ *  literals whose every entry is a string-literal key with either a string
+ *  literal or an array of string literals as value. Returns undefined when
+ *  any entry steps outside the shape: the table never converts from raw
+ *  text, and a non-table object literal stays loud exactly like before. */
+function extractLookupEntries(init: import("ts-morph").Expression | undefined): readonly (readonly [string, string | readonly string[]])[] | undefined {
+  if (!init || init.getKind() !== SyntaxKind.ObjectLiteralExpression) return undefined;
+  const entries: (readonly [string, string | readonly string[]])[] = [];
+  let homogeneous: "string" | "array" | null = null;
+  for (const prop of (init as import("ts-morph").ObjectLiteralExpression).getProperties()) {
+    if (prop.getKind() !== SyntaxKind.PropertyAssignment) return undefined;
+    const pa = prop as import("ts-morph").PropertyAssignment;
+    const nameNode = pa.getNameNode();
+    let key: string;
+    if (nameNode.getKind() === SyntaxKind.StringLiteral) key = (nameNode as import("ts-morph").StringLiteral).getLiteralValue();
+    else if (nameNode.getKind() === SyntaxKind.Identifier) key = nameNode.getText();
+    else return undefined;
+    const valueNode = pa.getInitializer();
+    if (!valueNode) return undefined;
+    if (valueNode.getKind() === SyntaxKind.StringLiteral) {
+      if (homogeneous === "array") return undefined;
+      homogeneous = "string";
+      entries.push([key, (valueNode as import("ts-morph").StringLiteral).getLiteralValue()] as const);
+    } else if (valueNode.getKind() === SyntaxKind.ArrayLiteralExpression) {
+      if (homogeneous === "string") return undefined;
+      homogeneous = "array";
+      const items: string[] = [];
+      for (const el of (valueNode as import("ts-morph").ArrayLiteralExpression).getElements()) {
+        if (el.getKind() !== SyntaxKind.StringLiteral) return undefined;
+        items.push((el as import("ts-morph").StringLiteral).getLiteralValue());
+      }
+      entries.push([key, items] as const);
+    } else return undefined;
+  }
+  return entries.length > 0 ? entries : undefined;
 }
 
 export function analyzeModule(sf: SourceFile): ModuleAnalysis {
@@ -84,10 +133,12 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
   }
   for (const iface of sf.getInterfaces()) interfaces.push(iface);
   for (const en of sf.getEnums()) { if (en.isExported()) enums.push(en); }
+  const internalTypeAliases: TypeAliasDeclaration[] = [];
   for (const ta of sf.getTypeAliases()) {
     // object-shaped exported aliases convert as carriers; anything else is
     // never silently dropped — the coverage gate measures them unresolved.
     if (ta.isExported()) typeAliases.push(ta);
+    else if (ta.getTypeNode()?.getKind() === SyntaxKind.TypeLiteral) internalTypeAliases.push(ta);
   }
   for (const cls of sf.getClasses()) classes.push(cls);
   for (const vs of sf.getVariableStatements()) {
@@ -113,10 +164,11 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
         literalText: init?.getKind() === SyntaxKind.NumericLiteral ? initText : undefined,
         stringLiteralText: init?.getKind() === SyntaxKind.StringLiteral
           ? (init as import("ts-morph").StringLiteral).getLiteralValue() : undefined,
+        lookupEntries: extractLookupEntries(init),
       });
     }
   }
-  return { exportedFunctions, internalFunctions, interfaces, classes, moduleConsts, imports, typeAliases, enums };
+  return { exportedFunctions, internalFunctions, interfaces, classes, moduleConsts, imports, typeAliases, internalTypeAliases, enums };
 }
 
 // ── naming — deterministic, never improvised per call site ──────────────────
@@ -164,8 +216,74 @@ export function constName(name: string): string {
  * The table grows deliberately surface-by-surface; every entry is a ratified
  * §6.4 row or a T2 idiom declared in this file.
  */
+/** anonymous frames — the curated registry, single machine-readable table.
+ *  Shape keys are normalized: whitespace-collapsed, `| undefined` noise
+ *  stripped (megaframe keys), trailing semicolon before brace stripped.
+ *  mapType consumes the exact-text lookup; the structural unification
+ *  machinery (convert-expr) parses the same shapes into field lists —
+ *  never a second registry. */
+export const FRAME_SHAPES: readonly (readonly [string, string])[] = [
+  ["{ tableSchema?: string; tableName?: string }", "EntitySchemaMeta"],
+  ["{ entity?: string; schema?: string; allowed?: string[] }", "SchemaDomainViolationDetails"],
+  ["{ ownerTable: string; parentField: string; kind: \"vocab\" | \"graph\" }", "ReasonCompanionOfFrame"],
+  ["{ sqlName: string; propertyKey: string }", "SqlColumnRef"],
+  // the reference interface IndexSpecColumn — shape registered so structural
+  // unification can construct the carrier (`{ name: entry }` inside the
+  // columns-member normalization ternary). Emission is NOT duplicated:
+  // the interface-conversion path owns the class; FRAME_CARRIERS never
+  // carries this name.
+  ["{ name: string; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }", "IndexSpecColumn"],
+  ["{ sqlName: string; value: string | null }", "SqlLiteralPair"],
+  ["{ clause: string; visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }", "ReturningClauseFrame"],
+  ["{ as: string; sql: string }", "AsSqlFrame"],
+  ["{ castRightTo?: string; castLeftTo?: string; rightExpr?: string }", "JoinOptionsFrame"],
+  ["{ castRightTo?: string; castLeftTo?: string; rightExpr?: string; alias?: string; display?: { as: string; sql: string }; projections?: { as: string; sql: string }[] }", "JoinOptionsInputFrame"],
+  ["{ visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }", "ReturningRowFrame"],
+  ["{ expectedVersion: bigint; remainingPayload: Record<string, unknown> }", "VersionExtractionFrame"],
+  ["{ dir: SequenceDirective | null; idxs: number[] }", "SeqGroupFrame"],
+  ["{ partition_key: string; in_use: bigint; max_value: bigint | null }", "SeqPartitionFrame"],
+  ["{ from_uuid: string; to_uuid: string; name: string }", "RevivedLinkFrame"],
+  ["{ sqlName: string; literalSql: string }", "EqualityLiteralFrame"],
+  ["{ sqlName: string; ref: string }", "KeyRefFrame"],
+  ["{ name: string; sql: string; keyRefs: { sqlName: string; ref: string }[] }", "ConflictPredicateFrame"],
+  ["{ name: string; sql: string; keys: string[] }", "BulkConflictPredicateFrame"],
+  ["{ tableName?: string }", "TableNameOverrideFrame"],
+  ["{ timeoutMs?: number }", "TimeoutOverrideFrame"],
+  ["{ page?: number; page_size?: number; search?: string }", "AuditActorPageFrame"],
+  ["{ actor: string }", "ActorFrame"],
+  ["{ uuid: string }", "UuidFrame"],
+  ["{ sequence_uuid: string; period_key: string; partition_key: string; count: number; step: bigint; start: bigint; actor: string }", "SeqAllocateSpec"],
+  ["{ seq: { uuid: string }; next: bigint; sez?: string | null; sez2?: string | null; sez3?: string | null; at?: Date; actor: string }", "SeqSetSpec"],
+  ["{ seq: { uuid: string }; table?: string; column?: string; sez?: string | null; sez2?: string | null; sez3?: string | null; at?: Date }", "SeqAnalyzeSpec"],
+  ["{ actor: string; now?: Date; only_uuid?: string }", "SeqReviveSpec"],
+  ["{ uuid: string; version: bigint; every?: string | null; grace?: string | null; expire_at: Date | null; switch_at: Date | null; bumpVersion: boolean; actor: string }", "SeqAxesUpdateSpec"],
+  ["{ restartIdentity?: boolean; cascade?: boolean }", "TruncateOptionsFrame"],
+  ["{ first: bigint; last: bigint }", "SeqAllocationFrame"],
+  ["{ counter_uuid: string; period_key: string; partition_key: string; counter: bigint }", "SeqCounterRowFrame"],
+  ["{ revived: Array<{ from_uuid: string; to_uuid: string; name: string }>; switched: string[] }", "SeqReviveResultFrame"],
+  ["{ items: { value: string; label: string; group: number }[]; total: bigint }", "AuditActorListFrame"],
+  ["{ value: string; label: string; group: number }", "AuditActorItemFrame"],
+  ["{ table: string; column: string; in_use: bigint; max_value: bigint | null; suggested_start: bigint; next_proposed: string | null; next_in_use: boolean; conflicts_above: bigint | null; partitions: { partition_key: string; in_use: bigint; max_value: bigint | null }[]; ambiguous: string[] }", "SeqAnalysisFrame"],
+  [COLUMN_META_SHAPE, "EntityPersistenceColumnMeta"],
+  ["{ sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }", "IndexGroupColFrame"],
+  ["{ cols: { sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }[]; using: IndexMethod; opclass?: string; where?: string; with?: Record<string, string | number> }", "IndexGroupFrame"],
+  ["{ sqlName: string; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }", "IndexSpecColFrame"],
+  ["{ ownerTable: string; parentField: string }", "ReasonVocabularyOfFrame"],
+  ["{ propertyKey: string; sqlName: string; expr: string; pgType?: string; nullable?: boolean }", "CalculatedMetaFrame"],
+  ["{ column: string; interval: string; keepTable: boolean; premake?: number }", "PartitionDeclFrame"],
+  ["{ column: string; duration: string }", "RetentionDeclFrame"],
+  ["{ parentTable: string; parentSchema: string; refColumn: string; parentRefColumn: string }", "PartitionChildOfDeclFrame"],
+  ["{ name: string; columns: string[]; using: IndexMethod; opclass?: string; where?: string; sort?: (\"asc\" | \"desc\")[]; nulls?: (\"first\" | \"last\")[]; with?: Record<string, string | number>; expressions?: string[]; isUnique?: boolean }", "IndexDeclFrame"],
+  ["{ column: string; refSchema: string; refTable: string; refColumn: string; onDelete: ForeignKeyAction; onUpdate: ForeignKeyAction; name: string }", "ForeignKeyDeclFrame"],
+  ["{ name: string; order: number }", "UniqueMembershipFrame"],
+  ["{ duration: string }", "RetentionOptsFrame"],
+];
+const FRAME_MAP: ReadonlyMap<string, string> = new Map(FRAME_SHAPES);
+
 export function mapType(typeText: string): string | null {
   const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
+  const frameHitEarly = FRAME_MAP.get(t);
+  if (frameHitEarly !== undefined) return frameHitEarly;
   switch (t) {
     case "string": return "string";
     case "boolean": return "bool";
@@ -194,55 +312,8 @@ export function mapType(typeText: string): string | null {
     case "Promise<void>": case "Promise<never>": return "global::System.Threading.Tasks.Task";
     case "Map<string, string>": return "global::System.Collections.Generic.Dictionary<string, string>";
     // anonymous frames — curated registry, deterministic-named carriers.
-    case "{ tableSchema?: string; tableName?: string }": return "EntitySchemaMeta";
-    case "{ entity?: string; schema?: string; allowed?: string[] }": return "SchemaDomainViolationDetails";
-    case "{ ownerTable: string; parentField: string; kind: \"vocab\" | \"graph\" }": return "ReasonCompanionOfFrame";
     // repository module frames — internal write-path machinery shapes
     // (curated, one carrier per shape, ledgered conversion decisions).
-    case "{ sqlName: string; propertyKey: string }": return "SqlColumnRef";
-    case "{ sqlName: string; value: string | null }": return "SqlLiteralPair";
-    case "{ clause: string; visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }": return "ReturningClauseFrame";
-    case "{ as: string; sql: string }": return "AsSqlFrame";
-    case "{ castRightTo?: string; castLeftTo?: string; rightExpr?: string }": return "JoinOptionsFrame";
-    case "{ castRightTo?: string; castLeftTo?: string; rightExpr?: string; alias?: string; display?: { as: string; sql: string }; projections?: { as: string; sql: string }[] }": return "JoinOptionsInputFrame";
-    case "{ visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }": return "ReturningRowFrame";
-    case "{ expectedVersion: bigint; remainingPayload: Record<string, unknown> }": return "VersionExtractionFrame";
-    case "{ dir: SequenceDirective | null; idxs: number[] }": return "SeqGroupFrame";
-    case "{ partition_key: string; in_use: bigint; max_value: bigint | null }": return "SeqPartitionFrame";
-    case "{ from_uuid: string; to_uuid: string; name: string }": return "RevivedLinkFrame";
-    case "{ sqlName: string; literalSql: string }": return "EqualityLiteralFrame";
-    case "{ sqlName: string; ref: string }": return "KeyRefFrame";
-    case "{ name: string; sql: string; keyRefs: { sqlName: string; ref: string }[] }": return "ConflictPredicateFrame";
-    case "{ name: string; sql: string; keys: string[] }": return "BulkConflictPredicateFrame";
-    case "{ tableName?: string }": return "TableNameOverrideFrame";
-    case "{ timeoutMs?: number }": return "TimeoutOverrideFrame";
-    case "{ page?: number; page_size?: number; search?: string }": return "AuditActorPageFrame";
-    case "{ actor: string }": return "ActorFrame";
-    case "{ uuid: string }": return "UuidFrame";
-    case "{ sequence_uuid: string; period_key: string; partition_key: string; count: number; step: bigint; start: bigint; actor: string }": return "SeqAllocateSpec";
-    case "{ seq: { uuid: string }; next: bigint; sez?: string | null; sez2?: string | null; sez3?: string | null; at?: Date; actor: string }": return "SeqSetSpec";
-    case "{ seq: { uuid: string }; table?: string; column?: string; sez?: string | null; sez2?: string | null; sez3?: string | null; at?: Date }": return "SeqAnalyzeSpec";
-    case "{ actor: string; now?: Date; only_uuid?: string }": return "SeqReviveSpec";
-    case "{ uuid: string; version: bigint; every?: string | null; grace?: string | null; expire_at: Date | null; switch_at: Date | null; bumpVersion: boolean; actor: string }": return "SeqAxesUpdateSpec";
-    case "{ restartIdentity?: boolean; cascade?: boolean }": return "TruncateOptionsFrame";
-    case "{ first: bigint; last: bigint }": return "SeqAllocationFrame";
-    case "{ counter_uuid: string; period_key: string; partition_key: string; counter: bigint }": return "SeqCounterRowFrame";
-    case "{ revived: Array<{ from_uuid: string; to_uuid: string; name: string }>; switched: string[] }": return "SeqReviveResultFrame";
-    case "{ items: { value: string; label: string; group: number }[]; total: bigint }": return "AuditActorListFrame";
-    case "{ value: string; label: string; group: number }": return "AuditActorItemFrame";
-    case "{ table: string; column: string; in_use: bigint; max_value: bigint | null; suggested_start: bigint; next_proposed: string | null; next_in_use: boolean; conflicts_above: bigint | null; partitions: { partition_key: string; in_use: bigint; max_value: bigint | null }[]; ambiguous: string[] }": return "SeqAnalysisFrame";
-    case COLUMN_META_SHAPE: return "EntityPersistenceColumnMeta";
-    case "{ sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }": return "IndexGroupColFrame";
-    case "{ cols: { sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }[]; using: IndexMethod; opclass?: string; where?: string; with?: Record<string, string | number> }": return "IndexGroupFrame";
-    case "{ ownerTable: string; parentField: string }": return "ReasonVocabularyOfFrame";
-    case "{ propertyKey: string; sqlName: string; expr: string; pgType?: string; nullable?: boolean }": return "CalculatedMetaFrame";
-    case "{ column: string; interval: string; keepTable: boolean; premake?: number }": return "PartitionDeclFrame";
-    case "{ column: string; duration: string }": return "RetentionDeclFrame";
-    case "{ parentTable: string; parentSchema: string; refColumn: string; parentRefColumn: string }": return "PartitionChildOfDeclFrame";
-    case "{ name: string; columns: string[]; using: IndexMethod; opclass?: string; where?: string; sort?: (\"asc\" | \"desc\")[]; nulls?: (\"first\" | \"last\")[]; with?: Record<string, string | number>; expressions?: string[]; isUnique?: boolean }": return "IndexDeclFrame";
-    case "{ column: string; refSchema: string; refTable: string; refColumn: string; onDelete: ForeignKeyAction; onUpdate: ForeignKeyAction; name: string }": return "ForeignKeyDeclFrame";
-    case "{ name: string; order: number }": return "UniqueMembershipFrame";
-    case "{ duration: string }": return "RetentionOptsFrame";
     default:
       // nullable-union — `X | null` over reference types: the nullable
       // reference. multi-unions stay loud, never silently lossy. Function
@@ -258,7 +329,8 @@ export function mapType(typeText: string): string | null {
       // string-literal union aliases + string enums — type positions are
       // string; literals/const-members at use sites convert verbatim (D-W5).
       // BEFORE the uppercase-verbatim rule: these names are uppercase-led too.
-      if (t === "WithDeletedRecords" || t === "OnConflictMode" || t === "VectorDistanceOp" || t === "AuditAction" || t === "SqlOperator" || t === "SqlSortDirection" || t === "SqlJoinType" || t === "SqlExpressionOperand") return "string";
+      if (t === "WithDeletedRecords" || t === "OnConflictMode" || t === "VectorDistanceOp" || t === "AuditAction" || t === "SqlOperator" || t === "SqlSortDirection" || t === "SqlJoinType" || t === "SqlExpressionOperand" || t === "IndexMethod" || t === "ForeignKeyAction" || t === "ColumnDefault" || t === "PgColumnType" || t === "AuditableFieldType" || t === "DeletableFieldType" || t === "CloneFieldType" || t === "SynchronizableFieldType") return "string";
+      if (t === "JsType") return "object";
       if (t === "EntityClass") return "global::System.Type"; // constructor token — the reified class mirror (decorator-metadata reflection seam)
       // key-type + collection mirrors — MUST precede the uppercase-verbatim
       // rule: PropertyKey/Map/Set are uppercase-led too and verbatim emission
@@ -283,15 +355,55 @@ export function mapType(typeText: string): string | null {
         const el = mapType(t.slice(4, -1).trim()) ?? "object?";
         return `OrderedSet<${el}>`;
       }
-      // converted-interface types — the public wire-shape class carries the same name.
-      if (/^[A-Z]\w+$/.test(t)) return t;
+      // Record<K, V> recursion — the batch-12 indexed-access family
+      // (EntityPersistenceMeta["columns"] → Record<string, {meta shape}>):
+      // verbatim re-emission is a type that does not exist in the mirror
+      // world. Depth-aware top-level comma; unknown/any values keep the
+      // ExtJsonObject json-tree collapse (the indexer machinery is
+      // load-bearing in the bodies).
+      if (t.startsWith("Record<") && t.endsWith(">")) {
+        const recArgs = t.slice("Record<".length, -1);
+        let rdepth = 0; let rcommaAt = -1;
+        for (let ci = 0; ci < recArgs.length; ci++) {
+          const ch = recArgs[ci];
+          if (ch === "<") rdepth++;
+          else if (ch === ">") rdepth--;
+          else if (ch === "," && rdepth === 0) { rcommaAt = ci; break; }
+        }
+        if (rcommaAt > 0) {
+          const rawVal = recArgs.slice(rcommaAt + 1).trim();
+          if (rawVal === "unknown" || rawVal === "any") return "global::PrimeBrick.Core.ExtJsonObject";
+          const rk = mapType(recArgs.slice(0, rcommaAt).trim()) ?? "object?";
+          const rv = mapType(rawVal) ?? "object?";
+          return `global::System.Collections.Generic.Dictionary<${rk}, ${rv}>`;
+        }
+      }
+      // converted-interface types — the public wire-shape class carries the
+      // same name. TypeScript generic container heads are never
+      // verbatim-convertible (the batch-12 bare-Record census leak) — they
+      // fall loud so resolution paths produce the parametrized shape.
+      if (/^[A-Z]\w+$/.test(t) && !["Record", "Map", "WeakMap", "ReadonlyMap", "Set", "ReadonlySet", "Array", "ReadonlyArray", "Promise"].includes(t)) return t;
       // keyof positions — a key name is a string at runtime; the constraint
       // is compile-time-only even in the reference (behaviorally lossless).
       if (/^keyof \w+ & string$/.test(t)) return "string";
+      // NonNullable<X> — the utility type is pure type theater: the mirror
+      // is the inner type with nullability stripped. MUST precede the
+      // carrier-generic branch: NonNullable is uppercase-led too, and
+      // verbatim re-emission is a type that does not exist in the mirror
+      // world (the batch-12 census leak).
+      if (t.startsWith("NonNullable<") && t.endsWith(">")) {
+        const nnInner = mapType(t.slice("NonNullable<".length, -1).trim());
+        if (nnInner !== null) return nnInner.replace(/\?$/, "");
+      }
       // generic applications on converted carrier names — verbatim name,
       // arguments recursive. Bounded: single uppercase-led identifier head.
+      // TypeScript UTILITY-type heads (NonNullable/Partial/Required/Pick/
+      // Omit/Readonly) are EXCLUDED — they are type-level computation, never
+      // runtime carriers; verbatim emission is a silent lie, the resolution
+      // paths (structural print) produce the evaluated shape instead.
       const carrierGapp = t.match(/^([A-Z]\w*)<(.+)>$/);
-      if (carrierGapp && !t.startsWith("Array<") && !t.startsWith("Record<") && !t.startsWith("Promise<") && !t.startsWith("ReadonlyArray<") && !t.startsWith("Map<") && !t.startsWith("Set<")) {
+      if (carrierGapp && !t.startsWith("Array<") && !t.startsWith("Record<") && !t.startsWith("Promise<") && !t.startsWith("ReadonlyArray<") && !t.startsWith("Map<") && !t.startsWith("Set<")
+        && !["NonNullable", "Partial", "Required", "Pick", "Omit", "Readonly"].includes(carrierGapp[1]!)) {
         const head = carrierGapp[1];
         const args = (carrierGapp[2] ?? "").split(",").map((a) => {
           const inner = a.trim();
@@ -314,6 +426,19 @@ export function mapType(typeText: string): string | null {
       if (t.endsWith("[]") && (!t.includes(" ") || (t.startsWith("{") && t.slice(0, -2).trimEnd().endsWith("}")))) {
         const inner = mapType(t.slice(0, -2));
         if (inner !== null) return `global::System.Collections.Generic.List<${inner}>`;
+      }
+      // union-element arrays — `(string | IndexSpecColumn)[]`: C# has no union
+      // types, the element collapses to object? exactly like every union
+      // position does (the ratified collapse doctrine) — but the COLLECTION
+      // shape is never part of the collapse: iteration, .map and .length are
+      // the reference semantics the bodies use, a bare object? would lie
+      // about all three. Parenthesized unions only — bare multi-unions stay
+      // loud exactly like before.
+      if (t.endsWith("[]")) {
+        const elem = t.slice(0, -2).trim();
+        if (elem.startsWith("(") && elem.endsWith(")") && elem.includes(" | ")) {
+          return "global::System.Collections.Generic.List<object?>";
+        }
       }
       if (t.startsWith("Array<") && t.endsWith(">")) {
         const inner = mapType(t.slice(6, -1).trim());
@@ -358,6 +483,13 @@ export function resolveStructuralText(typeNode: import("ts-morph").TypeNode): st
     const t = typeNode.getType();
     const printed = t.getText(undefined, ts.TypeFormatFlags.NoTruncation);
     if (!printed || printed === "unknown" || printed === "any") return null;
+    // top-level nullability is SIGNAL, never noise: `X | undefined` as the
+    // OUTERMOST union (the trailing token — inside-brace undefined belongs
+    // to optional members and stays stripped) is the absence contract of the
+    // declaration — dropping it non-nullifies the mirror type and unassigned
+    // locals lose their exact `= null` initialization (the batch-12 CS0165
+    // census family). Detected before normalization, re-appended after.
+    const topLevelUndefined = /(?:\}|\]|\w) \| undefined$/.test(printed.trimEnd());
     // checker-print normalization — ` | undefined` noise on optional members,
     // whitespace collapse, trailing-semicolon-before-brace strip. Mirrors the
     // mapType normalization exactly so registry keys match either origin.
@@ -367,7 +499,8 @@ export function resolveStructuralText(typeNode: import("ts-morph").TypeNode): st
       .replace(/\s+/g, " ")
       .replace(/;\s*\}/g, " }")
       .trim();
-    return norm.length > 0 ? norm : null;
+    if (norm.length === 0) return null;
+    return topLevelUndefined ? `${norm} | undefined` : norm;
   } catch {
     return null;
   }

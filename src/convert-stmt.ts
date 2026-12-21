@@ -17,7 +17,7 @@ import { csIdent, mapType, resolveStructuralText } from "./transpile.js";
 const exprStmt = (expr: CsExpr): CsStmt => ({ kind: "expr", expr });
 
 /** TS type node → C# type name — internal-machinery numeric narrowing applies. */
-export function typeNodeToCs(typeText: string): string {
+export function typeNodeToCs(typeText: string, typeParamsInScope: ReadonlySet<string> = new Set<string>()): string {
   // whitespace normalization FIRST — reference annotations span lines
   // (`{\n  sqlName: string;\n}`) and the table keys are single-line:
   // without collapsing, multiline annotations never match. Same rule as
@@ -45,8 +45,17 @@ export function typeNodeToCs(typeText: string): string {
   if (t === "Uint8Array | null") return "byte[]?";
   // nullable-union normalization — `X | null` over reference types converts
   // to the nullable reference; multi-unions stay loud (never silently lossy).
-  if (t.endsWith(" | null") && !t.slice(0, -7).includes(" | ")) {
-    const inner = typeNodeToCs(t.slice(0, -7).trim());
+  if (!t.startsWith("(") && t.endsWith(" | null") && !t.slice(0, -7).includes(" | ")) {
+    const inner = typeNodeToCs(t.slice(0, -7).trim(), typeParamsInScope);
+    return inner.endsWith("?") ? inner : inner + "?";
+  }
+  // trailing ` | undefined` — the resolution-preserved nullability signal.
+  // No inner-union guard here by construction: ` | ` sequences INSIDE frame
+  // shapes (`sort?: "asc" | "desc"`) are structural noise the recursion
+  // already handles; genuine top-level multi-unions throw loud inside the
+  // recursion exactly like before — nothing approximates silently either way.
+  if (!t.startsWith("(") && t.endsWith(" | undefined")) {
+    const inner = typeNodeToCs(t.slice(0, -12).trim(), typeParamsInScope);
     return inner.endsWith("?") ? inner : inner + "?";
   }
   // fabric ordered-set — insertion-ordered set semantics (the contract of
@@ -60,8 +69,8 @@ export function typeNodeToCs(typeText: string): string {
   // resolver/injection function types — the port shape.
   const fnMatch = t.match(/^\((\w+): (\w+)\) => (.+)$/);
   if (fnMatch) {
-    const pt = typeNodeToCs(fnMatch[2]!);
-    const rt = typeNodeToCs(fnMatch[3]!.trim());
+    const pt = typeNodeToCs(fnMatch[2]!, typeParamsInScope);
+    const rt = typeNodeToCs(fnMatch[3]!.trim(), typeParamsInScope);
     return `global::System.Func<${pt === "int" ? "double" : pt}, ${rt}>`;
   }
   // constructor tokens + key types — MUST precede the uppercase-verbatim
@@ -84,17 +93,47 @@ export function typeNodeToCs(typeText: string): string {
       else if (ch === "," && depth === 0) { commaAt = ci; break; }
     }
     if (commaAt > 0) {
-      const k = typeNodeToCs(innerArgs.slice(0, commaAt).trim());
-      const v = typeNodeToCs(innerArgs.slice(commaAt + 1).trim());
+      const k = typeNodeToCs(innerArgs.slice(0, commaAt).trim(), typeParamsInScope);
+      const v = typeNodeToCs(innerArgs.slice(commaAt + 1).trim(), typeParamsInScope);
       return `global::System.Collections.Generic.Dictionary<${k}, ${v}>`;
     }
   }
   if (t.startsWith("Set<") && t.endsWith(">")) {
-    const el = typeNodeToCs(t.slice(4, -1).trim());
+    const el = typeNodeToCs(t.slice(4, -1).trim(), typeParamsInScope);
     return `OrderedSet<${el}>`;
   }
-  // converted interfaces — the class carries the same name.
-  if (/^[A-Z]\w+$/.test(t)) return t;
+  // Record<K, V> recursion — MUST precede the uppercase-verbatim rule: Record
+  // is an uppercase-led generic head too, and verbatim re-emission is a type
+  // that does not exist in the mirror world (the batch-12 census leak —
+  // EntityPersistenceMeta["columns"] resolving to Record<string, {meta shape}>).
+  // Depth-aware top-level comma — nested generic arguments carry commas of
+  // their own. unknown/any values keep the ExtJsonObject json-tree collapse —
+  // the indexer/GetOrNull machinery the bodies use is load-bearing there.
+  if (t.startsWith("Record<") && t.endsWith(">")) {
+    const recArgs = t.slice("Record<".length, -1);
+    let rdepth = 0; let rcommaAt = -1;
+    for (let ci = 0; ci < recArgs.length; ci++) {
+      const ch = recArgs[ci];
+      if (ch === "<") rdepth++;
+      else if (ch === ">") rdepth--;
+      else if (ch === "," && rdepth === 0) { rcommaAt = ci; break; }
+    }
+    if (rcommaAt > 0) {
+      const rawVal = recArgs.slice(rcommaAt + 1).trim();
+      if (rawVal === "unknown" || rawVal === "any") return "global::PrimeBrick.Core.ExtJsonObject";
+      const rk = typeNodeToCs(recArgs.slice(0, rcommaAt).trim(), typeParamsInScope);
+      const rv = typeNodeToCs(rawVal, typeParamsInScope);
+      return `global::System.Collections.Generic.Dictionary<${rk}, ${rv}>`;
+    }
+  }
+  // converted interfaces — the class carries the same name. TypeScript
+  // generic container heads are NEVER verbatim-convertible — bare `Record`
+  // is what the checker prints for an indexed-access it cannot project
+  // (the batch-12 census leak): verbatim emission is a type that does not
+  // exist in the mirror world, so the heads fall loud and the structural
+  // resolution path produces the full parametrized shape instead.
+  if (typeParamsInScope.has(t)) return t;
+  if (/^[A-Z]\w+$/.test(t) && !["Record", "Map", "WeakMap", "ReadonlyMap", "Set", "ReadonlySet", "Array", "ReadonlyArray", "Promise"].includes(t)) return t;
   if (t.startsWith("Record<string,")) return "global::PrimeBrick.Core.ExtJsonObject";
   // the public table is the generalized superset — internal narrowing owns
   // the entries above (number→int et al.); everything else delegates before
@@ -170,8 +209,75 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
     const typeName = declType(decl);
     if (!init) {
       if (typeName === null) throw new ConversionUnsupported(`uninitialized untyped decl '${name}'`, "cannot infer target type");
-      out.push({ kind: "decl", typeName, name, init: null });
+      // TS uninitialized annotated decls are the annotated type's ABSENCE
+      // value immediately — `let x: T | undefined` IS undefined from the
+      // declaration on. C# locals are unassigned instead (CS0165 at use):
+      // the exact mirror initializes nullable declarations to null.
+      const nullableInit = typeName.endsWith("?") ? ({ kind: "raw", text: "null" } as CsExpr) : null;
+      out.push({ kind: "decl", typeName, name, init: nullableInit });
       continue;
+    }
+    // bare-lambda vars — `var f = (a, b) => …` never compiles: C# lambdas
+    // have no type without a target. The checker knows the arrow type in the
+    // reference; when it is concrete (never generic — those are the local-
+    // function family) the Func/Action-typed decl is the exact mirror.
+    // generic-arrow var-decls — `const f = <T>(…) => …`: a bare lambda can
+    // never carry per-callsite generic instantiation (the typed-var family
+    // below collapses T to object — a silent lie). C# local functions are
+    // generic and capture exactly like the arrow — the exact mirror.
+    if (init.getKind() === SyntaxKind.ArrowFunction) {
+      const arrowInit = init as import("ts-morph").ArrowFunction;
+      const typeParams = arrowInit.getTypeParameters();
+      if (typeParams.length > 0) {
+        const emittedLocal = csIdent(resolveIdent(ctx, name));
+        const tpNames = typeParams.map((tp) => tp.getName());
+        const lfParams: (readonly [string, string])[] = [];
+        for (const pp of arrowInit.getParameters()) {
+          if (pp.getNameNode().getKind() !== SyntaxKind.Identifier) {
+            throw new ConversionUnsupported("destructured parameter in generic arrow", "the local-function mirror binds simple identifier parameters only");
+          }
+          const tn = pp.getTypeNode();
+          if (!tn) {
+            throw new ConversionUnsupported(`untyped parameter '${pp.getName()}' in generic arrow`, "the local-function mirror requires the explicit annotations the reference idiom carries");
+          }
+          lfParams.push([typeNodeToCs(tn.getText(), new Set(tpNames)), csIdent(pp.getName())] as const);
+        }
+        const rtn = arrowInit.getReturnTypeNode();
+        if (!rtn) {
+          throw new ConversionUnsupported("generic arrow without return annotation", "the local-function mirror requires the explicit annotations the reference idiom carries");
+        }
+        const returnType = typeNodeToCs(rtn.getText(), new Set(tpNames));
+        const paramNames = arrowInit.getParameters().map((pp) => pp.getName());
+        pushScope(ctx, paramNames);
+        // unconstrained-generic absence — `return undefined` mirrors to
+        // `default` inside the local function body (CS0403: null never
+        // converts to a bare type parameter). Restored on every exit path:
+        // a conversion failure upstream must never leak the flag sideways.
+        const prevUad = ctx.undefinedAsDefault;
+        ctx.undefinedAsDefault = true;
+        let lfBody: readonly CsStmt[];
+        try {
+          const arrowBody = arrowInit.getBody();
+          if (arrowBody.getKind() === SyntaxKind.Block) {
+            lfBody = convertStatements((arrowBody as import("ts-morph").Block).getStatements(), ctx);
+          } else {
+            lfBody = [{ kind: "return", expr: convertExpr(arrowBody as import("ts-morph").Expression, ctx) }];
+          }
+        } finally {
+          ctx.undefinedAsDefault = prevUad;
+          popScope(ctx);
+        }
+        out.push({ kind: "localfunc", name: emittedLocal, typeParams: tpNames, params: lfParams, returnType, body: lfBody });
+        continue;
+      }
+    }
+    const initIsLambda = init.getKind() === SyntaxKind.ArrowFunction || init.getKind() === SyntaxKind.FunctionExpression;
+    let lambdaTypeOverride: string | null = null;
+    if (initIsLambda && typeName === null) {
+      const arrowText = decl.getType().getText();
+      if (!arrowText.startsWith("<")) {
+        lambdaTypeOverride = arrowTypeTextToCsDelegate(arrowText);
+      }
     }
     const csInit = convertExpr(init, ctx);
     // alpha-renamed when the declaration space demanded it — decl and usage
@@ -179,12 +285,88 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
     const emittedName = csIdent(resolveIdent(ctx, name));
     // empty collection literals need the annotated target type — var + []
     // cannot infer. With annotation present the typed decl carries it.
-    out.push({ kind: "decl", typeName: typeName ?? "var", name: emittedName, init: csInit });
+    // Spread-only/mixed collection literals share the need: the C#12
+    // collection expression is target-typed by construction and `var`
+    // provides no target (CS9176 — the batch-12 census family). The checker
+    // knows the array element type at the literal site; the typed decl is
+    // the exact same semantics with a name the compiler can use.
+    let effType = typeName ?? lambdaTypeOverride ?? "var";
+    if (typeName === null && lambdaTypeOverride === null && csInit.kind === "listinit") {
+      const initTypeText = init.getType().getText();
+      const arrElem = /^(?:ReadonlyArray<(.+)>|(.+)\[\])$/.exec(initTypeText);
+      const elemText = arrElem ? (arrElem[1] ?? arrElem[2] ?? "").trim() : "";
+      const mapped = elemText
+        ? (mapType(elemText) ?? (/^[A-Z]\w*$/.test(elemText) ? elemText : null))
+        : null;
+      if (mapped) effType = `global::System.Collections.Generic.List<${mapped}>`;
+    }
+    out.push({ kind: "decl", typeName: effType, name: emittedName, init: csInit });
   }
   return out;
 }
 
+/** checker arrow-type text → C# delegate type — the bare-lambda var family.
+ * `(a: string, b: number) => string` → `Func<string, int, string>`; void
+ * returns → Action. Params map through the one type table; anything
+ * unmapped is loud-null (the caller keeps `var` — compile-gate feedback). */
+export function arrowTypeTextToCsDelegate(typeText: string): string | null {
+  const m = typeText.match(/^\((.*)\)\s*=>\s*(.+)$/);
+  if (!m) return null;
+  const paramsText = m[1]!.trim();
+  const retText = m[2]!.trim();
+  const paramTypes: string[] = [];
+  if (paramsText.length > 0) {
+    // depth-aware top-level comma — object-literal param types carry commas.
+    let depth = 0; let start = 0; const parts: string[] = [];
+    for (let i = 0; i < paramsText.length; i++) {
+      const ch = paramsText[i]!;
+      if (ch === "{" || ch === "<" || ch === "(") depth++;
+      else if (ch === "}" || ch === ">" || ch === ")") depth--;
+      else if (ch === "," && depth === 0) { parts.push(paramsText.slice(start, i)); start = i + 1; }
+    }
+    parts.push(paramsText.slice(start));
+    for (const part of parts) {
+      const pm = part.trim().match(/^\w+\??\s*:\s*(.+)$/);
+      if (!pm) return null;
+      let cs: string;
+      try {
+        cs = typeNodeToCs(pm[1]!.trim().replace(/\s*\| undefined$/, ""));
+      } catch {
+        return null;
+      }
+      if (!cs) return null;
+      paramTypes.push(cs);
+    }
+  }
+  let retCs: string;
+  const retClean = retText.replace(/\s*\| undefined$/, "");
+  try {
+    retCs = retText === "void" ? "void" : typeNodeToCs(retClean);
+  } catch {
+    return null;
+  }
+  if (retCs === "void") {
+    return paramTypes.length === 0 ? "global::System.Action" : `global::System.Action<${paramTypes.join(", ")}>`;
+  }
+  const all = [...paramTypes, retCs];
+  return `global::System.Func<${all.join(", ")}>`;
+}
+
 /** single-statement bodies normalize to one-element lists; blocks flatten. */
+/** switch-clause terminal validation — the no-fallthrough boundedness:
+ *  empty clauses fall through legally in BOTH languages; non-empty ones
+ *  must end in a terminal statement. Anything else is TS fallthrough
+ *  semantics — loud, never re-plumbed silently. */
+function assertTerminalSwitchBody(body: readonly CsStmt[], label: string): void {
+  if (body.length === 0) return; // empty clause — legal shared fallthrough
+  const last = body[body.length - 1]!;
+  if (last.kind === "return" || last.kind === "throw" || last.kind === "break" || last.kind === "continue") return;
+  throw new ConversionUnsupported(
+    `switch ${label}-clause without terminal statement`,
+    "TS case fallthrough is control-flow semantics with no C# mirror — the bounded conversion covers terminal clauses only, never re-plumbed flow",
+  );
+}
+
 function convertBody(node: Node, ctx: ConversionContext): readonly CsStmt[] {
   if (node.getKind() === SyntaxKind.Block) {
     return convertStatements((node as import("ts-morph").Block).getStatements(), ctx);
@@ -459,6 +641,32 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
       ...(catchVar !== undefined ? { catchVar } : {}),
       ...(finallyBlock ? { finallyBody: convertStatements(finallyBlock.getStatements(), ctx) } : {}),
     }];
+  }
+
+  // switch — bounded to the no-fallthrough shape: every clause body must
+  // end with a terminal statement (return/throw/break/continue). TS case
+  // fallthrough is control-flow semantics C# forbids by construction, so a
+  // fallthrough clause is loud — never silently re-plumbed. `break` inside
+  // the clause is the exact same statement in both languages.
+  if (kind === SyntaxKind.SwitchStatement) {
+    const sw = node as import("ts-morph").SwitchStatement;
+    const expr = convertExpr(sw.getExpression(), ctx);
+    const cases: import("./csharp-emit.js").SwitchCase[] = [];
+    for (const clause of sw.getCaseBlock().getClauses()) {
+      if (clause.getKind() === SyntaxKind.CaseClause) {
+        const cc = clause as import("ts-morph").CaseClause;
+        const test = convertExpr(cc.getExpression(), ctx);
+        const body = convertStatements(cc.getStatements(), ctx);
+        assertTerminalSwitchBody(body, "case");
+        cases.push({ test, body });
+      } else {
+        const dc = clause as import("ts-morph").DefaultClause;
+        const body = convertStatements(dc.getStatements(), ctx);
+        assertTerminalSwitchBody(body, "default");
+        cases.push({ test: null, body });
+      }
+    }
+    return [{ kind: "switch", expr, cases }];
   }
 
   if (kind === SyntaxKind.Block) {

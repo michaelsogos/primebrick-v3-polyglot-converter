@@ -91,7 +91,10 @@ export function emitSkeleton(input: SkeletonInput): string {
 
   for (const [className, members] of classes) {
     out.push(`/// <summary>Generated conversion of the reference TypeScript module — see source fingerprint in the file header.</summary>\n`);
-    out.push(`public static class ${className}\n{\n`);
+    // partial — converted module classes stay extensible by hand-written shell
+    // siblings without ever touching Generated/ (DR-9): the batch-12 attribute
+    // loader registration seam lives in such a partial extension.
+    out.push(`public static partial class ${className}\n{\n`);
 
     // module constants — converted deterministic data, never engine bindings.
     let anyConst = false;
@@ -122,6 +125,23 @@ export function emitSkeleton(input: SkeletonInput): string {
         if (c.initializerKind !== "NullKeyword") continue; // coverage counts it loud
         const stateType = c.typeText ? typeNodeToCs(c.typeText) : "object?";
         out.push(`    private static ${stateType} ${constName(c.name)};\n`);
+        anyConst = true;
+      } else if (c.lookupEntries !== undefined) {
+        // deterministic-data lookup tables — object literals with string
+        // keys and string/string-array values (the pg-type pin/alias/allow
+        // tables): the exact mirror is a static readonly Dictionary with
+        // indexer initializer entries. Extraction is structural at analysis
+        // time — anything outside the shape never reaches this branch.
+        const esc = (v: string) => v.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+        const isArrayTable = c.lookupEntries.some(([, v]) => Array.isArray(v));
+        const valType = isArrayTable ? "string[]" : "string";
+        const entries = c.lookupEntries.map(([k, v]) => {
+          const valueText = Array.isArray(v)
+            ? `new string[] { ${v.map((item) => `"${esc(item)}"`).join(", ")} }`
+            : `"${esc(v as string)}"`;
+          return `["${esc(k)}"] = ${valueText}`;
+        });
+        out.push(`    private static readonly global::System.Collections.Generic.Dictionary<string, ${valType}> ${constName(c.name)} = new global::System.Collections.Generic.Dictionary<string, ${valType}> { ${entries.join(", ")} };\n`);
         anyConst = true;
       } else if (c.initializerKind === "NewExpression" && (c.initializerText ?? "").startsWith("new Set(")) {
         // deterministic-data set of string literals — ordered-set emission:

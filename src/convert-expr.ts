@@ -21,10 +21,11 @@
 import type { Expression, Node } from "ts-morph";
 import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr } from "./csharp-emit.js";
-import { csIdent, mapType } from "./transpile.js";
+import { csIdent, mapType, FRAME_SHAPES } from "./transpile.js";
+import { mapDalMemberType } from "./support-emit.js";
 // circular by design — recursive-descent mutual recursion, deferred use only
 // (neither module touches the partner's exports at initialization time).
-import { convertStatements } from "./convert-stmt.js";
+import { convertStatements, typeNodeToCs } from "./convert-stmt.js";
 
 export class ConversionUnsupported extends Error {
   readonly construct: string;
@@ -60,6 +61,13 @@ export interface ConversionContext {
    */
   readonly scopes: ScopeFrame[];
   readonly renameCounters: Map<string, number>;
+  /**
+   * Inside an unconstrained-generic local function body the absence literal
+   * mirrors to `default`, never `null` — null never converts to a bare type
+   * parameter (CS0403), while default(T) IS the generic absence (null for
+   * reference instantiations — the exact behavioral mirror of undefined).
+   */
+  undefinedAsDefault?: boolean | undefined;
   /**
    * Cross-target imported symbols (§6.5) — TS symbol → qualified C# placement
    * (e.g. extJsonParse → global::PrimeBrick.Core.ExtJson.Parse). Populated from
@@ -140,11 +148,23 @@ function typeText(node: Node): string {
 }
 
 function isStringTyped(node: Node): boolean {
-  const f = node.getType().getFlags();
+  const t = node.getType();
+  const f = t.getFlags();
   // template-literal types (`${string}-${string}`) ARE strings — the is-a
   // relationship is exact in the TS type system (StringMapping/TemplateLiteral
   // flags). uuid-shaped receivers must reach the string idiom table.
-  return (f & (ts.TypeFlags.String | ts.TypeFlags.StringLiteral | ts.TypeFlags.TemplateLiteral)) !== 0 || typeText(node) === "string";
+  if ((f & (ts.TypeFlags.String | ts.TypeFlags.StringLiteral | ts.TypeFlags.TemplateLiteral)) !== 0 || typeText(node) === "string") return true;
+  // optional-chain receivers — `string | undefined`: the undefined member is
+  // the nullability marker the ?. chain absorbs; every non-null continuation
+  // IS a string, exactly like the array-typed look-through.
+  if (t.isUnion()) {
+    const nonNull = t.getUnionTypes().filter((u) => (u.getFlags() & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) === 0);
+    if (nonNull.length === 1) {
+      const uf = nonNull[0]!.getFlags();
+      if ((uf & (ts.TypeFlags.String | ts.TypeFlags.StringLiteral)) !== 0) return true;
+    }
+  }
+  return false;
 }
 
 function isNumberTyped(node: Node): boolean {
@@ -155,7 +175,18 @@ function isNumberTyped(node: Node): boolean {
 
 function isArrayTyped(node: Node): boolean {
   const t = node.getType();
-  return t.isArray() || t.isTuple() || typeText(node).endsWith("[]");
+  if (t.isArray() || t.isTuple() || typeText(node).endsWith("[]")) return true;
+  // nullable arrays — `X[] | undefined` flow types: the undefined member is
+  // the nullability marker, never the element shape; the array test looks
+  // through it exactly like the member-position nullable stripping.
+  if (t.isUnion()) {
+    const nonNull = t.getUnionTypes().filter((u) => (u.getFlags() & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) === 0);
+    if (nonNull.length === 1) {
+      const only = nonNull[0]!;
+      if (only.isArray() || only.isTuple() || only.getText().endsWith("[]")) return true;
+    }
+  }
+  return false;
 }
 
 /** string-index-signature object (Record<string, …>) — the tree-object shape. */
@@ -177,6 +208,17 @@ function isStringIndexAccess(node: Node): boolean {
 /** reference-shaped truthiness — nullable unions and object types test
  * null-absence in TS semantics (undefined collapses into the same absence,
  * exactly like the GetOrNull doctrine). */
+/** entries-pair truthiness — tuple-shaped operands (`[K, V] | undefined`)
+ * mirror as KeyValuePair in C#, a VALUE type: absence is the default pair,
+ * never null. The honest absence test is the null Key (reference-typed keys
+ * in every entity map — string collapsing of PropertyKey). Detects the tuple
+ * shape through the undefined-union noise. */
+function isPairTupleShaped(node: Node): boolean {
+  const t = node.getType();
+  const texts = t.isUnion() ? t.getUnionTypes().map((u) => u.getText()) : [t.getText()];
+  return texts.some((x) => /^\[.+,.+\]$/.test(x));
+}
+
 function isReferenceShaped(node: Node): boolean {
   const t = node.getType();
   const text = t.getText();
@@ -190,29 +232,96 @@ export function coerceBoolean(expr: Node, cs: CsExpr): CsExpr {
   if (isNumberTyped(expr)) return bin("!=", cs, raw("0"));
   const flags = expr.getType().getFlags();
   if ((flags & ts.TypeFlags.Boolean) !== 0 || (flags & ts.TypeFlags.BooleanLiteral) !== 0) return cs;
+  // nullable-boolean truthiness — `boolean | undefined` members (the carrier
+  // optional flags family): TS false is falsy exactly like undefined, so the
+  // mirror is `is true` — the reference-shaped `is not null` would count
+  // false as truthy, a silent behavioral lie (the batch-12 Where-predicate
+  // census family CS8619).
+  if (expr.getType().isUnion() && expr.getType().getUnionTypes().every((t) => {
+    const f = t.getFlags();
+    return (f & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral | ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !== 0;
+  }) && expr.getType().getUnionTypes().some((t) => (t.getFlags() & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !== 0)) {
+    return { kind: "is", expr: cs, pattern: "true" };
+  }
   if (isReferenceShaped(expr)) return { kind: "is", expr: cs, pattern: "not null" };
   // union types containing boolean literals (narrowed flags elements etc.)
   if (expr.getType().isUnion() && expr.getType().getUnionTypes().every((t) => (t.getFlags() & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral)) !== 0)) return cs;
   throw new ConversionUnsupported(`truthiness coercion of ${typeText(expr)}`, "only number/boolean truthiness is a declared idiom");
 }
 
-function convertStringMethod(recv: CsExpr, name: string, args: readonly Expression[], ctx: ConversionContext): CsExpr {
+
+/** scan-predicate coercion — see the nullable-boolean truthiness doctrine in
+ * coerceBoolean: TS scan predicates return unknown by lib design (truthiness
+ * is the semantics); the mirror coerces nullable-boolean bodies exactly. */
+function coerceScanPredicate(argNode: Expression, converted: CsExpr): CsExpr {
+  if (argNode.getKind() !== SyntaxKind.ArrowFunction || converted.kind !== "lambda") return converted;
+  const arrow = argNode as import("ts-morph").ArrowFunction;
+  const body = arrow.getBody();
+  if (body.getKind() === SyntaxKind.Block) return converted;
+  const bodyType = (body as Expression).getType();
+  if (!bodyType.isUnion()) return converted;
+  const nullableBool = bodyType.getUnionTypes().every((t) => {
+    const f = t.getFlags();
+    return (f & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral | ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !== 0;
+  });
+  if (!nullableBool) return converted;
+  const lam = converted as { kind: "lambda"; body?: CsExpr; parameters: string[] };
+  if (!lam.body) return converted;
+  return { ...lam, body: coerceBoolean(body as Expression, lam.body) } as CsExpr;
+}
+
+function convertStringMethod(recv: CsExpr, name: string, args: readonly Expression[], ctx: ConversionContext, qdot = false): CsExpr {
+  // optional-chain receivers — `a?.trim() ?? fallback`: the null-absorption
+  // IS the reference semantics (the chain yields undefined, the ?? operand
+  // falls through); the mirror is the conditional member access, never the
+  // bare one (a bare member would explode on null — a semantic inversion).
+  const qmember = (obj: CsExpr, n: string): CsExpr => qdot ? ({ kind: "condmember", obj, name: n } as CsExpr) : member(obj, n);
   switch (name) {
     case "slice": {
       const cargs = args.map((a) => convertExpr(a, ctx));
       // JS slice is start/end-indexed; .NET Substring is start/length —
       // the conversion emits the length arithmetic inline, never a drift.
-      if (cargs.length === 2) return call(member(recv, "Substring"), [cargs[0]!, bin("-", cargs[1]!, cargs[0]!)]);
-      if (cargs.length === 1) return call(member(recv, "Substring"), cargs);
-      return call(member(recv, "Substring"), []);
+      if (cargs.length === 2) return call(qmember(recv, "Substring"), [cargs[0]!, bin("-", cargs[1]!, cargs[0]!)]);
+      if (cargs.length === 1) return call(qmember(recv, "Substring"), cargs);
+      return call(qmember(recv, "Substring"), []);
+    }
+    case "startsWith": {
+      const cargs = args.map((a) => convertExpr(a, ctx));
+      return call(qmember(recv, "StartsWith"), cargs);
+    }
+    case "endsWith": {
+      const cargs = args.map((a) => convertExpr(a, ctx));
+      return call(qmember(recv, "EndsWith"), cargs);
     }
     case "indexOf": {
       const cargs = args.map((a, idx) => convertStringArg(a, idx === 0, ctx));
-      return call(member(recv, "IndexOf"), cargs);
+      return call(qmember(recv, "IndexOf"), cargs);
     }
     case "includes": {
-      const cargs = args.map((a) => convertExpr(a, ctx));
-      return call(member(recv, "Contains"), cargs);
+      // string-index argument — `"delims".includes(t[j])`: the 1-char string
+      // membership test IS char membership; the .NET Contains(char) overload
+      // is the exact mirror (raw char index, never the Substring mirror).
+      const cargs = args.map((a) => {
+        if (a.getKind() === SyntaxKind.ElementAccessExpression
+          && isStringTyped((a as import("ts-morph").ElementAccessExpression).getExpression())
+          && isNumberTyped((a as import("ts-morph").ElementAccessExpression).getArgumentExpressionOrThrow())) {
+          const ea = a as import("ts-morph").ElementAccessExpression;
+          return { kind: "index", obj: convertExpr(ea.getExpression(), ctx), index: convertExpr(ea.getArgumentExpressionOrThrow(), ctx) } as CsExpr;
+        }
+        return convertExpr(a, ctx);
+      });
+      return call(qmember(recv, "Contains"), cargs);
+    }
+    case "trim": {
+      return call(qmember(recv, "Trim"), []);
+    }
+    case "toLowerCase": {
+      // JS case folding is locale-independent by construction — the exact
+      // mirror is the invariant family, never the culture-sensitive instance.
+      return call(qmember(recv, "ToLowerInvariant"), []);
+    }
+    case "toUpperCase": {
+      return call(qmember(recv, "ToUpperInvariant"), []);
     }
     case "charCodeAt": {
       // JS charCodeAt is the UTF-16 code unit — C# char index cast is exactly that.
@@ -349,8 +458,72 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // ratified absence collapse (undefined≡null in the C# mirror) applies at
     // every value position. The reference never relies on the undefined/null
     // distinction (the doctrine verified across the converted surfaces).
-    if (name === "undefined") return raw("null");
+    if (name === "undefined") return raw(ctx.undefinedAsDefault === true ? "default" : "null");
     if (ctx.moduleConsts.has(name)) return ident(constEmissionName(name));
+    // union-collapse narrowing cast — `entry` declared `string | IndexSpecColumn`
+    // collapses to object? in the mirror world (C# has no unions). TypeScript
+    // control-flow narrowing then REFINES the type at use sites; the mirror of
+    // the refinement is the cast — the same runtime assertion TS proved
+    // statically. Bounded: declared type must be a genuine multi-member union,
+    // the narrowed use-site type a single constituent that maps cleanly, and
+    // the position a read (never an assignment target — a cast cannot be
+    // assigned to). Everything else flows through untouched.
+    {
+      const parent = (node as import("ts-morph").Identifier).getParent();
+      const isWriteTarget = parent !== undefined
+        && parent.getKind() === SyntaxKind.BinaryExpression
+        && (parent as import("ts-morph").BinaryExpression).getLeft() === node
+        && (parent as import("ts-morph").BinaryExpression).getOperatorToken().getKind() === SyntaxKind.EqualsToken;
+      if (!isWriteTarget) {
+        const sym = (node as import("ts-morph").Identifier).getSymbol();
+        const decls = sym?.getDeclarations() ?? [];
+        if (decls.length > 0) {
+          const declaredText = decls[0]!.getType().getText();
+          const declaredUnion = declaredText.includes(" | ") && !declaredText.startsWith("(");
+          // the cast matters ONLY when the union genuinely collapses to
+          // object? in the mirror world — heterogeneous constituents with
+          // different mirrors. `T | undefined` (one real constituent),
+          // string-literal unions (all constituents mirror as string) and
+          // same-mirror unions never collapse: a cast there is noise that
+          // rewrites every surface. The collapse test: strip null/undefined,
+          // map each constituent to its mirror — two or more DISTINCT
+          // mirrors means object? at the declared position.
+          const constituents = declaredText.split(" | ")
+            .map((c) => c.trim().replace(/import\("[^"]*"\)\./g, ""))
+            .filter((c) => c !== "undefined" && c !== "null");
+          const constituentMirrors = new Set(constituents.map((c) =>
+            c.startsWith('"') ? "string"
+              : c === "string" || c === "number" || c === "boolean" ? c
+              : /^[A-Z]/.test(c) ? `carrier:${c}`
+              : c));
+          const genuineCollapse = declaredUnion && constituents.length >= 2 && constituentMirrors.size >= 2;
+          if (genuineCollapse) {
+            const narrowed = (node as import("ts-morph").Identifier).getType();
+            if (!narrowed.isUnion()) {
+              const narrowedText = narrowed.getText().replace(/import\("[^"]*"\)\./g, "");
+              const constituentMatch = declaredText.split(" | ").some((c) => c.trim().replace(/import\("[^"]*"\)\./g, "") === narrowedText);
+              if (constituentMatch) {
+                const mapped = mapType(narrowedText) ?? (/^[A-Z]\w*$/.test(narrowedText) ? narrowedText : null);
+                if (mapped !== null && mapped !== "object" && mapped !== "object?") {
+                  // the narrowing proves non-null AND of-type — TS refined to
+                  // the constituent exactly because the value IS that type in
+                  // this branch. The mirror cast from object? needs the same
+                  // double assertion: the null-forgiveness inside the cast —
+                  // compiles like TS, and a hypothetical null hits the same
+                  // downstream throw in both worlds. (The batch-12 CS8600/
+                  // CS8602 pair in the columns-member normalization.)
+                  const nonNullableTarget = !mapped.endsWith("?");
+                  const operand: CsExpr = nonNullableTarget
+                    ? { kind: "nullforgive", operand: ident(csIdent(resolveIdent(ctx, name))) } as CsExpr
+                    : ident(csIdent(resolveIdent(ctx, name)));
+                  return { kind: "cast", typeName: mapped, expr: operand } as CsExpr;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
     return ident(csIdent(resolveIdent(ctx, name)));
   }
 
@@ -413,7 +586,10 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         const v = (litNode as import("ts-morph").StringLiteral).getLiteralValue();
         if (v.length === 1) {
           const idxSide = lIsStrIdx ? leftNode : rightNode;
-          const idxCs = convertExpr(idxSide, ctx);
+          // raw char index, never the Substring string mirror: equality against
+          // a 1-char literal IS char equality — same value semantics byte-exact.
+          const ea = idxSide as import("ts-morph").ElementAccessExpression;
+          const idxCs: CsExpr = { kind: "index", obj: convertExpr(ea.getExpression(), ctx), index: convertExpr(ea.getArgumentExpressionOrThrow(), ctx) };
           const chCs: CsExpr = { kind: "charlit", value: v };
           return bin(isEq ? "==" : "!=", idxCs, chCs);
         }
@@ -496,15 +672,63 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         const rightFolded: CsExpr = rightIsBareObject ? raw("typeof(object)") : convertExpr(rightNode, ctx);
         return bin(isNeq ? "!=" : "==", leftFolded, rightFolded);
       }
+      // undefined comparison inside an unconstrained-generic local function —
+      // `v !== undefined` can never mirror to `!= default`: operator != is
+      // not defined on bare type parameters. The null pattern IS the absence
+      // test in the mirror world (exact for reference and nullable-value
+      // instantiations — the whole realistic instantiation space of the
+      // idiom), and it compiles for every T.
+      if (ctx.undefinedAsDefault === true) {
+        const leftIsUndefined = leftNode.getKind() === SyntaxKind.Identifier && leftText === "undefined";
+        const rightIsUndefined = rightNode.getKind() === SyntaxKind.Identifier && rightText === "undefined";
+        if (leftIsUndefined || rightIsUndefined) {
+          const operand = leftIsUndefined ? rightNode : leftNode;
+          return { kind: "is", expr: convertExpr(operand, ctx), pattern: isNeq ? "not null" : "null" };
+        }
+      }
     }
 
-    const left = convertExpr(leftNode, ctx);
-    const right = convertExpr(rightNode, ctx);
+    // numeric value-selection `||` — in VALUE position `x || y` is not a
+    // boolean operator at all: JS evaluates x and yields X ITSELF when
+    // truthy (nonzero), y otherwise. The comparator idiom is the family:
+    // `a.order - b.order || a.sqlName.localeCompare(b.sqlName)` — multi-key
+    // ordering where the first nonzero key decides. Boolean `||` on ints
+    // does not exist in C#; the exact mirror is the ternary selection.
+    // Pure-arithmetic operands make the duplicated evaluation semantics-
+    // preserving (no side effects in arithmetic). In CONDITION context the
+    // net truthiness collapses to logical-or exactly (proven: result-truthy
+    // iff x-truthy or y-truthy either way), so convertCondition needs no
+    // fork — this fork belongs to value position only. Mixed numeric/boolean
+    // operands are nonsense JS even where technically defined — loud.
+    if (opToken === SyntaxKind.BarBarToken && isNumberTyped(leftNode)) {
+      if (!isNumberTyped(rightNode)) {
+        throw new ConversionUnsupported("numeric || with non-numeric right operand", "the value-selection mirror covers homogeneous numeric chains — mixed truthiness is a conversion decision");
+      }
+      const lval = convertExpr(leftNode, ctx);
+      const rval = convertExpr(rightNode, ctx);
+      return { kind: "ternary", cond: bin("!=", lval, raw("0")), then: lval, else: rval } as CsExpr;
+    }
+
     const op = mapBinaryOp(opToken);
     if (op === null) throw new ConversionUnsupported(`binary operator ${be.getOperatorToken().getText()}`, "not in the T1 operator table");
     if (op === "=" || op === "+=" || op === "-=" || op === "*=") {
+      // record-dot write — `rec.key = v` on a dictionary-mirror receiver is
+      // indexer assignment: the read-path mirror (missing-key-tolerant
+      // method call) is never assignable, and the mutation semantics are
+      // exactly the indexer set.
+      if (op === "=" && leftNode.getKind() === SyntaxKind.PropertyAccessExpression) {
+        const lpa = leftNode as import("ts-morph").PropertyAccessExpression;
+        const lobj = lpa.getExpression();
+        if (lobj.getType().getText().startsWith("Record<") && hasStringIndexSignature(lobj)) {
+          return { kind: "assign", op, target: { kind: "index", obj: convertExpr(lobj, ctx), index: str(lpa.getName()) }, value: convertExpr(rightNode, ctx) } as CsExpr;
+        }
+      }
+      const left = convertExpr(leftNode, ctx);
+      const right = convertExpr(rightNode, ctx);
       return { kind: "assign", op, target: left, value: right };
     }
+    const left = convertExpr(leftNode, ctx);
+    const right = convertExpr(rightNode, ctx);
     return bin(op, left, right);
   }
 
@@ -547,13 +771,45 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // T2-length: arrays Count, strings Length — the checker decides.
     // unknown-shaped receivers carry the narrowing cast, exactly like the
     // tree-index idiom: TS narrowing never reaches the C# static type.
+    // .name — on constructor receivers (TS Function → System.Type mirror)
+    // the member is the BCL Type.Name; on carrier receivers name is a wire
+    // field and stays verbatim. type-directed, never the bare name.
+    if (propName === "name") {
+      const nameRecvText = objNode.getType().getText();
+      if (nameRecvText === "Function" || /^typeof\s/.test(nameRecvText) || nameRecvText === "Type") {
+        return member(convertExpr(objNode, ctx), "Name");
+      }
+    }
+    // .size — JS Map/Set cardinality property: the mirror is Count. Same
+    // type-direction doctrine as length: only collection receivers rename,
+    // anything else keeps the wire name verbatim.
+    if (propName === "size") {
+      const sizeRecvText = objNode.getType().getText();
+      if (sizeRecvText.startsWith("Map<") || sizeRecvText.startsWith("WeakMap<") || sizeRecvText.startsWith("ReadonlyMap<") || sizeRecvText.startsWith("Set<")) {
+        return member(convertExpr(objNode, ctx), "Count");
+      }
+    }
     if (propName === "length") {
       const obj = convertExpr(objNode, ctx);
       const objText2 = objNode.getType().getText();
+      const lenKind = pa.hasQuestionDotToken() ? "condmember" : "member";
       if (objText2 === "any[]" || objText2 === "unknown[]") {
         return member({ kind: "cast", typeName: "global::System.Collections.Generic.List<object?>", expr: obj }, "Count");
       }
-      if (isArrayTyped(objNode)) return member(obj, "Count");
+      if (isArrayTyped(objNode)) return { kind: lenKind, obj, name: "Count" } as CsExpr;
+      // carrier-shaped receivers — the registration/frame family carries a
+      // wire field literally named length (ColumnRegistration.length et al.):
+      // data members never rename, the BCL Length mapping belongs to
+      // string/BCL receivers only (the batch-12 reg.Length census family).
+      {
+        const lenNormalized = normalizeTypeShape(objText2);
+        const lenSimple = simpleTypeName(lenNormalized);
+        const lenMapped = mapType(lenNormalized);
+        const lenIsCarrier =
+          (lenMapped !== null && /^[A-Z]\w*$/.test(lenMapped))
+          || ctx.interfaceNames.has(lenNormalized) || ctx.interfaceNames.has(lenSimple);
+        if (lenIsCarrier) return member(obj, "length");
+      }
       return member(obj, "Length");
     }
 
@@ -562,6 +818,23 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // access (bracket-shaped) keeps the strict indexer: the reference uses
     // it only for keys proven present (for-in enumeration).
     if (hasStringIndexSignature(objNode)) {
+      // dictionary-mirror receivers — Record<string, X> converts to
+      // Dictionary<string, X> (no GetOrNull instance exists there); the
+      // missing-key-tolerant read is the MapAccess extension, exactly like
+      // the .get method conversion. Tree receivers keep the ExtJsonObject
+      // GetOrNull instance mirror.
+      // the mirror direction decides, never the bare Record shape: json-tree
+      // records (value type unknown/any) collapse to ExtJsonObject — the tree
+      // GetOrNull instance IS their mirror (the MG1 ext-json family); typed
+      // registries convert to Dictionary whose missing-key read is the
+      // MapAccess extension. Same guard as the batch-11 record-fold doctrine.
+      {
+        const recText = objNode.getType().getText();
+        const recMatch = /^Record<string,\s*(.+)>$/.exec(recText);
+        if (recMatch && !/^(unknown|any)\??$/.test((recMatch[1] ?? "").trim())) {
+          return { kind: "call", target: { kind: "member", obj: convertExpr(objNode, ctx), name: "MapGetOrNull" }, args: [str(propName)] };
+        }
+      }
       return { kind: "call", target: { kind: "member", obj: convertExpr(objNode, ctx), name: "GetOrNull" }, args: [str(propName)] };
     }
 
@@ -587,8 +860,28 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // bare-PascalCase mappings ARE the carrier family (frame registry,
       // converted interfaces, type-alias carriers): BCL mappings are always
       // global::-qualified or lowercase keywords, never bare PascalCase.
+      // The frame oracle is the SAME registry the member-position tables use
+      // (never two tables): a normalized object shape that resolves to a
+      // curated frame is a carrier — direct field access, never tree reads.
+      const frameMapped = normalized.startsWith("{") ? mapDalMemberType(normalized, false) : null;
+      // structural unification for anonymous-frame receivers — the exact-text
+      // lookup above cannot fire when the checker prints optional fields as
+      // `T | undefined` unions (the flow-sensitive print): the same shape,
+      // textually drifted. Field-by-field comparison after normalization —
+      // the identical doctrine the object-literal unification uses.
+      // mapDalMemberType never returns null — unmatched shapes fall to
+      // object? — so the structural probe must run whenever the exact-text
+      // lookup did not resolve to a bare carrier name. The `?`-vs-undefined
+      // print drift is exactly what the field-by-field comparison
+      // normalizes away (same doctrine as the literal unification).
+      const frameExactHit = frameMapped !== null && /^[A-Z]\w*$/.test(frameMapped);
+      const unifiedFrame = !frameExactHit && normalized.startsWith("{")
+        ? unifyLiteralFrame(objNode.getType(), objNode)
+        : null;
       const isCarrier =
         (carrierMapped !== null && /^[A-Z]\w*$/.test(carrierMapped))
+        || frameExactHit
+        || unifiedFrame !== null
         || ctx.interfaceNames.has(normalized) || ctx.interfaceNames.has(simple);
       if (isCarrier) {
         // verbatim member names — D-CS5 'niente rename/DTO' applied to
@@ -653,6 +946,75 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // positional contract, 0 inclusive.
     if ((recvText === "RegExpMatchArray" || recvText === "RegExpExecArray" || recvText === "Match") && isNumberTyped(idxNode)) {
       return member({ kind: "index", obj: member(recv, "Groups"), index: idx }, "Value");
+    }
+    // lookup-table indexing — Record<string, X> receivers are Dictionaries in
+    // the mirror. TS object-index is missing-key-tolerant BY CONSTRUCTION:
+    // absent keys yield undefined at runtime whatever the type system claims,
+    // and the reference ??-fallthroughs depend on it (PG_TYPE_ALIASES[k] ?? k).
+    // The strict indexer compiles but THROWS — a silent behavioral inversion,
+    // the worst kind. MapGetOrNull is the exact mirror, same doctrine as the
+    // .get conversion. The key cast: union-typed keys collapse wider than
+    // string in the mirror (the JsType codec union → object?) while the TS
+    // narrowing asserts the runtime string — the narrowing cast is declared,
+    // exactly like the tree-index idiom; plain-string keys stay verbatim.
+    {
+      // the mirror direction decides, never the bare Record shape: json-tree
+      // records (value unknown/any/object-ish) collapse to ExtJsonObject —
+      // their indexer IS the exact tree mirror and MapGetOrNull does not
+      // exist there (the MG1 ext-json regression family). Typed-value records
+      // are true dictionaries in the mirror — the missing-key-tolerant read.
+      const recordMatch = recvText.match(/^Record<string,\s*(.+?)>$/);
+      if (recordMatch) {
+        const valueText = recordMatch[1]!.trim();
+        const isTreeValue = /^(unknown|any|object|\{\})$/.test(valueText) || valueText.includes("unknown") || valueText.includes("ExtJson");
+        if (!isTreeValue) {
+          // write-position exclusion — `table[k] = v`: the indexer SET is the
+          // exact mirror (TS object-write always writes); only READS are
+          // missing-key tolerant. A method result is never assignable.
+          const parent = node.getParent();
+          const isWriteTarget = parent !== undefined
+            && parent.getKind() === SyntaxKind.BinaryExpression
+            && (parent as import("ts-morph").BinaryExpression).getLeft() === node
+            && (parent as import("ts-morph").BinaryExpression).getOperatorToken().getKind() === SyntaxKind.EqualsToken;
+          if (!isWriteTarget) {
+            const idxTypeText = idxNode.getType().getText();
+            const idxIsStringExact = idxTypeText === "string";
+            const keyExpr = idxIsStringExact ? idx : ({ kind: "cast", typeName: "string", expr: { kind: "nullforgive", operand: idx } } as CsExpr);
+            const accessCall = call(member(recv, "MapGetOrNull"), [keyExpr]);
+            // TS-static-nullability mirror — `columns[k]` types NON-nullable
+            // in the reference (no noUncheckedIndexedAccess): TS's own static
+            // claim is "present", while runtime still yields undefined for
+            // absent keys and any dereference throws. The exact mirror of
+            // that assertion is the null-forgiveness: compiles like TS,
+            // throws like TS. When the checker type IS nullable the mirror
+            // keeps the honest nullable type — the reference never claimed
+            // anything. (The batch-12 CS8602 family: member dereferences on
+            // record-indexed entries.)
+            if (!node.getType().isNullable()) {
+              return { kind: "nullforgive", operand: accessCall } as CsExpr;
+            }
+            return accessCall;
+          }
+        }
+      }
+    }
+    // entries-pair indexing — TS `pair[0]`/`pair[1]` over a tuple receiver.
+    // The mirror direction is KeyValuePair (ratified in the foreach-entry
+    // destructuring doctrine): [0] → .Key, [1] → .Value. Bounded to literal
+    // indices on tuple-shaped receivers — anything else falls through loud.
+    if (/^\[.+,.+\](\s*\|\s*undefined)?$/.test(recvText) && idxNode.getKind() === SyntaxKind.NumericLiteral) {
+      const litValue = (idxNode as import("ts-morph").NumericLiteral).getLiteralText();
+      if (litValue === "0") return member(recv, "Key");
+      if (litValue === "1") return member(recv, "Value");
+    }
+    // string indexing — TS s[i] yields a 1-char STRING, never a char: the
+    // mirror is Substring(i, 1) so downstream string idioms (parseInt radix
+    // parses, concatenation, equality against string literals) convert
+    // verbatim. Out-of-range yields undefined in TS vs throw here — the
+    // reference indexes validated-length strings only (same doctrine as
+    // charCodeAt: in-range is the contract, the mirror may throw).
+    if (isStringTyped(recvNode) && isNumberTyped(idxNode)) {
+      return call(member(recv, "Substring"), [idx, { kind: "raw", text: "1" }]);
     }
     return { kind: "index", obj: recv, index: idx };
   }
@@ -743,6 +1105,27 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       return { kind: "cast", typeName: "double", expr: acs };
     }
 
+    // Boolean(x) — the JS truthiness coercion primitive. Type-directed:
+    // plain booleans pass through untouched (identity is exact); nullable
+    // booleans (the `x | undefined` flow shapes) coerce with `is true` —
+    // the only reading that mirrors TS falsiness exactly (both null-ish
+    // AND false are falsy, so `is not null` would be a semantic lie).
+    if (exprText === "Boolean") {
+      const arg = args[0];
+      if (!arg) throw new ConversionUnsupported("Boolean() empty", "arity violation in reference");
+      const acs = convertExpr(arg, ctx);
+      const argType = arg.getType();
+      const argText = argType.getText();
+      if (argText === "boolean" || argText === "true" || argText === "false") return acs;
+      const unionParts = argType.isUnion() ? argType.getUnionTypes() : [argType];
+      const boolish = unionParts.every((p) => {
+        const f = p.getFlags();
+        return (f & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral | ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !== 0;
+      });
+      if (boolish) return coerceBoolean(arg, acs);
+      throw new ConversionUnsupported(`Boolean(${argText.slice(0, 30)})`, "truthiness coercion outside the boolean family is a conversion decision — never guessed");
+    }
+
     // Buffer.from(x, enc) / Buffer.concat([...]) — byte[] static idioms.
     if (exprText === "Buffer.from") {
       const byteBuf = (m: string) => member(ident("global::PrimeBrick.Sdk.Native.ByteBuf"), m);
@@ -774,6 +1157,40 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       const arg = args[0];
       if (!arg) throw new ConversionUnsupported("Number.isSafeInteger() empty", "arity violation in reference");
       return call(ident("__IsSafeInteger"), [convertExpr(arg, ctx)]);
+    }
+
+    // Number.isFinite(v) — no-coercion primitive: non-number inputs are
+    // false in JS without conversion. Mirror type-directed: nullable
+    // numerics are false exactly when null (undefined is never finite in
+    // the reference either — the null conjunction IS the exact semantics);
+    // plain numerics delegate to double.IsFinite — exact over int too
+    // (integral values are always finite, the call still answers true).
+    if (exprText === "Number.isFinite") {
+      const arg = args[0];
+      if (!arg) throw new ConversionUnsupported("Number.isFinite() empty", "arity violation in reference");
+      const acs = convertExpr(arg, ctx);
+      const argText = arg.getType().getText();
+      const isNullable = arg.getType().isUnion() && arg.getType().getUnionTypes().some((t) => (t.getFlags() & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !== 0);
+      const finite = call(member(ident("global::System.Double"), "IsFinite"), [{ kind: "cast", typeName: "double", expr: acs } as CsExpr]);
+      if (isNullable || argText.includes("undefined") || argText.includes("null")) {
+        return bin("&&", { kind: "is", expr: acs, pattern: "not null" } as CsExpr, finite);
+      }
+      return finite;
+    }
+
+    // Math.trunc(x) — the exact .NET mirror is Math.Truncate: integral-
+    // valued result, same rounding-toward-zero semantics in both languages.
+    if (exprText === "Math.trunc") {
+      const arg = args[0];
+      if (!arg) throw new ConversionUnsupported("Math.trunc() empty", "arity violation in reference");
+      // identity theater over int-mirror operands — the internal numeric
+      // narrowing maps number→int across the machinery modules, and trunc of
+      // an integral value IS the value (the batch-12 varchar(N) interpolation
+      // family: the operand prints directly, behaviorally exact inside the
+      // reference null-guards). double-position operands would keep the
+      // Truncate mirror — none exist in the conversion surface.
+      if (isNumberTyped(arg)) return convertExpr(arg, ctx);
+      return call(member(ident("global::System.Math"), "Truncate"), [convertExpr(arg, ctx)]);
     }
 
     // Array.isArray(v) — arrays are List<object?> in the dynamic tree.
@@ -817,6 +1234,31 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           args: [member(call(member(ident("Spread"), "Enumerate"), [convertExpr(args[0]!, ctx)]), "Keys")],
         };
       }
+      // Object.values over a value — type-directed: record/map receivers are
+      // dictionaries in the mirror, where the typed .Values collection
+      // preserves the element type downstream lambdas access through (the
+      // batch-12 Object.values(columns).some(c => c.isClone) family — the
+      // object? collapse would blind every member access). POCO/opaque
+      // receivers fall to the reflection enumeration mirror, element typing
+      // collapsed exactly like Object.keys.
+      if (methodName === "values" && recvNode.getText() === "Object") {
+        const argType = args[0]?.getType().getText() ?? "";
+        if (argType.startsWith("Record<") || argType.startsWith("Map<") || argType.startsWith("ReadonlyMap<") || argType.startsWith("WeakMap<")) {
+          return member(convertExpr(args[0]!, ctx), "Values");
+        }
+        return member(call(member(ident("Spread"), "Enumerate"), [convertExpr(args[0]!, ctx)]), "Values");
+      }
+      // Object.entries over a value — type-directed exactly like values:
+      // dictionary receivers enumerate KeyValuePair directly (the mirror
+      // the destructuring machinery already pairs with); POCO receivers
+      // materialize through the reflection enumeration.
+      if (methodName === "entries" && recvNode.getText() === "Object") {
+        const argType = args[0]?.getType().getText() ?? "";
+        if (argType.startsWith("Record<") || argType.startsWith("Map<") || argType.startsWith("ReadonlyMap<") || argType.startsWith("WeakMap<")) {
+          return convertExpr(args[0]!, ctx);
+        }
+        return call(member(ident("Spread"), "Enumerate"), [convertExpr(args[0]!, ctx)]);
+      }
 
       // string.matchAll(regex) — eager global matching. The exact mirror is
       // Regex.Matches materialized to a typed list of Match objects: the JS
@@ -844,12 +1286,22 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         return call(member(convertExpr(recvNode, ctx), "MapGetOrNull"), args.map((a) => convertExpr(a, ctx)));
       }
       if (methodName === "set" && isMapRecv) {
-        // indexer assignment — JS Map.set returns the map, but every usage
-        // in the reference is statement-level; the assignment expression
-        // mirrors the mutation exactly (value position identical).
         const [kArg, vArg] = args;
         if (kArg === undefined || vArg === undefined || args.length !== 2) {
           throw new ConversionUnsupported("Map.set arity ≠ 2", "the indexer mirror requires exactly key + value");
+        }
+        // chain position — JS Map.set returns THE MAP and the reference's
+        // get-or-create idiom uses it (`map.set(k, v).get(k)`). The C#
+        // indexer assignment yields the assigned VALUE, never the receiver —
+        // the chain would silently re-target (the batch-12 CS0411 family).
+        // Statement-level positions keep the indexer mirror (the mutation IS
+        // the semantics); every value position mirrors through the chain
+        // extension. Detection is positional, never speculative: direct child
+        // of an expression statement is the only statement-level shape.
+        const setParent = (node as import("ts-morph").CallExpression).getParent();
+        const isStatementLevel = setParent !== undefined && setParent.getKind() === SyntaxKind.ExpressionStatement;
+        if (!isStatementLevel) {
+          return call(member(convertExpr(recvNode, ctx), "MapSetChain"), [convertExpr(kArg, ctx), convertExpr(vArg, ctx)]);
         }
         return { kind: "assign", op: "=", target: { kind: "index", obj: convertExpr(recvNode, ctx), index: convertExpr(kArg, ctx) }, value: convertExpr(vArg, ctx) } as CsExpr;
       }
@@ -866,8 +1318,20 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       if (methodName === "values" && isMapRecv) {
         return member(convertExpr(recvNode, ctx), "Values");
       }
+      if (methodName === "entries" && isMapRecv) {
+        // the dictionary itself IS the pair sequence in the mirror — foreach
+        // and the destructured-lambda machinery consume KeyValuePair directly;
+        // the entries() call is identity theater over the receiver.
+        return convertExpr(recvNode, ctx);
+      }
       if (methodName === "add" || methodName === "push") {
         return call(member(convertExpr(recvNode, ctx), "Add"), args.map((a) => convertExpr(a, ctx)));
+      }
+      // unshift — JS prepend: the exact List mirror is Insert(0, x). The JS
+      // return value (new length) is never consumed at the reference sites
+      // (statement position); a value-consuming site would be loud.
+      if (methodName === "unshift") {
+        return call(member(convertExpr(recvNode, ctx), "Insert"), [({ kind: "raw", text: "0" } as CsExpr), ...args.map((a) => convertExpr(a, ctx))]);
       }
 
       // array-receiver functional idioms — type-directed, List<T> receivers
@@ -876,19 +1340,73 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // would be a behavioral lie), join → string.Join. The spread-then-join
       // composition (`[...x].join(s)`) is copy-theater over an iterable —
       // the idiom joins the operand directly (ledgered semantic no-op).
+      // spread-copy theater unwrap — [...x].scan(f) copies then iterates:
+      // for pure-scan idioms the copy is a semantic no-op (same doctrine as
+      // the ratified spread-then-join composition); the operand feeds the
+      // conversion directly, so the emission never carries a target-typed
+      // collection expression into an inference-dead LINQ static call.
+      const scanRecvNode = (recvNode.getKind() === SyntaxKind.ArrayLiteralExpression
+        && (recvNode as import("ts-morph").ArrayLiteralExpression).getElements().length === 1
+        && (recvNode as import("ts-morph").ArrayLiteralExpression).getElements()[0]!.getKind() === SyntaxKind.SpreadElement)
+        ? ((recvNode as import("ts-morph").ArrayLiteralExpression).getElements()[0] as import("ts-morph").SpreadElement).getExpression() as Expression
+        : recvNode;
       if (methodName === "filter" && isArrayTyped(recvNode)) {
-        const recv = convertExpr(recvNode, ctx);
-        return call(member(recv, "FindAll"), args.map((a) => convertExpr(a, ctx)));
+        // uniform static LINQ — instance FindAll exists on List<T> only and
+        // the spread-unwrap doctrine legitimately feeds iterable receivers
+        // (ValueCollections et al.); Where+ToList is the same eager
+        // materialization on every receiver shape, exact either way.
+        const recv = convertExpr(scanRecvNode, ctx);
+        const filtered = call(member(ident("global::System.Linq.Enumerable"), "Where"), [recv, ...args.map((a, ai) => ai === 0 ? coerceScanPredicate(a as Expression, convertExpr(a, ctx)) : convertExpr(a, ctx))]);
+        return call(member(ident("global::System.Linq.Enumerable"), "ToList"), [filtered]);
       }
       if (methodName === "map" && isArrayTyped(recvNode)) {
-        const recv = convertExpr(recvNode, ctx);
+        const recv = convertExpr(scanRecvNode, ctx);
         const mapped = call(member(ident("global::System.Linq.Enumerable"), "Select"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
         return call(member(ident("global::System.Linq.Enumerable"), "ToList"), [mapped]);
       }
       if (methodName === "includes" && isArrayTyped(recvNode)) {
-        // array membership — same mirror as the string family: Contains.
-        const recv = convertExpr(recvNode, ctx);
-        return call(member(recv, "Contains"), args.map((a) => convertExpr(a, ctx)));
+        // array membership — the static-LINQ mirror exactly like filter/map
+        // (extension syntax needs a using the skeleton never emits).
+        const recv = convertExpr(scanRecvNode, ctx);
+        return call(member(ident("global::System.Linq.Enumerable"), "Contains"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
+      }
+      // array scan idioms — the static-LINQ mirror exactly like .map
+      // (extension syntax needs a using the skeleton never emits; the static
+      // invocation is the established pattern). some→Any, every→All —
+      // behaviorally exact. find→FirstOrDefault: JS undefined-absence
+      // collapses to null for the reference-typed carriers in play, the
+      // ratified absence mirror.
+      if (methodName === "some" && isArrayTyped(recvNode)) {
+        const recv = convertExpr(scanRecvNode, ctx);
+        return call(member(ident("global::System.Linq.Enumerable"), "Any"), [recv, ...args.map((a, ai) => ai === 0 ? coerceScanPredicate(a as Expression, convertExpr(a, ctx)) : convertExpr(a, ctx))]);
+      }
+      if (methodName === "every" && isArrayTyped(recvNode)) {
+        const recv = convertExpr(scanRecvNode, ctx);
+        return call(member(ident("global::System.Linq.Enumerable"), "All"), [recv, ...args.map((a, ai) => ai === 0 ? coerceScanPredicate(a as Expression, convertExpr(a, ctx)) : convertExpr(a, ctx))]);
+      }
+      if (methodName === "find" && isArrayTyped(recvNode)) {
+        const recv = convertExpr(scanRecvNode, ctx);
+        return call(member(ident("global::System.Linq.Enumerable"), "FirstOrDefault"), [recv, ...args.map((a, ai) => ai === 0 ? coerceScanPredicate(a as Expression, convertExpr(a, ctx)) : convertExpr(a, ctx))]);
+      }
+      if (methodName === "sort" && isArrayTyped(recvNode)) {
+        // in-place array sort — JS semantics: mutates the receiver AND returns
+        // the same reference. List<T>.Sort(Comparison<T>) is the exact mutation
+        // mirror but returns void, so the position decides: direct child of an
+        // expression statement → plain Sort (the mutation IS the semantics);
+        // every value position → the SortChain extension (sort + return the
+        // same list — the chain-value half of the contract). Comparator-less
+        // sort (default string-coercion ordering) has no honest mirror — loud.
+        if (args.length !== 1) {
+          throw new ConversionUnsupported("Array.sort arity ≠ 1", "the comparator-less default collation is environment-dependent — no honest mirror without an explicit comparator");
+        }
+        const sortRecv = convertExpr(scanRecvNode, ctx);
+        const cmp = convertExpr(args[0]!, ctx);
+        const sortParent = (node as import("ts-morph").CallExpression).getParent();
+        const sortStatementLevel = sortParent !== undefined && sortParent.getKind() === SyntaxKind.ExpressionStatement;
+        if (sortStatementLevel) {
+          return call(member(sortRecv, "Sort"), [cmp]);
+        }
+        return call(member(sortRecv, "SortChain"), [cmp]);
       }
       if (methodName === "join") {
         // receiver array-literal of a single spread — copy-theater unwrap.
@@ -914,8 +1432,21 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           return call(member(ident("global::System.Convert"), "ToString"), [convertExpr(recvNode, ctx), raw(String(radix))]);
         }
       }
-      if (["slice", "indexOf", "includes", "charCodeAt"].includes(methodName) && isStringTyped(recvNode)) {
-        return convertStringMethod(convertExpr(recvNode, ctx), methodName, args, ctx);
+      if (methodName === "localeCompare" && isStringTyped(recvNode)) {
+        // collation mirror — JS localeCompare is host-locale collation
+        // (ICU), so the reference behavior itself is environment-sensitive;
+        // the honest deterministic mirror is ordinal byte order. For the
+        // ascii snake_case identifier space in play (sql names) the oracle
+        // owns the conformance measurement — a collation divergence would
+        // surface there, never silently. Static form exactly like Join:
+        // extension syntax needs a using the skeleton never emits.
+        if (args.length !== 1) {
+          throw new ConversionUnsupported("localeCompare arity ≠ 1", "the mirror is the pairwise ordinal comparison");
+        }
+        return call(member(ident("global::System.String"), "CompareOrdinal"), [convertExpr(recvNode, ctx), convertExpr(args[0]!, ctx)]);
+      }
+      if (["slice", "indexOf", "includes", "charCodeAt", "startsWith", "endsWith", "toLowerCase", "toUpperCase", "trim"].includes(methodName) && isStringTyped(recvNode)) {
+        return convertStringMethod(convertExpr(recvNode, ctx), methodName, args, ctx, pa.hasQuestionDotToken());
       }
 
       // string.split(regex-literal) — .NET Regex.Split mirrors the JS
@@ -1045,7 +1576,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // §6.5 cross-target resolution — imported converted symbols resolve to
       // their manifest placement, qualified. Surfaces compose by reference.
       if (ctx.importedSymbols?.has(name)) {
-        return call(ident(ctx.importedSymbols.get(name)!), args.map((a) => convertExpr(a, ctx)));
+        return call(ident(ctx.importedSymbols.get(name)!), projectStructurally(ce, args, args.map((a) => convertExpr(a, ctx)), ctx));
       }
       // node:crypto engine bindings — the native port factory calls. The
       // shell mirrors the reference operational shape exactly (driver seam,
@@ -1060,12 +1591,12 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         return call(ident(SHELL_SEAM_CALLS[name]!), args.map((a) => convertExpr(a, ctx)));
       }
       if (ctx.internalFunctions.has(name)) {
-        return call(ident(pascal(name)), args.map((a) => convertExpr(a, ctx)));
+        return call(ident(pascal(name)), projectStructurally(ce, args, args.map((a) => convertExpr(a, ctx)), ctx));
       }
       if (ctx.closureMethods.has(name)) {
-        return call(ident(pascal(name)), args.map((a) => convertExpr(a, ctx)));
+        return call(ident(pascal(name)), projectStructurally(ce, args, args.map((a) => convertExpr(a, ctx)), ctx));
       }
-      return call(ident(name), args.map((a) => convertExpr(a, ctx)));
+      return call(ident(name), projectStructurally(ce, args, args.map((a) => convertExpr(a, ctx)), ctx));
     }
 
     throw new ConversionUnsupported(`call target shape ${exprNode.getKindName()}`, "not in the call idiom table");
@@ -1099,6 +1630,34 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         // conversion warning lives inside the cast, outside suppression
         // never reaches it).
         return { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject", expr: { kind: "nullforgive", operand: convertExpr(ae.getExpression(), ctx) } };
+      }
+    }
+    // narrowing casts from object-ish operands to concrete mirror types are
+    // NOT theater — TS needs them because narrowing does not reach inside
+    // call arguments (`META.get(value as Function)`), and the mirror needs
+    // them twice over: generic type inference does not consult flow-based
+    // narrowing in Roslyn, so the guarded call only compiles with the
+    // explicit conversion materialized. Theater-drop stays correct for
+    // carrier-to-carrier assertions (same shape at runtime either way).
+    if (typeNode) {
+      const targetMapped = mapType(typeNode.getText()) ?? resolveFallback(typeNode.getText());
+      // the checker reports the flow-NARROWED type at the cast site (TS
+      // narrowing reaches across && chains) — but the mirror question is
+      // about the DECLARED shape: a parameter typed unknown whose value was
+      // typeof-guarded still needs the explicit conversion materialized in
+      // C# (Roslyn inference ignores flow narrowing). Resolve the declared
+      // annotation through the symbol when the operand is an identifier.
+      let operandText = ae.getExpression().getType().getText();
+      if (ae.getExpression().getKind() === SyntaxKind.Identifier) {
+        const sym = (ae.getExpression() as import("ts-morph").Identifier).getSymbol();
+        const decl = sym?.getDeclarations()[0];
+        const anno = decl && (decl as import("ts-morph").ParameterDeclaration).getTypeNode?.()?.getText();
+        if (anno) operandText = anno;
+      }
+      const operandIsObjectish = /^(unknown|any|object)(|$)/.test(operandText) || /^object\??$/.test(operandText);
+      const targetIsConcrete = targetMapped.startsWith("global::System.") || targetMapped.startsWith("global::PrimeBrick.") || /^(string|double|int|bool|long)(\?)?$/.test(targetMapped);
+      if (operandIsObjectish && targetIsConcrete) {
+        return { kind: "cast", typeName: targetMapped, expr: convertExpr(ae.getExpression(), ctx) };
       }
     }
     return convertExpr(ae.getExpression(), ctx);
@@ -1212,13 +1771,21 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     if (typeText2 === "Map") {
       let typeArgs = ne.getTypeArguments().map((ta) => ta.getText());
       if (typeArgs.length === 0) {
-        // uninstantiated — the checker knows the contextual instantiation
-        // (`x.get(k) ?? new Map()` unifies through the coalescing). Extract
-        // the type arguments from the inferred type text, never guess.
-        const inferred = ne.getType().getText();
-        const m = /^Map<(.+),\s*(.+)>$/.exec(inferred);
-        if (!m) throw new ConversionUnsupported("new Map without type arguments", `contextual inference failed — inferred '${inferred.slice(0, 60)}'`);
-        typeArgs = [m[1]!, m[2]!];
+        // uninstantiated — the contextual type knows the real instantiation
+        // where the plain checker prints Map<any, any> (object-literal field
+        // positions — the batch-12 ensureMeta family). Contextual first,
+        // inferred second, never a verbatim-any leak.
+        const contextual = (ne as unknown as { getContextualType(): { getText(): string } | undefined }).getContextualType?.();
+        const ctext = contextual?.getText() ?? "";
+        const cm = /^Map<(.+),\s*(.+)>$/.exec(ctext);
+        if (cm) {
+          typeArgs = [cm[1]!, cm[2]!];
+        } else {
+          const inferred = ne.getType().getText();
+          const m = /^Map<(.+),\s*(.+)>$/.exec(inferred);
+          if (!m) throw new ConversionUnsupported("new Map without type arguments", `contextual inference failed — inferred '${inferred.slice(0, 60)}'`);
+          typeArgs = [m[1]!, m[2]!];
+        }
       }
       if (typeArgs.length !== 2) throw new ConversionUnsupported("new Map without type arguments", "the dictionary mirror requires the explicit instantiation");
       const k = mapType(typeArgs[0]!) ?? resolveFallback(typeArgs[0]!);
@@ -1387,6 +1954,11 @@ export function convertCondition(node: Expression | Node, ctx: ConversionContext
         }
         if (!isBool && !isNumberTyped(inner)) {
           // reference-shaped truthiness negation — !x is null-absence denial.
+          // Pair-tuples first: KeyValuePair is a value type — absence is the
+          // default pair, the honest test is the null Key.
+          if (isPairTupleShaped(inner)) {
+            return { kind: "is", expr: member(convertExpr(inner, ctx), "Key"), pattern: "null" };
+          }
           if (isReferenceShaped(inner)) {
             return { kind: "is", expr: convertExpr(inner, ctx), pattern: "null" };
           }
@@ -1404,6 +1976,7 @@ export function convertCondition(node: Expression | Node, ctx: ConversionContext
     const flags = node.getType().getFlags();
     if ((flags & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral)) !== 0) return cs;
     if (isNumberTyped(node)) return bin("!=", cs, raw("0"));
+    if (isPairTupleShaped(node)) return { kind: "is", expr: member(cs, "Key"), pattern: "not null" };
     if (isReferenceShaped(node)) return { kind: "is", expr: cs, pattern: "not null" };
     return cs;
   }
@@ -1411,6 +1984,100 @@ export function convertCondition(node: Expression | Node, ctx: ConversionContext
 }
 
 /** object literal conversion — contextual typing decides the target shape. */
+/**
+ * Structural unification — the mega-lambda family. TS object literals with
+ * conditional spreads (`{ fixed, ...(cond ? { f: v } : {}) }`) UNIFY to a
+ * frame shape structurally: the checker resolves the literal type to the
+ * same fields the curated carrier carries. The dynamic Spread.Merge mirror
+ * is a type-lie there — the meta consumption is typed-carrier-typed, the
+ * merge dictionary can never hold an IndexDeclFrame. The exact behavioral
+ * mirror is typed carrier construction: fixed assignments in literal order,
+ * each conditional-spread field as `f = cond ? v : null` — absence and null
+ * are the same absence in the mirror world (the ratified union-flattened
+ * doctrine), and every consumption is member access, never key-existence.
+ *
+ * Boundedness — never approximate: the literal type must unify with ONE
+ * registered frame exactly (no extra literal fields — data the carrier
+ * cannot hold; every frame-required field present), every spread must be
+ * the exact conditional shape `cond ? { fields } : {}`. Anything else
+ * returns null and the dynamic-merge path below owns the conversion.
+ */
+
+/** shape-text field parser — `{ a: T; b?: U }` → ordered field list.
+ *  Depth-aware top-level semicolons; nested braces/angles carry their own. */
+function parseShapeFields(shape: string): readonly { name: string; optional: boolean; typeText: string }[] {
+  const inner = shape.trim().replace(/^\{\s*/, "").replace(/\s*\}$/, "");
+  const fields: { name: string; optional: boolean; typeText: string }[] = [];
+  let depth = 0; let start = 0;
+  const parts: string[] = [];
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i]!;
+    if (ch === "{" || ch === "<" || ch === "(" || ch === "[") depth++;
+    else if (ch === "}" || ch === ">" || ch === ")" || ch === "]") depth--;
+    else if (ch === ";" && depth === 0) { parts.push(inner.slice(start, i)); start = i + 1; }
+  }
+  parts.push(inner.slice(start));
+  for (const part of parts) {
+    const p = part.trim();
+    if (p.length === 0) continue;
+    const m = p.match(/^([A-Za-z_$][\w$]*)(\??)\s*:\s*(.+)$/);
+    if (!m) return []; // unparseable — the shape table is curated, never hit in practice
+    fields.push({ name: m[1]!, optional: m[2] === "?", typeText: m[3]!.trim() });
+  }
+  return fields;
+}
+
+/** type-text normalization for structural comparison — both sides live in
+ *  the same TS type universe: import paths, undefined noise and whitespace
+ *  are print artifacts, never semantics. */
+function normalizeTypePrint(text: string): string {
+  return text
+    .replace(/import\("[^"]*"\)\./g, "")
+    .replace(/\s*\|\s*undefined/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/\s*;\s*\}/g, " }")
+    .trim();
+}
+
+const FRAME_FIELDS_CACHE = new Map<string, readonly { name: string; optional: boolean; typeText: string }[]>();
+function frameFields(shape: string) {
+  let f = FRAME_FIELDS_CACHE.get(shape);
+  if (f === undefined) { f = parseShapeFields(shape); FRAME_FIELDS_CACHE.set(shape, f); }
+  return f;
+}
+
+/** literal-type → frame-name unification, or null. Structural exactness:
+ *  no extra literal fields, every frame-required field present non-optional
+ *  in the literal, field types print-identical after normalization. */
+function unifyLiteralFrame(literalType: import("ts-morph").Type, ol: import("ts-morph").Node): string | null {
+  const litProps = literalType.getProperties();
+  if (litProps.length === 0) return null;
+  const litFields = new Map<string, { optional: boolean; typeText: string }>();
+  for (const sym of litProps) {
+    const optional = (sym.compilerSymbol.flags & ts.SymbolFlags.Optional) !== 0;
+    const pt = sym.getTypeAtLocation(ol);
+    litFields.set(sym.getName(), { optional, typeText: normalizeTypePrint(pt.getText(ol)) });
+  }
+  for (const [shapeText, frameName] of FRAME_SHAPES) {
+    const ff = frameFields(shapeText);
+    if (ff.length === 0) continue;
+    let ok = true;
+    for (const [lname, lf] of litFields) {
+      const tf = ff.find((x) => x.name === lname);
+      if (tf === undefined) { ok = false; break; } // literal data the carrier cannot hold
+      if (normalizeTypePrint(tf.typeText) !== lf.typeText) { ok = false; break; }
+    }
+    if (!ok) continue;
+    for (const tf of ff) {
+      if (tf.optional) continue;
+      const lf = litFields.get(tf.name);
+      if (lf === undefined || lf.optional) { ok = false; break; }
+    }
+    if (ok) return frameName;
+  }
+  return null;
+}
+
 function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ctx: ConversionContext): CsExpr {
   // spread-only literal — `{ ...x }` is a shallow COPY. For Record-shaped
   // operands the exact mirror is the dictionary copy constructor. Mixed
@@ -1418,7 +2085,141 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
   // level mirror — loud, a conversion decision.
   const props = ol.getProperties();
   const hasSpread = props.some((p) => p.getKind() === SyntaxKind.SpreadAssignment);
+  // structural unification, plain literal — same frame decision as the
+  // spread-conditional path below: when the checker type of the literal
+  // unifies exactly with a curated frame, the mirror is typed carrier
+  // construction. `{ name: entry }` inside a normalization ternary is the
+  // batch-12 case: TS structural typing treats it AS the carrier; the
+  // mirror constructs it. Consumption is member access by construction of
+  // the frame doctrine — never key-existence — so absence-is-null stays
+  // exact.
+  if (!hasSpread) {
+    const frameName = unifyLiteralFrame(ol.getType(), ol);
+    if (frameName !== null) {
+      const entries: [string, CsExpr][] = [];
+      let plainOk = true;
+      for (const prop of props) {
+        if (prop.getKind() === SyntaxKind.PropertyAssignment) {
+          const pa = prop as import("ts-morph").PropertyAssignment;
+          entries.push([pa.getName(), convertExpr(pa.getInitializerOrThrow(), ctx)]);
+          continue;
+        }
+        if (prop.getKind() === SyntaxKind.ShorthandPropertyAssignment) {
+          const spa = prop as import("ts-morph").ShorthandPropertyAssignment;
+          entries.push([spa.getName(), convertExpr(spa.getNameNode() as unknown as Expression, ctx)]);
+          continue;
+        }
+        plainOk = false;
+        break;
+      }
+      if (plainOk) return { kind: "objinit", typeName: frameName, entries } as CsExpr;
+    }
+  }
   if (hasSpread) {
+    // structural unification first — the literal type decides, never the
+    // syntax: when the checker unifies the literal with a curated frame the
+    // mirror is typed carrier construction. See the machinery block above.
+    {
+      const frameName = unifyLiteralFrame(ol.getType(), ol);
+      if (frameName !== null) {
+        const entries: [string, CsExpr][] = [];
+        let shapeExact = true;
+        for (const prop of props) {
+          if (prop.getKind() === SyntaxKind.PropertyAssignment) {
+            const pa = prop as import("ts-morph").PropertyAssignment;
+            entries.push([pa.getName(), convertExpr(pa.getInitializerOrThrow(), ctx)]);
+            continue;
+          }
+          if (prop.getKind() === SyntaxKind.ShorthandPropertyAssignment) {
+            const spa = prop as import("ts-morph").ShorthandPropertyAssignment;
+            entries.push([spa.getName(), convertExpr(spa.getNameNode() as unknown as Expression, ctx)]);
+            continue;
+          }
+          if (prop.getKind() === SyntaxKind.SpreadAssignment) {
+            let operand: import("ts-morph").Expression = (prop as import("ts-morph").SpreadAssignment).getExpression();
+            // source parens never carry semantics — the conditional shape
+            // test looks through them (`...(cond ? {…} : {})` parenthesizes
+            // the ternary in the reference idiom by style, never by meaning).
+            while (operand.getKind() === SyntaxKind.ParenthesizedExpression) {
+              operand = (operand as import("ts-morph").ParenthesizedExpression).getExpression();
+            }
+            // the exact conditional shape: `cond ? { fields } : {}`
+            if (operand.getKind() !== SyntaxKind.ConditionalExpression) { shapeExact = false; break; }
+            const ce = operand as import("ts-morph").ConditionalExpression;
+            const whenTrue = ce.getWhenTrue();
+            const whenFalse = ce.getWhenFalse();
+            if (whenTrue.getKind() !== SyntaxKind.ObjectLiteralExpression || whenFalse.getKind() !== SyntaxKind.ObjectLiteralExpression) { shapeExact = false; break; }
+            const trueProps = (whenTrue as import("ts-morph").ObjectLiteralExpression).getProperties();
+            const falseProps = (whenFalse as import("ts-morph").ObjectLiteralExpression).getProperties();
+            if (falseProps.length !== 0 || trueProps.length === 0) { shapeExact = false; break; }
+            const condCs = convertCondition(ce.getCondition(), ctx);
+            let innerOk = true;
+            const innerEntries: [string, CsExpr][] = [];
+            for (const tp of trueProps) {
+              if (tp.getKind() !== SyntaxKind.PropertyAssignment) { innerOk = false; break; }
+              const tpa = tp as import("ts-morph").PropertyAssignment;
+              innerEntries.push([tpa.getName(), convertExpr(tpa.getInitializerOrThrow(), ctx)]);
+            }
+            if (!innerOk) { shapeExact = false; break; }
+            for (const [fname, fval] of innerEntries) {
+              entries.push([fname, { kind: "ternary", cond: condCs, then: fval, else: raw("null") } as CsExpr]);
+            }
+            continue;
+          }
+          shapeExact = false;
+          break;
+        }
+        if (shapeExact) {
+          return { kind: "objinit", typeName: frameName, entries } as CsExpr;
+        }
+      }
+    }
+    // carrier-copy idiom — exactly one spread operand whose type is a named
+    // structured carrier plus plain property assignments: the TS shallow-
+    // copy-then-override. The exact mirror is the object initializer copying
+    // every carrier field with the overrides applied — field-by-field
+    // assignment IS the shallow copy, compile-enforced, never the dictionary
+    // type-lie. Record-shaped row data keeps the dictionary merge below.
+    {
+      const spreads = props.filter((pp) => pp.getKind() === SyntaxKind.SpreadAssignment);
+      const nonSpreads = props.filter((pp) => pp.getKind() !== SyntaxKind.SpreadAssignment);
+      const allPlain = nonSpreads.every((pp) => pp.getKind() === SyntaxKind.PropertyAssignment || pp.getKind() === SyntaxKind.ShorthandPropertyAssignment);
+      if (spreads.length === 1 && allPlain) {
+        const opNode = (spreads[0] as import("ts-morph").SpreadAssignment).getExpression();
+        const opType = opNode.getType();
+        const opTextRaw = opType.getText();
+        const opSimple = opTextRaw.replace(/import\("[^"]*"\)\./g, "").replace(/^Readonly</, "<");
+        const isRecordShaped = opTextRaw.startsWith("Record<string,") || opTextRaw === "any" || opTextRaw === "unknown" || opType.getStringIndexType() !== undefined;
+        const carrierName = !isRecordShaped && /^[A-Z]\w*$/.test(opSimple) && (ctx.interfaceNames.has(opSimple) || opType.getProperties().length > 0)
+          ? opSimple
+          : null;
+        if (carrierName !== null) {
+          const spreadExpr = convertExpr(opNode, ctx);
+          // override keys win over spread fields — first the spread fields in
+          // declaration order minus the overridden, then the assignments in
+          // literal order. Values read through the source object — shallow.
+          const overrideKeys = new Set(nonSpreads.map((pp) => pp.getKind() === SyntaxKind.PropertyAssignment
+            ? (pp as import("ts-morph").PropertyAssignment).getName()
+            : (pp as import("ts-morph").ShorthandPropertyAssignment).getName()));
+          const entries: [string, CsExpr][] = [];
+          for (const sym of opType.getProperties()) {
+            const fname = sym.getName();
+            if (overrideKeys.has(fname)) continue;
+            entries.push([fname, member(spreadExpr, fname)]);
+          }
+          for (const pp of nonSpreads) {
+            if (pp.getKind() === SyntaxKind.PropertyAssignment) {
+              const pa = pp as import("ts-morph").PropertyAssignment;
+              entries.push([pa.getName(), convertExpr(pa.getInitializerOrThrow(), ctx)]);
+            } else {
+              const spa = pp as import("ts-morph").ShorthandPropertyAssignment;
+              entries.push([spa.getName(), convertExpr(spa.getNameNode() as unknown as Expression, ctx)]);
+            }
+          }
+          return { kind: "objinit", typeName: carrierName, entries } as CsExpr;
+        }
+      }
+    }
     // spread semantics — uniform in-order processing: consecutive property
     // assignments coalesce into one record-frame operand, each spread is an
     // operand; the fold left-to-right mirrors the JS override order exactly
@@ -1513,7 +2314,36 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
   // empty literal — the empty tree object: object literals in converted
   // modules are wire shapes by default (the interface keyset match above
   // wins when applicable). Ledgered conversion decision.
-  if (entries.length === 0) return { kind: "extobjinit", entries };
+  if (entries.length === 0) {
+    // empty literal direction — the json-tree object is the DEFAULT mirror
+    // even with zero entries (the object-literal doctrine: trees by default,
+    // carriers/typed-collections by proven shape). The one exception that
+    // must agree with its mirror-world surroundings: the direct initializer
+    // of a variable declaration whose EXPLICIT ANNOTATION resolves to the
+    // typed dictionary (the batch-12 `const columns:
+    // EntityPersistenceMeta["columns"] = {}` census root) — downstream the
+    // local converts as a typed registry, and the construction must match.
+    // Contextual types alone are the wrong oracle: tree-domain expressions
+    // carry Record annotations in the TS world while their mirror is the
+    // tree (the MessageEnvelope headers ?? {} regression, sdk-cs MG1).
+    const parent = ol.getParent();
+    if (parent && parent.getKind() === SyntaxKind.VariableDeclaration) {
+      const anno = (parent as import("ts-morph").VariableDeclaration).getTypeNode();
+      if (anno) {
+        const annoText = normalizeTypeShape(anno.getText());
+        // indexed-access annotations resolve through the structural
+        // machinery — the checker expands the reference to the full shape.
+        const resolved = mapType(annoText) ?? (() => {
+          const t = (parent as import("ts-morph").VariableDeclaration).getType().getText();
+          return mapType(normalizeTypeShape(t));
+        })();
+        if (resolved !== null && resolved.startsWith("global::System.Collections.Generic.Dictionary<")) {
+          return { kind: "new", typeName: resolved, args: [] };
+        }
+      }
+    }
+    return { kind: "extobjinit", entries };
+  }
 
   // generic-carrier construction fill — type args evaporate to object? per
   // the doctrine on the context field: runtime-erased in both languages, and
@@ -1653,6 +2483,56 @@ function normalizeTypeShape(text: string): string {
     .replace(/;}/g, " }")
     .trim()
     .replace(/ \| null$/, "");
+}
+
+/** structural-projection adaptation — TS structural typing passes ANY object
+ * carrying the parameter's shape; C# nominal typing requires the exact
+ * carrier. When the parameter shape is an anonymous frame resolving to a
+ * known carrier through the one type table, and the argument is a DIFFERENT
+ * named carrier carrying every frame field (checker-proven), the exact
+ * behavioral mirror is the projection construction — the callee reads only
+ * those fields either way. Bounded: identifier-position arguments only,
+ * never object literals (their construction is already contextual). */
+function projectStructurally(
+  ce: import("ts-morph").CallExpression,
+  args: readonly Expression[],
+  converted: readonly CsExpr[],
+  ctx: ConversionContext,
+): readonly CsExpr[] {
+  let sigs: readonly import("ts-morph").Signature[];
+  try {
+    sigs = ce.getExpression().getType().getCallSignatures();
+  } catch {
+    return converted;
+  }
+  if (sigs.length === 0) return converted;
+  const params = sigs[0]!.getParameters();
+  return converted.map((cs, i) => {
+    if (i >= params.length || i >= args.length) return cs;
+    const pdecl = params[i]!.getDeclarations()[0];
+    if (pdecl === undefined) return cs;
+    const ptype = (pdecl as import("ts-morph").ParameterDeclaration).getType?.() ?? (pdecl as Node).getType();
+    const ptText = normalizeTypeShape(ptype.getText());
+    if (!ptText.startsWith("{")) return cs;
+    let carrier: string;
+    try {
+      carrier = typeNodeToCs(ptText);
+    } catch {
+      return cs;
+    }
+    if (!/^[A-Z]\w*$/.test(carrier)) return cs;
+    const argNode = args[i]!;
+    if (argNode.getKind() === SyntaxKind.ObjectLiteralExpression) return cs;
+    const argType = argNode.getType();
+    const argSimple = simpleTypeName(normalizeTypeShape(argType.getText()));
+    if (argSimple === carrier) return cs;
+    if (!/^[A-Z]\w*$/.test(argSimple)) return cs;
+    const frameFields = ptype.getProperties().map((sym) => sym.getName());
+    if (frameFields.length === 0) return cs;
+    if (!frameFields.every((f) => argType.getProperty(f) !== undefined)) return cs;
+    const entries = frameFields.map((f): readonly [string, CsExpr] => [f, member(cs, f)]);
+    return { kind: "objinit", typeName: carrier, entries } as CsExpr;
+  });
 }
 
 /** simple final-segment name of a normalized type shape. */

@@ -264,7 +264,8 @@
         },
         {
           "name": "applyWriteOnlyAuditDelta",
-          "status": "converted"
+          "status": "unresolved",
+          "detail": "unsupported construct: type annotation '{ old: unknown; new: unknown }' — not in the internal type table"
         },
         {
           "name": "remapReturningRow",
@@ -297,7 +298,7 @@
         {
           "name": "Repository",
           "status": "unresolved",
-          "detail": "instance-class emitted with 35 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent: unsupported construct: parameter 'evt' of emitEntityEvent; bulkBegin: unsupported construct: return type of bulkBegin; obliviateRows: unsupported construct: parameter 'targets' of obliviateRows; fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findById: unsupported construct: parameter 'id'"
+          "detail": "instance-class emitted with 38 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent: unsupported construct: parameter 'evt' of emitEntityEvent; bulkBegin: unsupported construct: return type of bulkBegin; obliviateRows: unsupported construct: parameter 'targets' of obliviateRows; fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findById: unsupported construct: parameter 'id'"
         },
         {
           "name": "Queryable",
@@ -942,6 +943,76 @@
           "name": "PartitionField",
           "status": "excluded",
           "detail": "language-metaprogramming engine binding — TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native"
+        }
+      ]
+    },
+    {
+      "source": "src/meta/entity-ts-to-pg.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/EntityTsToPg.cs",
+      "symbols": [
+        {
+          "name": "applyTypeModifiers",
+          "status": "converted"
+        },
+        {
+          "name": "semanticPin",
+          "status": "converted"
+        },
+        {
+          "name": "jsTypePin",
+          "status": "converted"
+        },
+        {
+          "name": "stripTypeModifiers",
+          "status": "converted"
+        },
+        {
+          "name": "annotationKey",
+          "status": "converted"
+        },
+        {
+          "name": "canonicalPgType",
+          "status": "converted"
+        },
+        {
+          "name": "pgTypeFromAnnotation",
+          "status": "converted"
+        },
+        {
+          "name": "inferPgTypeFromEntityColumn",
+          "status": "converted"
+        },
+        {
+          "name": "resolvePgTypeForSchema",
+          "status": "converted"
+        },
+        {
+          "name": "assertPgTypeCompatible",
+          "status": "converted"
+        },
+        {
+          "name": "columnTypeWarnings",
+          "status": "converted"
+        },
+        {
+          "name": "EntityColumnTypeHints",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "JsTypeCtor",
+          "status": "excluded",
+          "detail": "constructor-signature intersection of the JsType union — class constructors as values are System.Type in the mirror (the EntityClass design); positions collapse to object? with the same coverage note"
+        },
+        {
+          "name": "JsType",
+          "status": "excluded",
+          "detail": "value-space union (codec-name strings | class constructors) — the runtime values flow through untouched as object? in every member position exactly like the reference; typeof-discrimination converts to the System.Type test verbatim. The exhaustiveness precision loss is compile-time-only even in the reference, coverage-noted here."
+        },
+        {
+          "name": "EntityTypeWarning",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
         }
       ]
     }

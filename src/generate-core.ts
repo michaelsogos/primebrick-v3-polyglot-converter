@@ -14,7 +14,7 @@ import { convertFunctionBody, restructureClosures, internalSignature } from "./c
 import { convertInstanceClass } from "./convert-class.js";
 import { ConversionUnsupported } from "./convert-expr.js";
 import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertUnionFlattenedCarrier, convertStringEnum, convertPortInterface, mapDalMemberType, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
-  SPREAD_TYPE, FRAME_CARRIERS, MAP_ACCESS_TYPE, escapeCarrierDocXml } from "./support-emit.js";
+  SPREAD_TYPE, FRAME_CARRIERS, MAP_ACCESS_TYPE, TYPE_ERROR_TYPE, LIST_CHAIN_TYPE, escapeCarrierDocXml } from "./support-emit.js";
 import { emitStatements } from "./csharp-emit.js";
 import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
 import { generateTargetRs } from "./rs-emit.js";
@@ -121,7 +121,17 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   const members: MemberEmission[] = [];
 
   // conversion context sets — the module shape drives every type-directed rule.
-  const internalNames = new Set(analysis.internalFunctions.map((f) => f.getName() ?? "").filter((n) => n.length > 0));
+  // Exported function names join the renaming set: same-module exported
+  // functions emit PascalCase exactly like internal ones, so call sites must
+  // rewrite identically — the batch-12 isEntityClass/syncImplicitEntityColumns
+  // census family (definitions PascalCase, call sites verbatim camelCase —
+  // CS0103). Shell-seam shadowing semantics are unaffected: a local function
+  // of either visibility shadows the import exactly the same way.
+  const internalNames = new Set(
+    [...analysis.internalFunctions, ...analysis.exportedFunctions]
+      .map((f) => f.getName() ?? "")
+      .filter((n) => n.length > 0),
+  );
   const constNames = new Set(analysis.moduleConsts.filter((c) => !c.isExternalEngineBinding).map((c) => c.name));
   const ifaceNames = new Set(analysis.interfaces.map((i) => i.getName()));
   // §6.5 cross-target resolution — imported converted symbols resolve to
@@ -174,6 +184,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   interfaceMembers.set("RetentionDeclFrame", ["column", "duration"]);
   interfaceMembers.set("PartitionChildOfDeclFrame", ["parentTable", "parentSchema", "refColumn", "parentRefColumn"]);
   interfaceMembers.set("IndexDeclFrame", ["name", "columns", "using", "opclass", "where", "sort", "nulls", "with", "expressions", "isUnique"]);
+  interfaceMembers.set("IndexSpecColFrame", ["sqlName", "sort", "nulls"]);
   interfaceMembers.set("ForeignKeyDeclFrame", ["column", "refSchema", "refTable", "refColumn", "onDelete", "onUpdate", "name"]);
   interfaceMembers.set("RetentionOptsFrame", ["duration"]);
   // discriminated-union flattened carriers — the subset-match direction uses
@@ -302,9 +313,14 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
         paramsResolved = false;
         break;
       }
-      // TS optional value-typed param → C# nullable with null default — the
-      // absence channel is part of the wire contract, never a bare 0/false.
-      const nullable = p.isOptional() && ["double", "bool", "int", "long"].includes(csType) ? `${csType}?` : csType;
+      // TS optional param → C# nullable with null default — but ONLY when
+      // absence is actually possible inside the body: a parameter carrying a
+      // real default (`fallback = "public"`) is populated by construction —
+      // nullifying it poisons every downstream coalesce chain (the batch-12
+      // SchemaDomain CS8604/CS8603 regression). Absence-typed means: optional
+      // with no initializer, or an explicit `= undefined` initializer.
+      const absencePossible = p.isOptional() && (!init || init.getKind() === SyntaxKind.UndefinedKeyword);
+      const nullable = absencePossible && !csType.endsWith("?") ? `${csType}?` : csType;
       // reference default values carry verbatim — the default IS contract
       // (`fallback = "public"` is behavioral, `= null` would invert it).
       // Bounded: string literals and empty array literals — anything else
@@ -672,9 +688,27 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   // support-type assembly — deterministic scan of everything emitted: an
   // idiom's support lands exactly when the conversion used it. Dead support
   // code is impossible by construction.
-  const scanText = bodyTextScan.join("\n") + members.map((m) => m.rawBody ?? "").join("\n")
+  // internal object-shaped type aliases — the registration-model shapes
+  // (ColumnRegistration/CalculatedRegistration/ClassEntityMeta in
+  // entity-decorators): zero exported presence in the reference, yet the
+  // converted reader chain types its registrations through them. Computed
+  // BEFORE the support scan so a selected carrier's own references
+  // (seqBound → SequenceDecl et al.) feed the frame selection — the
+  // transitive-scan doctrine extended to internal carriers (batch-12).
+  const preScanText = bodyTextScan.join("\n") + members.map((m) => m.rawBody ?? "").join("\n")
     + publicTypes.join("\n")
     + members.map((m) => m.parameters.map((pp) => pp.csType).join(" ") + " " + m.returnType).join("\n");
+  const internalAliasTypes: string[] = [];
+  for (const alias of analysis.internalTypeAliases) {
+    if (!preScanText.includes(alias.getName())) continue;
+    try {
+      const imapper = target.memberSemantics === "internal" ? mapDalMemberType : undefined;
+      internalAliasTypes.push(imapper ? convertTypeAliasCarrier(alias, imapper) : convertTypeAliasCarrier(alias));
+    } catch (e) {
+      throw new Error(`internal type-alias carrier ${alias.getName()} conversion loud: ${(e as Error).message}`);
+    }
+  }
+  const scanText = preScanText + internalAliasTypes.join("\n");
   // shared-support ownership gate — consuming modules reference the support
   // cross-assembly (global::PrimeBrick.Core.…) and must never re-emit it:
   // the duplication was the CS0104 ambiguity verified empirically (CS-W02
@@ -696,14 +730,43 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   // it. The duplication the compile gate condemned (CS0101) is impossible
   // again by construction.
   if (target.orderedSetOwner === true && scanText.includes("OrderedSet<")) supportTypes.push(ORDERED_SET_TYPE);
-  if (scanText.includes("Spread.Merge") || scanText.includes("Spread.Enumerate")) supportTypes.push(SPREAD_TYPE);
-  if (scanText.includes("MapGetOrNull")) supportTypes.push(MAP_ACCESS_TYPE);
+  // assembly-local support ownership — the second consumer arrived in
+  // CS-W03 batch-12 (EntityDecorators joins Repository inside dal-cs, both
+  // scan Spread/MapAccess): per-target scan-driven emission duplicates the
+  // types in the assembly (CS0101/CS0111 — the compile gate spoke). Exactly
+  // one target per assembly owns the emission — unconditionally, since the
+  // owner cannot scan what only its consumers use — and every consumer
+  // references the types same-assembly. The owner must be a target inside
+  // the compile perimeter from the start (types/types.ts, batch-11) so
+  // inclusion order can never orphan the consumers. Zero MG1 surface: no
+  // core-cs/sdk-cs generated file scans either type (verified batch-12).
+  if (target.assemblySupportOwner === true) {
+    supportTypes.push(SPREAD_TYPE);
+    supportTypes.push(MAP_ACCESS_TYPE);
+    // unconditional exactly like MAP_ACCESS — the owner cannot scan for
+    // consumer needs (SortChain appears in entity-decorators, never in
+    // types.ts): assembly-level support emits whole, consumers reference
+    // same-assembly. The type is small and behaviorally inert when unused.
+    supportTypes.push(LIST_CHAIN_TYPE);
+    // the doc text carries the wire-contract literal "TypeError: <message>" —
+    // raw angle brackets are malformed XML inside the doc comment (the
+    // batch-10 CS1570 family) — escape at emission exactly like the frames.
+    supportTypes.push(escapeCarrierDocXml(TYPE_ERROR_TYPE));
+  }
   // transitive frame scan — nested frames referenced only inside another
   // carrier's own body (the batch-9 mega-frame family) never appear in the
   // scan text: selection iterates to fixpoint so a selected frame's body
   // contributes its own references. Deterministic: discovery order follows
   // the entries order each pass — scan-direct frames keep the exact legacy
   // sequence (byte-identical regeneration of every pre-batch-9 output).
+  // cross-target frame ownership — a frame carrier consumed by a second
+  // target inside the same assembly duplicates exactly like the support
+  // types did (CS0101 — the compile gate speaks loud by construction).
+  // The owning target emits it (the module whose shape the frame is);
+  // consumers declare frameExclusions and reference the type same-assembly.
+  // EntitySchemaMeta: schema-domain owns, entity-decorators consumes (the
+  // structural-projection adaptation, batch-12).
+  const frameExclusions = new Set<string>(target.frameExclusions ?? []);
   const frameEntries = Object.entries(FRAME_CARRIERS);
   const selectedFrames: string[] = [];
   const frameScanParts = [scanText];
@@ -713,6 +776,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     const frameScanText = frameScanParts.join("\n");
     for (const [frameName, frameText] of frameEntries) {
       if (selectedFrames.includes(frameName)) continue;
+      if (frameExclusions.has(frameName)) continue;
       if (frameScanText.includes(frameName)) {
         selectedFrames.push(frameName);
         frameScanParts.push(frameText);
@@ -725,6 +789,9 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   for (const iface of analysis.interfaces) {
     if (!iface.isExported() && scanText.includes(iface.getName())) helperTypes.push(convertInterfaceToClass(iface));
   }
+  // internal type-alias carriers — precomputed before the support scan so
+  // their bodies feed frame selection; emitted exactly once, scan-driven.
+  for (const text of internalAliasTypes) helperTypes.push(text);
 
   const emittedText = emitSkeleton({
     targetNamespace: target.targetNamespace,

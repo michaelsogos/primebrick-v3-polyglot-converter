@@ -7,7 +7,7 @@
  */
 import type { InterfaceDeclaration } from "ts-morph";
 import { SyntaxKind } from "ts-morph";
-import { csIdent } from "./transpile.js";
+import { csIdent, mapType } from "./transpile.js";
 import { COLUMN_META_SHAPE } from "./megaframe-keys.js";
 
 /** the ordered object node — the ratified value-model type (public API). */
@@ -243,9 +243,44 @@ function mapPublicMemberType(typeText: string, optional: boolean): string {
         return inner.endsWith("?") ? inner : inner + "?";
       }
       // string-literal union aliases — type positions are string, literals verbatim.
-      if (t === "SqlOperator" || t === "SqlSortDirection" || t === "SqlJoinType" || t === "SqlExpressionOperand" || t === "WithDeletedRecords" || t === "OnConflictMode" || t === "VectorDistanceOp" || t === "AuditAction") return optional ? "string?" : "string";
+      if (t === "SqlOperator" || t === "SqlSortDirection" || t === "SqlJoinType" || t === "SqlExpressionOperand" || t === "WithDeletedRecords" || t === "OnConflictMode" || t === "VectorDistanceOp" || t === "AuditAction" || t === "IndexMethod" || t === "ForeignKeyAction" || t === "ColumnDefault" || t === "PgColumnType" || t === "AuditableFieldType" || t === "DeletableFieldType" || t === "CloneFieldType" || t === "SynchronizableFieldType") return optional ? "string?" : "string";
+      if (t === "JsType") return optional ? "object?" : "object";
+      // PropertyKey — entity keys are SQL-named strings in practice (the
+      // ratified collapse of the transpile table, coverage-noted): symbols/
+      // numbers never key a wire column.
+      if (t === "PropertyKey") return "string";
       // constructor token — the reified class mirror.
       if (t === "EntityClass") return "global::System.Type";
+      // Set<K> member positions — insertion-ordered mirror OrderedSet<K>
+      // (ratified doctrine: JS Set iteration order is contract). PropertyKey
+      // collapses to string exactly like in the Map fold.
+      if (t.startsWith("Set<") || t.startsWith("ReadonlySet<")) {
+        const sinner = t.slice(t.indexOf("<") + 1, -1).trim();
+        const sv = sinner === "PropertyKey" ? "string" : mapPublicMemberType(sinner, false).replace(/\?$/, "");
+        const os = `OrderedSet<${sv}>`;
+        return optional ? os + "?" : os;
+      }
+      // Map<K, V> member positions — recursive depth-aware fold, same mirror
+      // as the expression-layer dictionary conversion. The verbatim-gapp
+      // branch below deliberately excludes Map<>; without this handler the
+      // member collapsed to object? (the batch-12 indexSpecs census family —
+      // foreach/destructuring over the object-typed field never compiles).
+      if (t.startsWith("Map<") || t.startsWith("WeakMap<") || t.startsWith("ReadonlyMap<")) {
+        const innerArgs = t.slice(t.indexOf("<") + 1, -1);
+        let mdepth = 0; let mcommaAt = -1;
+        for (let ci = 0; ci < innerArgs.length; ci++) {
+          const ch = innerArgs[ci];
+          if (ch === "<") mdepth++;
+          else if (ch === ">") mdepth--;
+          else if (ch === "," && mdepth === 0) { mcommaAt = ci; break; }
+        }
+        if (mcommaAt > 0) {
+          const k = mapPublicMemberType(innerArgs.slice(0, mcommaAt).trim(), false).replace(/\?$/, "");
+          const v = mapPublicMemberType(innerArgs.slice(mcommaAt + 1).trim(), false).replace(/\?$/, "");
+          const dict = `global::System.Collections.Generic.Dictionary<${k}, ${v}>`;
+          return optional ? dict + "?" : dict;
+        }
+      }
       // generic applications on converted carriers — verbatim head, args recursive.
       const gapp = t.match(/^([A-Z]\w*)<(.+)>$/);
       if (gapp && !t.startsWith("Record<") && !t.startsWith("Array<") && !t.startsWith("ReadonlyArray<") && !t.startsWith("Promise<") && !t.startsWith("Map<") && !t.startsWith("Set<")) {
@@ -268,6 +303,17 @@ function mapPublicMemberType(typeText: string, optional: boolean): string {
         const inner = mapPublicMemberType(t.slice(0, -2).trim(), false).replace(/\?$/, "");
         const list = `global::System.Collections.Generic.List<${inner}>`;
         return optional ? list + "?" : list;
+      }
+      // generalized-table delegation — one type system, never two tables
+      // (the ratified unification doctrine): shape-keyed frame entries live
+      // in the transpile table and member positions must see them too —
+      // the reasonCompanionOf/reasonVocabularyOf census family collapsed
+      // to object? exactly because the lookup stopped here.
+      {
+        const generalized = mapType(t);
+        if (generalized !== null && generalized !== "object?") {
+          return optional && !generalized.endsWith("?") ? generalized + "?" : generalized;
+        }
       }
       return "object?";
   }
@@ -397,6 +443,24 @@ public static class MapAccess
     /// <summary>Get the value or null/default when the key is absent — the exact Map.get mirror.</summary>
     public static V? MapGetOrNull<K, V>(this global::System.Collections.Generic.Dictionary<K, V> map, K key) where K : notnull
         => map.TryGetValue(key, out var v) ? v : default;
+    /// <summary>Set and return the map — the exact JS Map.set chain mirror (set returns the map for chaining; the C# indexer assignment yields the value, never the receiver).</summary>
+    public static global::System.Collections.Generic.Dictionary<K, V> MapSetChain<K, V>(this global::System.Collections.Generic.Dictionary<K, V> map, K key, V value) where K : notnull
+    {
+        map[key] = value;
+        return map;
+    }
+}
+`;
+
+export const LIST_CHAIN_TYPE = `/// <summary>In-place list sort returning the receiver — the exact JS Array.prototype.sort chain mirror (sort mutates in place AND returns the same array reference; List.Sort returns void).</summary>
+public static class ListChain
+{
+    /// <summary>Sort in place with the comparator and return the same list — mutation and chain value exactly like JS.</summary>
+    public static global::System.Collections.Generic.List<T> SortChain<T>(this global::System.Collections.Generic.List<T> list, global::System.Comparison<T> comparison)
+    {
+        list.Sort(comparison);
+        return list;
+    }
 }
 `;
 
@@ -443,6 +507,14 @@ public sealed class OrderedSet<T> : global::System.Collections.Generic.IEnumerab
  * exactly (an index-assignment on an existing key updates in place, never
  * reorders). Emitted scan-driven — single consumer per assembly today.
  */
+export const TYPE_ERROR_TYPE = `/// <summary>Mirror of the JavaScript TypeError builtin — the exception type NAME is wire contract (the entity-meta-derivation oracle measures thrown outcomes as "TypeError: &lt;message&gt;").</summary>
+public class TypeError : global::System.Exception
+{
+    /// <summary>Create with the verbatim reference message.</summary>
+    public TypeError(string message) : base(message) { }
+}
+`;
+
 export const SPREAD_TYPE = `/// <summary>JS object-spread merge semantics over record frames — later operands override, insertion positions hold (copy + in-place index assignment).</summary>
 public static class Spread
 {
@@ -461,16 +533,24 @@ public static class Spread
     {
         var result = new global::System.Collections.Generic.Dictionary<string, object?>();
         if (source is null) return result;
-        if (source is global::System.Collections.Generic.IDictionary<string, object?> dict)
+        // non-generic IDictionary recognition — typed Dictionary<string, V> does
+        // NOT implement IDictionary<string, object?> (no generic variance): the
+        // generic-only check dropped typed dictionaries into the reflection path,
+        // where the Item indexer invoke explodes (parameter count mismatch).
+        // Every converted record/map carrier is a typed dictionary — the
+        // non-generic interface is the honest recognition seam.
+        if (source is global::System.Collections.IDictionary dict)
         {
-            foreach (var kv in dict) result[kv.Key] = kv.Value;
+            foreach (global::System.Collections.DictionaryEntry kv in dict) result[(string)kv.Key] = kv.Value;
             return result;
         }
         var type = source.GetType();
         foreach (var field in type.GetFields(global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.Public))
             result[field.Name] = field.GetValue(source);
         foreach (var prop in type.GetProperties(global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.Public))
-            if (prop.CanRead) result[prop.Name] = prop.GetValue(source);
+            // indexers are parameterized members — never enumerable own keys in
+            // the JS sense, and invoking them without index arguments throws.
+            if (prop.CanRead && prop.GetIndexParameters().Length == 0) result[prop.Name] = prop.GetValue(source);
         return result;
     }
 }
@@ -497,6 +577,68 @@ export function escapeCarrierDocXml(carrierText: string): string {
  * references them (scan-driven, dead support impossible by construction).
  */
 export const FRAME_CARRIERS: Record<string, string> = {
+  DictDirectionalFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ forward_label_field: string; inverse_label_field: string }</c> — mutable fields, object-literal population.</summary>
+public sealed class DictDirectionalFrame
+{
+    /// <summary>Wire field forward_label_field.</summary>
+    public string forward_label_field = null!;
+    /// <summary>Wire field inverse_label_field.</summary>
+    public string inverse_label_field = null!;
+}
+`,
+  DictFacet: `/// <summary>Carrier curated from the reference interface <c>DictFacet</c> (@primebrick/core entity-meta.ts) — pure-data wire shape outside the dal conversion perimeter; retires when core entity-meta converts (batch-12 ledgered transitional).</summary>
+public sealed class DictFacet
+{
+    /// <summary>Wire field group_field.</summary>
+    public string? group_field;
+    /// <summary>Wire field order_field.</summary>
+    public string? order_field;
+    /// <summary>Wire field directional.</summary>
+    public DictDirectionalFrame? directional;
+}
+`,
+  RelationFacet: `/// <summary>Carrier curated from the reference interface <c>RelationFacet</c> (@primebrick/core entity-meta.ts) — pure-data wire shape outside the dal conversion perimeter; retires when core entity-meta converts (batch-12 ledgered transitional).</summary>
+public sealed class RelationFacet
+{
+    /// <summary>Wire field parent_field.</summary>
+    public string parent_field = null!;
+    /// <summary>Wire field child_field.</summary>
+    public string child_field = null!;
+    /// <summary>Wire field type_field.</summary>
+    public string? type_field;
+    /// <summary>Wire field hierarchical.</summary>
+    public bool? hierarchical;
+}
+`,
+  SequenceDecl: `/// <summary>Carrier curated from the reference interface <c>SequenceDecl</c> (@primebrick/core sequence.ts) — pure-data wire shape outside the dal conversion perimeter; retires when core sequence converts (batch-12 ledgered transitional). SequenceSezToken positions are string per the ratified string-union precedent.</summary>
+public sealed class SequenceDecl
+{
+    /// <summary>Wire field pattern.</summary>
+    public string pattern = null!;
+    /// <summary>Wire field step.</summary>
+    public global::System.Numerics.BigInteger step;
+    /// <summary>Wire field start.</summary>
+    public global::System.Numerics.BigInteger start;
+    /// <summary>Wire field tz.</summary>
+    public string? tz;
+    /// <summary>Wire field sez.</summary>
+    public string? sez;
+    /// <summary>Wire field sez2.</summary>
+    public string? sez2;
+    /// <summary>Wire field sez3.</summary>
+    public string? sez3;
+    /// <summary>Wire field revive_every.</summary>
+    public string? revive_every;
+    /// <summary>Wire field revive_grace.</summary>
+    public string? revive_grace;
+    /// <summary>Wire field revive_slot.</summary>
+    public string? revive_slot;
+    /// <summary>Resolution-time field uuid — phase-flattened from the reference intersection <c>SequenceBound = SequenceDecl &amp; { uuid: string; name: string }</c>: the authored declaration never carries it, the resolution copy fills it. Absent-in-phase IS the runtime truth — the ratified union-flattened carrier doctrine applied across the phase boundary.</summary>
+    public string? uuid;
+    /// <summary>Resolution-time field name — same phase-flattening as uuid.</summary>
+    public string? name;
+}
+`,
   ReasonVocabularyOfFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ ownerTable: string; parentField: string }</c> — mutable fields, object-literal population.</summary>
 public sealed class ReasonVocabularyOfFrame
 {
@@ -556,6 +698,17 @@ public sealed class PartitionChildOfDeclFrame
     public string parentRefColumn = null!;
 }
 `,
+  IndexSpecColFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ sqlName: string; sort?: "asc" | "desc"; nulls?: "first" | "last" }</c> — mutable fields, object-literal population.</summary>
+public sealed class IndexSpecColFrame
+{
+    /// <summary>Wire field sqlName.</summary>
+    public string sqlName = null!;
+    /// <summary>Wire field sort.</summary>
+    public string? sort;
+    /// <summary>Wire field nulls.</summary>
+    public string? nulls;
+}
+`,
   IndexDeclFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ name: string; columns: string[]; using: IndexMethod; opclass?: string; where?: string; sort?: ("asc" | "desc")[]; nulls?: ("first" | "last")[]; with?: Record<string, string | number>; expressions?: string[]; isUnique?: boolean }</c> — mutable fields, object-literal population.</summary>
 public sealed class IndexDeclFrame
 {
@@ -598,6 +751,42 @@ public sealed class ForeignKeyDeclFrame
     public string onUpdate = null!;
     /// <summary>Wire field name.</summary>
     public string name = null!;
+}
+`,
+  EntityAnnotationInfo: `/// <summary>Per-property type facts extracted from source — the frame carrier of the reference exported type alias <c>EntityAnnotationInfo</c> (entity-annotation-extract.ts — compiler-extraction machinery, never in conversion scope; the data shape is the exact contract, runtime-absent in the oracle paths). Mutable fields, object-literal population.</summary>
+public sealed class EntityAnnotationInfo
+{
+    /// <summary>Property name as declared.</summary>
+    public string prop = null!;
+    /// <summary>Raw annotation text.</summary>
+    public string annotation = null!;
+    /// <summary>Checker-resolved display type — aliases preserved.</summary>
+    public string typeName = null!;
+    /// <summary>Wire field optional.</summary>
+    public bool optional;
+    /// <summary>Wire field nullableUnion.</summary>
+    public bool nullableUnion;
+    /// <summary>Wire field isArray.</summary>
+    public bool isArray;
+    /// <summary>Array element resolved name (when isArray).</summary>
+    public string? elementTypeName;
+    /// <summary>Wire field isStringLiteralUnion.</summary>
+    public bool isStringLiteralUnion;
+    /// <summary>Wire field isObjectLike.</summary>
+    public bool isObjectLike;
+    /// <summary>Wire field isUnmappable.</summary>
+    public bool isUnmappable;
+    /// <summary>Absolute source file of the declaring class.</summary>
+    public string file = null!;
+}
+`,
+  ForeignKeyRegistrationFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ target: () => EntityClass; opts: ForeignKeyOptions }</c> — the lazy target thunk mirrors as the exact reified-constructor factory delegate (circular-dependency contract unchanged); mutable fields, object-literal population.</summary>
+public sealed class ForeignKeyRegistrationFrame
+{
+    /// <summary>Wire field target — the lazy thunk, invoked at metadata-assembly time exactly like the reference.</summary>
+    public global::System.Func<global::System.Type> target = null!;
+    /// <summary>Wire field opts.</summary>
+    public ForeignKeyOptions opts = null!;
 }
 `,
   IndexGroupColFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ sqlName: string; order: number; sort?: "asc" | "desc"; nulls?: "first" | "last" }</c> — mutable fields, object-literal population.</summary>
@@ -717,6 +906,8 @@ public sealed class EntityPersistenceColumnMeta
     public bool? isPartition;
     /// <summary>Wire field partitionOpts.</summary>
     public PartitionOptions? partitionOpts;
+    /// <summary>Wire field isRetention.</summary>
+    public bool? isRetention;
     /// <summary>Wire field retentionOpts.</summary>
     public RetentionOptsFrame? retentionOpts;
 }
@@ -1363,6 +1554,8 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
     case "any": return "object?";
     case "bigint": return opt("global::System.Numerics.BigInteger");
     case "Date": return opt("global::System.DateTimeOffset");
+    case "PropertyKey": return "string"; // SQL-named collapse — same ratified rule as the transpile table
+    case "EntityEventsConfig": return "object?"; // false | frame mixed union — manifest-excluded compile-time-only type; positions collapse (batch-11 ratification, transpile table twin)
     case "EntityClass": return opt("global::System.Type");
     case "Function": return opt("global::System.Type");
     case "string | symbol": return opt("string");
@@ -1371,7 +1564,10 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
     // string-literal union aliases + string enum — type positions are string;
     // the literals/const-members at use sites convert verbatim (D-W5 mirror).
     case "WithDeletedRecords": case "OnConflictMode": case "VectorDistanceOp": case "AuditAction": case "SqlOperator": case "SqlSortDirection": case "SqlJoinType": case "SqlExpressionOperand":
+    case "IndexMethod": case "ForeignKeyAction": case "ColumnDefault": case "PgColumnType":
+    case "AuditableFieldType": case "DeletableFieldType": case "CloneFieldType": case "SynchronizableFieldType":
       return opt("string");
+    case "JsType": return opt("object");
     case "TEntity": return "TEntity";
     case "TEntity[]": return opt("global::System.Collections.Generic.List<TEntity>");
     default: break;
@@ -1390,6 +1586,22 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
   // import-type references strip to the bare name — same normalizeTypeShape
   // precedent as the wire carriers (MG1).
   const importStripped = t.replace(/^import\("[^"]*"\)\./, "");
+  // import-qualified collapse — the strip must not resurrect the excluded
+  // compile-time-only type as a verbatim reference (no such carrier exists
+  // in the mirror world — the batch-11 exclusion ratification).
+  if (importStripped === "EntityEventsConfig") return "object?";
+  // union-element arrays — `(string | IndexSpecColumn)[]`: the element
+  // collapses to object? exactly like every union position (the ratified
+  // collapse doctrine) but the COLLECTION shape is never part of the
+  // collapse — iteration/.map/.length are the reference semantics the
+  // bodies use. Twin rule of the transpile-table entry — same doctrine,
+  // member-narrowing context.
+  if (importStripped.endsWith("[]")) {
+    const elem = importStripped.slice(0, -2).trim();
+    if (elem.startsWith("(") && elem.endsWith(")") && elem.includes(" | ")) {
+      return opt("global::System.Collections.Generic.List<object?>");
+    }
+  }
   if (/^[A-Z]\w*$/.test(importStripped)) return opt(importStripped);
   // Omit<X, keys> — compile-time-only field subtraction with zero runtime
   // presence: the runtime shape is identical to X (the omitted fields are
@@ -1418,7 +1630,40 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
     }
     if (commaAt > 0) {
       const k = mapDalMemberType(innerArgs.slice(0, commaAt).trim(), false).replace(/\?$/, "");
-      const v = mapDalMemberType(innerArgs.slice(commaAt + 1).trim(), true);
+      // value nullability mirrors the reference exactly — TS Record values
+      // are non-null when V is non-null, and the mirror must not widen:
+      // the missing-key tolerance lives in the READ path (MapGetOrNull
+      // returns V? regardless), never in the stored-value type. The
+      // historical forced-true widened every value nullable — a pure
+      // precision loss that turned the batch-12 meta construction into
+      // generic-nullability mismatches (CS8619) and phantom dereference
+      // errors (CS8602) at every enumeration. Nullable inners keep their
+      // own nullability through the recursion; non-null inners stay exact.
+      const v = mapDalMemberType(innerArgs.slice(commaAt + 1).trim(), false);
+      return opt(`global::System.Collections.Generic.Dictionary<${k}, ${v}>`);
+    }
+  }
+  // Set<K> member positions — OrderedSet<K> insertion-ordered mirror.
+  if (importStripped.startsWith("Set<") || importStripped.startsWith("ReadonlySet<")) {
+    const sinner = importStripped.slice(importStripped.indexOf("<") + 1, -1).trim();
+    const sv = sinner === "PropertyKey" ? "string" : mapDalMemberType(sinner, false).replace(/\?$/, "");
+    return opt(`OrderedSet<${sv}>`);
+  }
+  // Map<K, V> member positions — recursive depth-aware fold: the verbatim
+  // gapp branch below would emit the TS container name as-is (no such C#
+  // type); the dictionary mirror is the exact collection contract.
+  if (importStripped.startsWith("Map<") || importStripped.startsWith("WeakMap<") || importStripped.startsWith("ReadonlyMap<")) {
+    const innerArgs = importStripped.slice(importStripped.indexOf("<") + 1, -1);
+    let mdepth = 0; let mcommaAt = -1;
+    for (let ci = 0; ci < innerArgs.length; ci++) {
+      const ch = innerArgs[ci];
+      if (ch === "<") mdepth++;
+      else if (ch === ">") mdepth--;
+      else if (ch === "," && mdepth === 0) { mcommaAt = ci; break; }
+    }
+    if (mcommaAt > 0) {
+      const k = mapDalMemberType(innerArgs.slice(0, mcommaAt).trim(), false).replace(/\?$/, "");
+      const v = mapDalMemberType(innerArgs.slice(mcommaAt + 1).trim(), false).replace(/\?$/, "");
       return opt(`global::System.Collections.Generic.Dictionary<${k}, ${v}>`);
     }
   }
@@ -1443,6 +1688,7 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
   if (t === COLUMN_META_SHAPE) return opt("EntityPersistenceColumnMeta");
   if (t === "{ sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }") return opt("IndexGroupColFrame");
   if (t === "{ cols: { sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }[]; using: IndexMethod; opclass?: string; where?: string; with?: Record<string, string | number> }") return opt("IndexGroupFrame");
+  if (t === "{ sqlName: string; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }") return opt("IndexSpecColFrame");
   if (t === "{ ownerTable: string; parentField: string }") return opt("ReasonVocabularyOfFrame");
   if (t === "{ propertyKey: string; sqlName: string; expr: string; pgType?: string; nullable?: boolean }") return opt("CalculatedMetaFrame");
   if (t === "{ column: string; interval: string; keepTable: boolean; premake?: number }") return opt("PartitionDeclFrame");
@@ -1452,6 +1698,7 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
   if (t === "{ column: string; refSchema: string; refTable: string; refColumn: string; onDelete: ForeignKeyAction; onUpdate: ForeignKeyAction; name: string }") return opt("ForeignKeyDeclFrame");
   if (t === "{ name: string; order: number }") return opt("UniqueMembershipFrame");
   if (t === "{ duration: string }") return opt("RetentionOptsFrame");
+  if (t === "{ target: () => EntityClass; opts: ForeignKeyOptions }") return opt("ForeignKeyRegistrationFrame");
   // Record<string, frame> recursion — the indexed-access-resolved columns
   // meta is the family head: typed dictionaries, never object? collapse.
   if (t.startsWith("Record<string, {") && t.endsWith("}>")) {

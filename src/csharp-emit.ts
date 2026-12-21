@@ -46,7 +46,7 @@ export type CsExpr =
 
 /** C# operator precedence — the emission contract for parenthesization. */
 const PREC: Record<string, number> = {
-  "??": 1, "?": 2, "||": 3, "&&": 4, "|": 5, "^": 6, "&": 7,
+  "?": 1, "??": 2, "||": 3, "&&": 4, "|": 5, "^": 6, "&": 7,
   "==": 8, "!=": 8, "<": 9, ">": 9, "<=": 9, ">=": 9, "is": 9,
   "<<": 10, ">>": 10, "+": 11, "-": 11, "*": 12, "/": 12, "%": 12,
 };
@@ -54,7 +54,7 @@ const PREC: Record<string, number> = {
 function precOf(e: CsExpr): number {
   switch (e.kind) {
     case "assign": return 0;
-    case "ternary": return 2;
+    case "ternary": return 1;
     case "bin": return PREC[e.op] ?? 11;
     case "is": return 9;
     case "un": return 13;
@@ -142,7 +142,7 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
       text = e.postfix ? `${emitExpr(e.operand, 14)}${e.op}` : `${e.op}${emitExpr(e.operand, 13)}`;
       break;
     case "ternary":
-      text = `${emitExpr(e.cond, 3)} ? ${emitExpr(e.then)} : ${emitExpr(e.else, 2)}`;
+      text = `${emitExpr(e.cond, 2)} ? ${emitExpr(e.then)} : ${emitExpr(e.else, 1)}`;
       break;
     case "assign": text = `${emitExpr(e.target)} ${e.op} ${emitExpr(e.value)}`; break;
     case "is": text = `${emitExpr(e.expr, 10)} is ${e.pattern}`; break;
@@ -195,7 +195,12 @@ export type CsStmt =
   | { readonly kind: "break" }
   | { readonly kind: "continue" }
   | { readonly kind: "try"; readonly body: readonly CsStmt[]; readonly catchBody?: readonly CsStmt[]; readonly catchVar?: string; readonly finallyBody?: readonly CsStmt[] }
+  | { readonly kind: "switch"; readonly expr: CsExpr; readonly cases: readonly SwitchCase[] }
+  | { readonly kind: "localfunc"; readonly name: string; readonly typeParams: readonly string[]; readonly params: readonly (readonly [string, string])[]; readonly returnType: string; readonly body: readonly CsStmt[] }
   | { readonly kind: "block"; readonly body: readonly CsStmt[] };
+
+/** one switch section — test null is the default clause. */
+export type SwitchCase = { readonly test: CsExpr | null; readonly body: readonly CsStmt[] };
 
 export interface EmitOptions {
   readonly indent: string;
@@ -250,6 +255,14 @@ function emitStatement(s: CsStmt, opt: EmitOptions, level: number, pad: string):
       return `${pad}for (${initText}; ${s.cond ? emitExpr(s.cond) : ""}; ${incText})\n${pad}{\n${inner(s.body)}${pad}}\n`;
     }
     case "foreach": return `${pad}foreach (${s.typeName ?? "var"} ${s.name} in ${emitExpr(s.iterable)})\n${pad}{\n${inner(s.body)}${pad}}\n`;
+    case "localfunc": {
+      const tps = s.typeParams.length > 0 ? `<${s.typeParams.join(", ")}>` : "";
+      const ps = s.params.map(([t, n]) => `${t} ${n}`).join(", ");
+      return `${pad}${s.returnType} ${s.name}${tps}(${ps})
+${pad}{
+${inner(s.body)}${pad}}
+`;
+    }
     case "return": return `${pad}return${s.expr ? ` ${emitExpr(s.expr)}` : ""};\n`;
     case "throw": return `${pad}throw ${emitExpr(s.expr)};\n`;
     case "break": return `${pad}break;\n`;
@@ -260,6 +273,14 @@ function emitStatement(s: CsStmt, opt: EmitOptions, level: number, pad: string):
         : "";
       const fin = s.finallyBody !== undefined ? `\n${pad}finally\n${pad}{\n${inner(s.finallyBody)}${pad}}` : "";
       return `${pad}try\n${pad}{\n${inner(s.body)}${pad}}${catchPart}${fin}\n`;
+    }
+    case "switch": {
+      const casePad = opt.indent.repeat(level + 1);
+      const parts = s.cases.map((c) => {
+        const label = c.test === null ? `${casePad}default:` : `${casePad}case ${emitExpr(c.test)}:`;
+        return `${label}\n${emitStatements(c.body, opt, level + 2)}`;
+      });
+      return `${pad}switch (${emitExpr(s.expr)})\n${pad}{\n${parts.join("")}${pad}}\n`;
     }
     case "block": return `${pad}{\n${inner(s.body)}${pad}}\n`;
   }
