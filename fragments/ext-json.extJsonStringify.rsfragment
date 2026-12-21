@@ -45,6 +45,12 @@ pub fn ext_json_stringify(data: &Value, space: Option<u32>) -> String {
                 }
                 out.push('}');
             }
+            // Semantic kinds serialize through their wire degradation —
+            // one mechanism, defined once on the value model (D-RS8), so
+            // the emitted bytes are the degraded tree by construction.
+            Value::Decimal(_) | Value::Instant(_) | Value::Bytes(_) | Value::Vector(_) => {
+                write_value(out, &v.to_wire(), space, depth);
+            }
         }
     }
 
