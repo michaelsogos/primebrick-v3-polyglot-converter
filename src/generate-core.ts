@@ -516,7 +516,18 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     const iname = iface.getName();
     if (iface.isExported()) {
       const hasMethods = iface.getMembers().some((m) => m.getKind() === SyntaxKind.MethodSignature);
-      if (hasMethods) {
+      const hasProps = iface.getMembers().some((m) => m.getKind() === SyntaxKind.PropertySignature);
+      if (hasMethods && hasProps) {
+        // mixed carrier — data fields plus function-valued members (the
+        // SequenceTokenSpec family): neither the pure port nor the pure
+        // wire shape. The delegate-field idiom in convertPublicInterface is
+        // the exact mirror of the reference usage (closures assigned in
+        // object literals, invoked as values).
+        const mapper = target.memberSemantics === "internal" ? mapDalMemberType : undefined;
+        const text = mapper ? convertPublicInterface(iface, mapper) : convertPublicInterface(iface);
+        publicTypes.push(text);
+        coverageSymbols.push({ name: iname, status: "converted", detail: "mixed carrier — data fields plus delegate-typed function-valued members (the exact mirror of the reference function-value slots)" });
+      } else if (hasMethods) {
         try {
           const text = convertPortInterface(iface);
           publicTypes.push(text);

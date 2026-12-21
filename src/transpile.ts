@@ -422,6 +422,15 @@ export function mapType(typeText: string): string | null {
         const partialInner = mapType(t.slice("Partial<".length, -1));
         if (partialInner !== null) return partialInner;
       }
+      // Partial<X-carrier> — optional-member version of a converted carrier.
+      // The wire-carrier mirror ALREADY models every optional member as a
+      // nullable field: a sparsely-populated carrier IS the exact runtime
+      // shape of the reference partial. Bounded to uppercase-led carrier
+      // names — Partial of anything else stays loud.
+      if (t.startsWith("Partial<") && t.endsWith(">")) {
+        const pcInner = t.slice("Partial<".length, -1).trim();
+        if (/^[A-Z]\w*$/.test(pcInner) && !["Record", "Map", "Set", "Array", "Promise"].includes(pcInner)) return pcInner;
+      }
       // Record<K, V> recursion — the batch-12 indexed-access family
       // (EntityPersistenceMeta["columns"] → Record<string, {meta shape}>):
       // verbatim re-emission is a type that does not exist in the mirror

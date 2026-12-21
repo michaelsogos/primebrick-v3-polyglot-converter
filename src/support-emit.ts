@@ -211,6 +211,45 @@ export function convertPublicInterface(
     lines.push(`    /// <summary>Wire field ${name}.</summary>\n`);
     lines.push(`    public ${mapped} ${csIdent(fieldName)}${needsNullForgiving ? " = null!;" : ";"}\n`);
   }
+  // mixed-carrier members — method signatures on a data shape. In the
+  // reference these are function-valued slots in practice: object literals
+  // assign closures, consumers invoke them as values (the SequenceTokenSpec
+  // catalog family — measured usage). The honest mirror is a delegate-typed
+  // field, never an interface method: the carrier stays a data shape and
+  // construction sites assign lambdas exactly like the reference object
+  // literals do. void-returning members mirror System.Action, value-returning
+  // System.Func — the C# delegate taxonomy is the exact mirror of the JS
+  // function-value taxonomy.
+  for (const memberItem of iface.getMembers()) {
+    if (memberItem.getKind() !== SyntaxKind.MethodSignature) continue;
+    const method = memberItem as import("ts-morph").MethodSignature;
+    const mname = method.getName();
+    const returnText = method.getReturnTypeNode()?.getText() ?? "void";
+    const paramTypes: string[] = [];
+    for (const param of method.getParameters()) {
+      paramTypes.push(memberMapper(param.getTypeNode()?.getText() ?? "unknown", param.hasQuestionToken()));
+    }
+    let delegateType: string;
+    if (returnText === "void") {
+      delegateType = paramTypes.length === 0 ? "global::System.Action" : `global::System.Action<${paramTypes.join(", ")}>`;
+    } else {
+      const csReturn = memberMapper(returnText, false).replace(/\?$/, "");
+      const allArgs = [...paramTypes, csReturn];
+      delegateType = `global::System.Func<${allArgs.join(", ")}>`;
+    }
+    const mJsdoc = method.getJsDocs()[0]?.getDescription().trim();
+    if (mJsdoc) {
+      lines.push(`    /// <summary>`);
+      for (const jl of mJsdoc.split("\n")) {
+        const clean = jl.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        if (clean) lines.push(`    /// ${clean}`);
+      }
+      lines.push(`    /// </summary>`);
+    } else {
+      lines.push(`    /// <summary>Function-valued field ${mname} — the reference method signature is a function-value slot in practice; the delegate field is the exact mirror.</summary>`);
+    }
+    lines.push(`    public ${delegateType} ${csIdent(mname)} = null!;\n`);
+  }
   lines.push("}\n");
   return lines.join("\n");
 }
@@ -283,7 +322,7 @@ function mapPublicMemberType(typeText: string, optional: boolean): string {
       }
       // generic applications on converted carriers — verbatim head, args recursive.
       const gapp = t.match(/^([A-Z]\w*)<(.+)>$/);
-      if (gapp && !t.startsWith("Record<") && !t.startsWith("Array<") && !t.startsWith("ReadonlyArray<") && !t.startsWith("Promise<") && !t.startsWith("Map<") && !t.startsWith("Set<")) {
+      if (gapp && !t.startsWith("Record<") && !t.startsWith("Array<") && !t.startsWith("ReadonlyArray<") && !t.startsWith("Promise<") && !t.startsWith("Map<") && !t.startsWith("Set<") && !["NonNullable", "Partial", "Required", "Pick", "Omit", "Readonly", "ReturnType"].includes(gapp[1] ?? "")) {
         const gargs = (gapp[2] ?? "").split(",").map((a) => {
           const inner = a.trim();
           if (inner === "any" || inner === "unknown") return "object?";

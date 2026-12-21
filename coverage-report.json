@@ -182,8 +182,8 @@
         },
         {
           "name": "SequenceTokenSpec",
-          "status": "unresolved",
-          "detail": "port conversion loud: port interface SequenceTokenSpec carries a non-method member — outside the port idiom"
+          "status": "converted",
+          "detail": "mixed carrier — data fields plus delegate-typed function-valued members (the exact mirror of the reference function-value slots)"
         },
         {
           "name": "SequenceDecl",
