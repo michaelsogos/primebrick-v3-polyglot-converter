@@ -46,7 +46,7 @@ export type CsExpr =
 
 /** C# operator precedence — the emission contract for parenthesization. */
 const PREC: Record<string, number> = {
-  "??": 1, "?": 2, "||": 3, "&&": 4, "|": 5, "^": 6, "&": 7,
+  "?": 1, "??": 2, "||": 3, "&&": 4, "|": 5, "^": 6, "&": 7,
   "==": 8, "!=": 8, "<": 9, ">": 9, "<=": 9, ">=": 9, "is": 9,
   "<<": 10, ">>": 10, "+": 11, "-": 11, "*": 12, "/": 12, "%": 12,
 };
@@ -54,7 +54,7 @@ const PREC: Record<string, number> = {
 function precOf(e: CsExpr): number {
   switch (e.kind) {
     case "assign": return 0;
-    case "ternary": return 2;
+    case "ternary": return 1;
     case "bin": return PREC[e.op] ?? 11;
     case "is": return 9;
     case "un": return 13;
@@ -142,7 +142,7 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
       text = e.postfix ? `${emitExpr(e.operand, 14)}${e.op}` : `${e.op}${emitExpr(e.operand, 13)}`;
       break;
     case "ternary":
-      text = `${emitExpr(e.cond, 3)} ? ${emitExpr(e.then)} : ${emitExpr(e.else, 2)}`;
+      text = `${emitExpr(e.cond, 2)} ? ${emitExpr(e.then)} : ${emitExpr(e.else, 1)}`;
       break;
     case "assign": text = `${emitExpr(e.target)} ${e.op} ${emitExpr(e.value)}`; break;
     case "is": text = `${emitExpr(e.expr, 10)} is ${e.pattern}`; break;

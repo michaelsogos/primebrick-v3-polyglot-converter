@@ -141,11 +141,23 @@ function typeText(node: Node): string {
 }
 
 function isStringTyped(node: Node): boolean {
-  const f = node.getType().getFlags();
+  const t = node.getType();
+  const f = t.getFlags();
   // template-literal types (`${string}-${string}`) ARE strings — the is-a
   // relationship is exact in the TS type system (StringMapping/TemplateLiteral
   // flags). uuid-shaped receivers must reach the string idiom table.
-  return (f & (ts.TypeFlags.String | ts.TypeFlags.StringLiteral | ts.TypeFlags.TemplateLiteral)) !== 0 || typeText(node) === "string";
+  if ((f & (ts.TypeFlags.String | ts.TypeFlags.StringLiteral | ts.TypeFlags.TemplateLiteral)) !== 0 || typeText(node) === "string") return true;
+  // optional-chain receivers — `string | undefined`: the undefined member is
+  // the nullability marker the ?. chain absorbs; every non-null continuation
+  // IS a string, exactly like the array-typed look-through.
+  if (t.isUnion()) {
+    const nonNull = t.getUnionTypes().filter((u) => (u.getFlags() & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) === 0);
+    if (nonNull.length === 1) {
+      const uf = nonNull[0]!.getFlags();
+      if ((uf & (ts.TypeFlags.String | ts.TypeFlags.StringLiteral)) !== 0) return true;
+    }
+  }
+  return false;
 }
 
 function isNumberTyped(node: Node): boolean {
@@ -240,39 +252,47 @@ function coerceScanPredicate(argNode: Expression, converted: CsExpr): CsExpr {
   return { ...lam, body: coerceBoolean(body as Expression, lam.body) } as CsExpr;
 }
 
-function convertStringMethod(recv: CsExpr, name: string, args: readonly Expression[], ctx: ConversionContext): CsExpr {
+function convertStringMethod(recv: CsExpr, name: string, args: readonly Expression[], ctx: ConversionContext, qdot = false): CsExpr {
+  // optional-chain receivers — `a?.trim() ?? fallback`: the null-absorption
+  // IS the reference semantics (the chain yields undefined, the ?? operand
+  // falls through); the mirror is the conditional member access, never the
+  // bare one (a bare member would explode on null — a semantic inversion).
+  const qmember = (obj: CsExpr, n: string): CsExpr => qdot ? ({ kind: "condmember", obj, name: n } as CsExpr) : member(obj, n);
   switch (name) {
     case "slice": {
       const cargs = args.map((a) => convertExpr(a, ctx));
       // JS slice is start/end-indexed; .NET Substring is start/length —
       // the conversion emits the length arithmetic inline, never a drift.
-      if (cargs.length === 2) return call(member(recv, "Substring"), [cargs[0]!, bin("-", cargs[1]!, cargs[0]!)]);
-      if (cargs.length === 1) return call(member(recv, "Substring"), cargs);
-      return call(member(recv, "Substring"), []);
+      if (cargs.length === 2) return call(qmember(recv, "Substring"), [cargs[0]!, bin("-", cargs[1]!, cargs[0]!)]);
+      if (cargs.length === 1) return call(qmember(recv, "Substring"), cargs);
+      return call(qmember(recv, "Substring"), []);
     }
     case "startsWith": {
       const cargs = args.map((a) => convertExpr(a, ctx));
-      return call(member(recv, "StartsWith"), cargs);
+      return call(qmember(recv, "StartsWith"), cargs);
     }
     case "endsWith": {
       const cargs = args.map((a) => convertExpr(a, ctx));
-      return call(member(recv, "EndsWith"), cargs);
+      return call(qmember(recv, "EndsWith"), cargs);
     }
     case "indexOf": {
       const cargs = args.map((a, idx) => convertStringArg(a, idx === 0, ctx));
-      return call(member(recv, "IndexOf"), cargs);
+      return call(qmember(recv, "IndexOf"), cargs);
     }
     case "includes": {
       const cargs = args.map((a) => convertExpr(a, ctx));
-      return call(member(recv, "Contains"), cargs);
+      return call(qmember(recv, "Contains"), cargs);
+    }
+    case "trim": {
+      return call(qmember(recv, "Trim"), []);
     }
     case "toLowerCase": {
       // JS case folding is locale-independent by construction — the exact
       // mirror is the invariant family, never the culture-sensitive instance.
-      return call(member(recv, "ToLowerInvariant"), []);
+      return call(qmember(recv, "ToLowerInvariant"), []);
     }
     case "toUpperCase": {
-      return call(member(recv, "ToUpperInvariant"), []);
+      return call(qmember(recv, "ToUpperInvariant"), []);
     }
     case "charCodeAt": {
       // JS charCodeAt is the UTF-16 code unit — C# char index cast is exactly that.
@@ -948,6 +968,13 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     if (exprText === "Math.trunc") {
       const arg = args[0];
       if (!arg) throw new ConversionUnsupported("Math.trunc() empty", "arity violation in reference");
+      // identity theater over int-mirror operands — the internal numeric
+      // narrowing maps number→int across the machinery modules, and trunc of
+      // an integral value IS the value (the batch-12 varchar(N) interpolation
+      // family: the operand prints directly, behaviorally exact inside the
+      // reference null-guards). double-position operands would keep the
+      // Truncate mirror — none exist in the conversion surface.
+      if (isNumberTyped(arg)) return convertExpr(arg, ctx);
       return call(member(ident("global::System.Math"), "Truncate"), [convertExpr(arg, ctx)]);
     }
 
@@ -1113,9 +1140,10 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         return call(member(ident("global::System.Linq.Enumerable"), "ToList"), [mapped]);
       }
       if (methodName === "includes" && isArrayTyped(recvNode)) {
-        // array membership — same mirror as the string family: Contains.
+        // array membership — the static-LINQ mirror exactly like filter/map
+        // (extension syntax needs a using the skeleton never emits).
         const recv = convertExpr(scanRecvNode, ctx);
-        return call(member(recv, "Contains"), args.map((a) => convertExpr(a, ctx)));
+        return call(member(ident("global::System.Linq.Enumerable"), "Contains"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
       }
       // array scan idioms — the static-LINQ mirror exactly like .map
       // (extension syntax needs a using the skeleton never emits; the static
@@ -1159,8 +1187,8 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           return call(member(ident("global::System.Convert"), "ToString"), [convertExpr(recvNode, ctx), raw(String(radix))]);
         }
       }
-      if (["slice", "indexOf", "includes", "charCodeAt", "startsWith", "endsWith", "toLowerCase", "toUpperCase"].includes(methodName) && isStringTyped(recvNode)) {
-        return convertStringMethod(convertExpr(recvNode, ctx), methodName, args, ctx);
+      if (["slice", "indexOf", "includes", "charCodeAt", "startsWith", "endsWith", "toLowerCase", "toUpperCase", "trim"].includes(methodName) && isStringTyped(recvNode)) {
+        return convertStringMethod(convertExpr(recvNode, ctx), methodName, args, ctx, pa.hasQuestionDotToken());
       }
 
       // string.split(regex-literal) — .NET Regex.Split mirrors the JS
