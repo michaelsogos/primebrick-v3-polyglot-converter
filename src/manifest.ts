@@ -7,6 +7,13 @@
  */
 
 export interface ConversionTarget {
+  /**
+   * Target language lane — "cs" (default when absent, backward-compatible
+   * with every pre-existing target) or "rs" (arch-polyglot-rust-microservices.md
+   * §10.2). The `--lang` CLI filter selects exactly one lane per run; mixed
+   * emission in one run is impossible by construction.
+   */
+  readonly lang?: "cs" | "rs";
   /** Repo-relative TS source path in the reference implementation, e.g. "src/ext-json.ts". */
   readonly source: string;
   /** Reference repo key, e.g. "core" — resolution against sibling checkouts. */
@@ -78,7 +85,7 @@ export function validateManifest(raw: unknown): ManifestValidation {
     errors.push("targets must be an array");
     return { ok: false, errors };
   }
-  const allowedTarget = new Set(["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions", "supportOwner", "orderedSetOwner", "memberSemantics"]);
+  const allowedTarget = new Set(["lang", "source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions", "supportOwner", "orderedSetOwner", "memberSemantics"]);
   (raw["targets"] as unknown[]).forEach((t, i) => {
     if (!isRecord(t)) {
       errors.push(`targets[${i}] must be an object`);
@@ -91,6 +98,8 @@ export function validateManifest(raw: unknown): ManifestValidation {
       if (typeof t[f] !== "string" || (t[f] as string).length === 0)
         errors.push(`targets[${i}].${f} must be a non-empty string`);
     }
+    if (t["lang"] !== undefined && t["lang"] !== "cs" && t["lang"] !== "rs")
+      errors.push(`targets[${i}].lang must be exactly "cs" or "rs"`);
     if (t["symbols"] !== undefined) {
       if (!isRecord(t["symbols"])) {
         errors.push(`targets[${i}].symbols must be an object mapping symbol → placement`);
