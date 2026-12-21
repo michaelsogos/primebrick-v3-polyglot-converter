@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Project, SyntaxKind } from "ts-morph";
 import type { ConversionManifest, ConversionTarget } from "./manifest.js";
-import { analyzeModule, mapType, resolveTypeViaChecker, resolveStructuralText, csIdent } from "./transpile.js";
+import { analyzeModule, mapType, resolveTypeViaChecker, resolveStructuralText, csIdent, registerStringUnionAliases } from "./transpile.js";
 import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature } from "./convert-module.js";
 import { convertInstanceClass } from "./convert-class.js";
@@ -116,6 +116,26 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   // stay the authoritative text either way.
   const sf = project.createSourceFile(sourcePath, sourceText, { overwrite: true });
   const analysis = analyzeModule(sf);
+
+  // string-literal union alias registration — the module-local structural
+  // knowledge the type tables consume (transpile.registerStringUnionAliases).
+  // Same detection predicate as the coverage loop below: union type alias
+  // whose every constituent is a string literal. Registered BEFORE any
+  // conversion/mapping work so every type position in carriers, signatures
+  // and bodies resolves through it; reset per target — conversion is
+  // strictly sequential.
+  {
+    const unionNames: string[] = [];
+    for (const alias of analysis.typeAliases) {
+      const node = alias.getTypeNode();
+      if (node?.getKind() !== SyntaxKind.UnionType) continue;
+      const parts = (node as import("ts-morph").UnionTypeNode).getTypeNodes();
+      if (parts.length > 0 && parts.every((pt) => pt.getKind() === SyntaxKind.LiteralType && pt.getText().startsWith('"'))) {
+        unionNames.push(alias.getName());
+      }
+    }
+    registerStringUnionAliases(unionNames);
+  }
 
   const coverageSymbols: SymbolCoverage[] = [];
   const members: MemberEmission[] = [];

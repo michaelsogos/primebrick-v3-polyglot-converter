@@ -280,10 +280,40 @@ export const FRAME_SHAPES: readonly (readonly [string, string])[] = [
 ];
 const FRAME_MAP: ReadonlyMap<string, string> = new Map(FRAME_SHAPES);
 
+// string-literal union alias registry — the module-local knowledge of which
+// uppercase-led names are string-literal union aliases. Those aliases have
+// zero runtime presence even in the reference (they ARE strings): type
+// positions mirror as string per the batch-6 ratified doctrine, and a
+// verbatim emission of the alias NAME is a type that does not exist in the
+// mirror world (the Sequence.cs compile census spoke — CS0246 x7). The
+// registry is module-local structural knowledge, never a hardcoded name
+// list: generate-core populates it from the target module's own analysis at
+// conversion start, resetting per target — conversion is strictly
+// sequential, so the registry is deterministic. Cross-module alias
+// resolution arrives with the owner-mechanism round (the cross-assembly
+// type resolution design); until then cross-module aliases keep the legacy
+// curated list in the member mapper.
+const stringUnionAliases = new Set<string>();
+
+/** Reset and populate the registry for the target about to convert. */
+export function registerStringUnionAliases(names: readonly string[]): void {
+  stringUnionAliases.clear();
+  for (const n of names) stringUnionAliases.add(n);
+}
+
+/** Is the exact uppercase-led type name a registered string-literal union alias? */
+export function isStringUnionAlias(name: string): boolean {
+  return stringUnionAliases.has(name);
+}
+
 export function mapType(typeText: string): string | null {
   const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
   const frameHitEarly = FRAME_MAP.get(t);
   if (frameHitEarly !== undefined) return frameHitEarly;
+  // string-literal union aliases — type positions are string (batch-6
+  // ratified). Must precede every uppercase-led verbatim passthrough: the
+  // alias never emits a type, so verbatim is always wrong.
+  if (stringUnionAliases.has(t)) return "string";
   switch (t) {
     case "string": return "string";
     case "boolean": return "bool";

@@ -12,7 +12,7 @@ import type { Node, Statement, VariableDeclaration } from "ts-morph";
 import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr, CsStmt } from "./csharp-emit.js";
 import { convertExpr, convertCondition, ConversionUnsupported, pushScope, popScope, resolveIdent, type ConversionContext } from "./convert-expr.js";
-import { csIdent, mapType, resolveStructuralText } from "./transpile.js";
+import { csIdent, mapType, resolveStructuralText, isStringUnionAlias } from "./transpile.js";
 
 const exprStmt = (expr: CsExpr): CsStmt => ({ kind: "expr", expr });
 
@@ -39,6 +39,15 @@ export function typeNodeToCs(typeText: string, typeParamsInScope: ReadonlySet<st
   if (t === "EntityEventsConfig | undefined") return "object?";
   if (t === "EntityEventPort") return "EntityEventPort"; // converted port — same-module reference, verbatim
   if (t === "SqlOperator" || t === "SqlSortDirection" || t === "SqlJoinType" || t === "SqlExpressionOperand") return "string";
+  // registered string-literal union aliases — the module-local structural
+  // knowledge (transpile registry, batch-13): type positions collapse to
+  // string exactly like the hardcoded family above. The collapse is
+  // semantics-neutral across the internal/public numeric divide — string
+  // is string in both tables — so the registry check is safe in every
+  // table. MUST precede the uppercase-verbatim rule: the alias never emits
+  // a type, verbatim is always a silent lie (the RenderTimeToken leak —
+  // the Sequence.cs compile census).
+  if (isStringUnionAlias(t)) return "string";
   if (t === "Buffer") return "byte[]";
   if (t === "Buffer | null") return "byte[]?";
   if (t === "Uint8Array") return "byte[]"; // Web Crypto era byte buffer — same mirror as Buffer

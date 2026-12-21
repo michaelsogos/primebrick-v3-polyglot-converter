@@ -293,6 +293,22 @@ function mapPublicMemberType(typeText: string, optional: boolean): string {
         const applied = gapp[1] + "<" + gargs.join(", ") + ">";
         return optional ? applied + "?" : applied;
       }
+      // generalized-table delegation BEFORE the verbatim passthrough — one
+      // type system, never two tables (the ratified unification doctrine,
+      // completed): uppercase-led names that carry a ratified row in the
+      // generalized table (Date → DateTimeOffset, Function → System.Type,
+      // registered string-literal union aliases → string) must resolve
+      // there — the verbatim passthrough below is only for converted
+      // carriers, which the generalized table passes through identically,
+      // so no legitimate carrier resolution changes. The Sequence.cs
+      // compile census spoke: Date/SequenceSezToken et al. leaked verbatim
+      // through this branch exactly because the lookup stopped below it.
+      {
+        const generalizedEarly = mapType(t);
+        if (generalizedEarly !== null && generalizedEarly !== "object?" && generalizedEarly !== t) {
+          return optional && !generalizedEarly.endsWith("?") ? generalizedEarly + "?" : generalizedEarly;
+        }
+      }
       // converted carriers by name — interfaces/type-aliases emit same-named classes.
       if (/^[A-Z]\w*$/.test(t)) return optional ? t + "?" : t;
       // arrays of mappable element types — recursive over the element exactly
