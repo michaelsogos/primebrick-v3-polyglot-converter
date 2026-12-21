@@ -1,0 +1,14 @@
+type HmacSha256 = Hmac<Sha256>;
+
+/// Derive the 32-byte generation key — `HMAC-SHA256(utf8(part_a),
+/// `${part_b}:${generation}`)`. Generation is a small integer counter on
+/// the wire; the decimal rendering is the plain integer form in every
+/// language, so the message bytes are byte-identical to the reference.
+pub fn derive_message_key(part_a: &str, part_b: &str, generation: i64) -> [u8; 32] {
+    // HMAC-SHA256 accepts keys of any length by algorithm definition — the
+    // expect can never fire for a well-formed implementation of the trait.
+    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(part_a.as_bytes())
+        .expect("HMAC-SHA256 key import is infallible for byte slices");
+    mac.update(format!("{part_b}:{generation}").as_bytes());
+    mac.finalize().into_bytes().into()
+}

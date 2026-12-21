@@ -116,17 +116,20 @@ describe("loadManifest — lane filtering", () => {
     });
   });
 
-  test("the current committed manifest carries exactly the ext-json rs target — the RS-W02 contract", () => {
+  test("the current committed manifest carries the rs targets — ext-json plus the RS-W03 crypto surface", () => {
     // process.cwd() is the converter repo when tests run through `bun test`
     // from the repo root — the only supported invocation.
-    // RS-W00 pinned zero rs targets (the fail-closed world); RS-W02 lands
-    // the first one — the contract flips by design, exactly once.
+    // RS-W00 pinned zero rs targets (the fail-closed world); RS-W02 landed
+    // the first one; RS-W03 extends the lane to the fabric-crypto surface —
+    // the assertion tracks the lane growth explicitly, never loosely.
     const load = loadManifest(process.cwd(), "rs");
     assert.equal(load.state, "loaded");
     if (load.state === "loaded") {
-      assert.equal(load.manifest.targets.length, 1);
-      assert.equal(load.manifest.targets[0]?.source, "src/ext-json.ts");
-      assert.equal(load.manifest.targets[0]?.targetRepo, "core-rs");
+      assert.deepEqual(
+        load.manifest.targets.map((t) => t.source),
+        ["src/ext-json.ts", "src/nats/message-envelope.ts", "src/nats/message-key-provider.ts"],
+      );
+      for (const t of load.manifest.targets) assert.equal(t.targetRepo, "core-rs");
     }
     const csLoad = loadManifest(process.cwd(), "cs");
     assert.equal(csLoad.state, "loaded");

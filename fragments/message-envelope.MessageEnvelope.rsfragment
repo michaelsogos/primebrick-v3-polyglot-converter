@@ -1,0 +1,10 @@
+/// The parsed wire shape of a sealed envelope. `enc`/`gen` are integer
+/// counters; on the ext-json wire they materialize as BigInt and convert
+/// into the small-counter integer domain at the consumption seam.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MessageEnvelope {
+    pub enc: i64,
+    pub r#gen: i64,
+    pub iv: String,
+    pub data: String,
+}

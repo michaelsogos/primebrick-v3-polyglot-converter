@@ -181,6 +181,25 @@
         "extJsonStringify": "ext_json_stringify"
       },
       "supportOwner": true,
+      "preamble": [
+        "//! ext-json codec \u2014 the ONLY sanctioned parse/serialize path for Primebrick",
+        "//! wire payloads. Conversion of `primebrick-v3-core/src/ext-json.ts`.",
+        "//!",
+        "//! Rust architecture note (ledgered in the conversion manifest): the",
+        "//! reference three-stage pipeline (validateStrict \u2192 JSON.parse \u2192 bigintWalk)",
+        "//! exists because JavaScript materializes before typing. No native JSON",
+        "//! engine exists here \u2014 serde is banned by doctrine \u2014 so validation is the",
+        "//! exact port of the reference scanner (error positions byte-identical by",
+        "//! construction) and materialization is a direct typed parse: each number",
+        "//! token types itself by the same rule, no flags/walk alignment needed.",
+        "//!",
+        "//! The support section (ordered object, closed value model, contract error)",
+        "//! is deterministic emitter-owned template text \u2014 the exact mirror of the",
+        "//! cs lane shape, where the support types live inside the generated file.",
+        "",
+        "use num_bigint::BigInt;",
+        "use std::fmt;"
+      ],
       "exclusions": {
         "validateStrict": "semantics woven inside the extJsonParse T3 fragment — the rust direct-parse architecture restructures the reference validator as a nested fn of the parse item itself (byte-exact error positions preserved); no standalone item exists because nothing else consumes it",
         "bigintWalk": "dropped by architecture, honestly accounted: the walk exists only to re-type the JavaScript-engine materialization — the rust direct parse types each token at scan time, so the positional flags/walk alignment mechanism has no counterpart; the typing RULES are ported verbatim inside the fragment",
@@ -193,6 +212,95 @@
         "rawJSON": "host-engine feature detection — no JSON.rawJSON exists outside JavaScript engines",
         "hasRawJSON": "host-engine feature detection — same as rawJSON"
       }
+    },
+    {
+      "lang": "rs",
+      "source": "src/nats/message-envelope.ts",
+      "referenceRepo": "sdk",
+      "targetNamespace": "primebrick_core",
+      "targetFile": "src/generated/message_envelope.rs",
+      "targetRepo": "core-rs",
+      "symbols": {
+        "ENVELOPE_MARKER": "ENVELOPE_MARKER",
+        "MessageEnvelope": "MessageEnvelope",
+        "OpenedEnvelope": "OpenedEnvelope",
+        "isEnvelope": "is_envelope",
+        "sealEnvelope": "seal_envelope",
+        "decryptRawPlaintext": "decrypt_raw_plaintext",
+        "openEnvelope": "open_envelope",
+        "rewrapEnvelope": "rewrap_envelope"
+      },
+      "exclusions": {
+        "IV_BYTES": "the size evaporates into the type system \u2014 Nonce<U12> carries the 12-byte constraint at compile time; a named constant would be dead text with no consumer",
+        "TAG_BYTES": "the tag size never appears in the port \u2014 the aes-gcm crate appends and verifies the tag internally by construction; the constant exists in the reference only to slice the concatenation by hand",
+        "MessageKeyUnknownError": "merged into the MessageOpenError enum carried by the openEnvelope fragment \u2014 rust error discipline is a single typed error channel per module, never exception classes; Display strings are byte-exact with the reference messages and the harness negative cases verify the merge empirically",
+        "MessagePlaintextRejectedError": "merged into the MessageOpenError enum \u2014 same single-error-channel doctrine as MessageKeyUnknownError",
+        "MessageIntegrityViolationError": "merged into the MessageOpenError enum \u2014 same single-error-channel doctrine as MessageKeyUnknownError"
+      },
+      "preamble": [
+        "//! Message envelope \u2014 AEAD encryption for NATS payloads. Conversion of",
+        "//! `primebrick-v3-sdk/src/nats/message-envelope.ts`.",
+        "//!",
+        "//! Wire format (ext-json):",
+        "//!   { enc: 1, gen: N, iv: b64url(12B), data: b64url(ciphertext || 16B GCM tag) }",
+        "//! where plaintext = extJsonStringify({ p: payload, h: sensitiveHeaders }).",
+        "//!",
+        "//! Properties (reference doctrine, unchanged):",
+        "//! - AES-256-GCM: confidentiality AND integrity \u2014 a ciphertext that decrypts",
+        "//!   was necessarily produced by a key holder.",
+        "//! - Decryption failure NEVER delivers to handlers: tampered or foreign",
+        "//!   messages are rejected at the plumbing layer.",
+        "//!",
+        "//! Rust architecture notes (ledgered in the conversion manifest):",
+        "//! - the reference async shape exists because Web Crypto is a promise",
+        "//!   engine; the aes-gcm crate is a synchronous CPU primitive, so the",
+        "//!   converted surface is sync \u2014 an engine-binding adaptation, never a",
+        "//!   semantic one;",
+        "//! - headers travel as an insertion-ordered pair slice \u2014 object insertion",
+        "//!   order is contractual on the wire, and the Value model carries it.",
+        "",
+        "use aes_gcm::aead::{Aead, KeyInit};",
+        "use aes_gcm::aes::cipher::consts::U12;",
+        "use aes_gcm::{Aes256Gcm, Nonce};",
+        "use base64::Engine;",
+        "use base64::engine::general_purpose::URL_SAFE_NO_PAD;",
+        "",
+        "use crate::generated::ext_json::{Value, ext_json_parse, ext_json_stringify};"
+      ]
+    },
+    {
+      "lang": "rs",
+      "source": "src/nats/message-key-provider.ts",
+      "referenceRepo": "sdk",
+      "targetNamespace": "primebrick_core",
+      "targetFile": "src/generated/message_key_provider.rs",
+      "targetRepo": "core-rs",
+      "symbols": {
+        "deriveMessageKey": "derive_message_key"
+      },
+      "exclusions": {
+        "MESSAGE_KEY_PART_A": "the root key-material constant is consumed exclusively by the row-27 provider shell \u2014 it converts with that surface when inventory row 27 (message-key-provider) lands; the derivation takes part_a as a parameter, so nothing in this module's converted surface references it",
+        "MessageKeyMaterial": "the material shape is the PG-row binding of the row-27 provider shell \u2014 same deferral as the constant; no converted consumer exists in this module",
+        "MessageKeyMaterialReader": "reader type alias of the row-27 MessageKeyProvider class machinery \u2014 same deferral, mirror of the cs lane exclusion",
+        "MessageKeyProvider": "runtime async machinery (PG reader port, debounce, cache) \u2014 its conformance surface is inventory row 27 message-key-provider; converts with that surface, mirror of the cs lane exclusion",
+        "setMessageKeyProvider": "process-lifetime singleton registry \u2014 runtime machinery of the row-27 surface, same deferral",
+        "getMessageKeyProvider": "process-lifetime singleton registry \u2014 runtime machinery of the row-27 surface, same deferral",
+        "activeMessageKeyProvider": "singleton registry backing field \u2014 same row-27 runtime machinery deferral"
+      },
+      "preamble": [
+        "//! Message key derivation \u2014 conversion of the pure derivation function of",
+        "//! `primebrick-v3-sdk/src/nats/message-key-provider.ts`. The provider class",
+        "//! itself is runtime machinery (PG reader port, debounce, cache) \u2014 excluded",
+        "//! from conversion with reason, mirror of the cs lane exclusion set.",
+        "//!",
+        "//! The algorithm is the contract: enc_key(gen) = HMAC-SHA256(parte_A,",
+        "//! parte_B_gen + \":\" + gen) as 32 raw bytes. HMAC-SHA256 output is defined",
+        "//! by the algorithm, not the library \u2014 byte-parity is a mathematical fact,",
+        "//! verified against the golden fixture by the conformance harness.",
+        "",
+        "use hmac::{Hmac, KeyInit, Mac};",
+        "use sha2::Sha256;"
+      ]
     }
   ]
 }

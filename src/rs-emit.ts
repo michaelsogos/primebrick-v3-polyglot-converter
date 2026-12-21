@@ -124,93 +124,71 @@ export function generateTargetRs(converterRoot: string, target: ConversionTarget
   const coverageSymbols: SymbolCoverage[] = [];
   const exclusions = target.exclusions ?? {};
 
-  // ── exported functions — the fragment weave ─────────────────────────
-  // Manifest declaration order is the emission order: JSON object key
-  // order is insertion-stable, so the manifest owns the file layout
-  // deterministically.
-  const wovenItems: { readonly placement: string; readonly itemText: string }[] = [];
+  // ── the unified source-order weave (RS-W03) ──────────────────────────
+  // Every declarable symbol of the module is accounted exactly once, in TS
+  // source order — the emission order IS the reference layout, the most
+  // honest deterministic order there is. The mechanism is uniform across
+  // kinds because rust items are free-standing: a fragment is complete item
+  // text woven at file scope regardless of whether the source symbol is a
+  // function, a const, an interface, a class or a type alias. A fragment may
+  // carry additional file-scope helper items when the port factors shared
+  // machinery out of the reference body — the bundling is documented in the
+  // entry motivation, and the hash still anchors the semantic owner. Symbols
+  // whose semantics genuinely evaporate in the port (type-level sizes,
+  // host-engine bindings, runtime machinery) are excluded with motivation —
+  // anything else is unresolved and the pipeline stops.
+  interface Weavable {
+    readonly name: string;
+    readonly position: number;
+    readonly hashText: string;
+    readonly kind: string;
+  }
+  const weavables: Weavable[] = [];
   for (const fn of analysis.exportedFunctions) {
-    const name = fn.getName() ?? "<anonymous>";
-    const exclusion = exclusions[name];
+    weavables.push({ name: fn.getName() ?? "<anonymous>", position: fn.getStart(), hashText: fn.getText(), kind: "exported function" });
+  }
+  for (const fn of analysis.internalFunctions) {
+    weavables.push({ name: fn.getName() ?? "<anonymous>", position: fn.getStart(), hashText: fn.getText(), kind: "internal function" });
+  }
+  for (const c of analysis.moduleConsts) {
+    if (!c.declarationText) continue;
+    weavables.push({ name: c.name, position: c.position ?? 0, hashText: c.declarationText, kind: "module const" });
+  }
+  for (const iface of analysis.interfaces) {
+    weavables.push({ name: iface.getName(), position: iface.getStart(), hashText: iface.getText(), kind: "interface" });
+  }
+  for (const cls of analysis.classes) {
+    weavables.push({ name: cls.getName() ?? "<anonymous>", position: cls.getStart(), hashText: cls.getText(), kind: "class" });
+  }
+  for (const alias of analysis.typeAliases) {
+    weavables.push({ name: alias.getName(), position: alias.getStart(), hashText: alias.getText(), kind: "type alias" });
+  }
+  weavables.sort((a, b) => a.position - b.position);
+
+  const wovenItems: { readonly placement: string; readonly itemText: string }[] = [];
+  for (const w of weavables) {
+    const exclusion = exclusions[w.name];
     if (exclusion) {
-      coverageSymbols.push({ name, status: "excluded", detail: exclusion });
+      coverageSymbols.push({ name: w.name, status: "excluded", detail: exclusion });
       continue;
     }
-    const placement = target.symbols?.[name];
+    const placement = target.symbols?.[w.name];
     if (!placement) {
-      coverageSymbols.push({ name, status: "unresolved", detail: "no manifest placement — §6.4 requires the mapping be declared" });
+      coverageSymbols.push({ name: w.name, status: "unresolved", detail: "no manifest placement — §6.4 requires the mapping be declared" });
       continue;
     }
-    const hash = structuralHash(fn.getText(), name, RS_PIPELINE_VERSION);
+    const hash = structuralHash(w.hashText, w.name, RS_PIPELINE_VERSION);
     const hit = lookupFragment(converterRoot, ledger, hash);
     if (!hit) {
       coverageSymbols.push({
-        name,
+        name: w.name,
         status: "unresolved",
-        detail: `no rust fragment ledger entry for structural hash ${hash} — the rust lane is fragment-first by design (rs-emit.ts header): the item is ported as a reviewed T3 fragment or the pipeline stops`,
+        detail: `no rust fragment ledger entry for structural hash ${hash} (${w.kind}) — the rust lane is fragment-first by design (rs-emit.ts header): the item is ported as a reviewed T3 fragment or the pipeline stops`,
       });
       continue;
     }
     wovenItems.push({ placement, itemText: hit.bodyText });
-    coverageSymbols.push({ name, status: "fragment", detail: `T3 fragment woven — rust-ledger hash ${hash} — ${hit.entry.motivation.split(".")[0]}` });
-  }
-
-  // ── internal functions — accounted, never silent ────────────────────
-  // The rust direct-parse architecture restructures the reference's
-  // internal machinery INSIDE the exported items (nested fns) — the
-  // exclusion motivation carries exactly where the semantics went.
-  for (const fn of analysis.internalFunctions) {
-    const name = fn.getName() ?? "<anonymous>";
-    const exclusion = exclusions[name];
-    if (exclusion) {
-      coverageSymbols.push({ name, status: "excluded", detail: exclusion });
-    } else {
-      coverageSymbols.push({
-        name,
-        status: "unresolved",
-        detail: "internal function outside the rust fragment design — weave its semantics into an item fragment and declare the exclusion with that motivation, or the pipeline stops",
-      });
-    }
-  }
-
-  // ── module consts, interfaces, type aliases — accounted the same way ──
-  for (const c of analysis.moduleConsts) {
-    const exclusion = exclusions[c.name];
-    if (exclusion) {
-      coverageSymbols.push({ name: c.name, status: "excluded", detail: exclusion });
-    } else {
-      coverageSymbols.push({
-        name: c.name,
-        status: "unresolved",
-        detail: `module const '${c.name}' outside the rust fragment design — deterministic data consts have no mechanical tier yet; declare the exclusion or the pipeline stops`,
-      });
-    }
-  }
-  for (const iface of analysis.interfaces) {
-    const name = iface.getName();
-    const exclusion = exclusions[name];
-    if (exclusion) {
-      coverageSymbols.push({ name, status: "excluded", detail: exclusion });
-    } else {
-      coverageSymbols.push({
-        name,
-        status: "unresolved",
-        detail: "interface outside the rust fragment design — scanner-state shapes are item-internal in the direct-parse architecture; declare the exclusion or the pipeline stops",
-      });
-    }
-  }
-  for (const alias of analysis.typeAliases) {
-    const name = alias.getName();
-    const exclusion = exclusions[name];
-    if (exclusion) {
-      coverageSymbols.push({ name, status: "excluded", detail: exclusion });
-    } else {
-      coverageSymbols.push({
-        name,
-        status: "unresolved",
-        detail: "type alias outside the rust fragment design — declare the exclusion or the pipeline stops",
-      });
-    }
+    coverageSymbols.push({ name: w.name, status: "fragment", detail: `T3 fragment woven — rust-ledger hash ${hash} — ${hit.entry.motivation.split(".")[0]}` });
   }
 
   // fail-closed: one unresolved symbol anywhere stops the target — the
@@ -234,25 +212,11 @@ export function generateTargetRs(converterRoot: string, target: ConversionTarget
     "// regeneration contract: byte-identical verify gate — a diff means the source changed, the pipeline changed, or a hand-edit happened. There is no fourth case.",
   ].join("\n");
 
-  const moduleDoc = [
-    "//! ext-json codec — the ONLY sanctioned parse/serialize path for Primebrick",
-    "//! wire payloads. Conversion of `primebrick-v3-core/src/ext-json.ts`.",
-    "//!",
-    "//! Rust architecture note (ledgered in the conversion manifest): the",
-    "//! reference three-stage pipeline (validateStrict → JSON.parse → bigintWalk)",
-    "//! exists because JavaScript materializes before typing. No native JSON",
-    "//! engine exists here — serde is banned by doctrine — so validation is the",
-    "//! exact port of the reference scanner (error positions byte-identical by",
-    "//! construction) and materialization is a direct typed parse: each number",
-    "//! token types itself by the same rule, no flags/walk alignment needed.",
-    "//!",
-    "//! The support section (ordered object, closed value model, contract error)",
-    "//! is deterministic emitter-owned template text — the exact mirror of the",
-    "//! cs lane shape, where the support types live inside the generated file.",
-    "",
-    "use num_bigint::BigInt;",
-    "use std::fmt;",
-  ].join("\n");
+  // the module head is manifest-owned data (the `//!` documentation lines and
+  // the use block, blank lines as empty strings) — no mechanical derivation
+  // can invent porting notes or admission-pinned crate bindings, so the
+  // manifest carries them verbatim and the emitter mirrors them byte-exactly.
+  const moduleDoc = (target.preamble ?? []).join("\n");
 
   const weaveMarker = "// ════════════════════════ converted items — T3 fragment weave ════════════════════════";
 
