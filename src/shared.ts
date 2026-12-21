@@ -25,12 +25,15 @@ export type LangArg =
 export function parseLangArg(argv: readonly string[]): LangArg {
   const args = argv.filter((a) => a !== "--");
   if (args.length === 0) return { ok: true, lang: "cs" };
-  if (args.length === 2 && args[0] === "--lang") {
-    if (args[1] === "cs" || args[1] === "rs") return { ok: true, lang: args[1] };
-    return { ok: false, error: `--lang must be exactly "cs" or "rs" — got "${args[1]}"` };
+  // length-guarded destructuring — noUncheckedIndexedAccess never narrows
+  // index access by length, so the values bind once, typed, before the tests.
+  const [first, second] = args;
+  if (args.length === 2 && first === "--lang") {
+    if (second === "cs" || second === "rs") return { ok: true, lang: second };
+    return { ok: false, error: `--lang must be exactly "cs" or "rs" — got "${second}"` };
   }
-  if (args.length === 1 && args[0].startsWith("--lang=")) {
-    const v = args[0].slice("--lang=".length);
+  if (args.length === 1 && first !== undefined && first.startsWith("--lang=")) {
+    const v = first.slice("--lang=".length);
     if (v === "cs" || v === "rs") return { ok: true, lang: v };
     return { ok: false, error: `--lang must be exactly "cs" or "rs" — got "${v}"` };
   }
@@ -63,3 +66,14 @@ export function loadManifest(root: string, lang: Lang = "cs"): ManifestLoad {
 
 /** The exact fail-closed contract phrase — §10.3 exit spec quotes it verbatim. */
 export const NO_TARGETS_MESSAGE = "no conversion targets";
+
+/**
+ * The coverage report file of a lane — one per lane, never shared: running
+ * one lane's generate/coverage must never clobber the other lane's truth.
+ * The cs lane keeps the original filename (backward compatibility is
+ * byte-exact); the rs lane carries its suffix. (RS-W02 — the collision was
+ * found empirically on the first rs generate run.)
+ */
+export function coverageReportFile(lang: Lang): string {
+  return lang === "cs" ? "coverage-report.json" : `coverage-report-${lang}.json`;
+}

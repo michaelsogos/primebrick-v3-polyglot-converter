@@ -1,0 +1,467 @@
+/// Parse an ext-json string — strict.
+///
+/// ALL integer-valued numbers materialize as `BigInt`; non-integer floats
+/// stay `Number`; strings/booleans/null are unaffected. The single
+/// sanctioned exception: the `status` integer of an RFC7807
+/// problem-details object (shape-detected by type+title+detail strings)
+/// stays `Number`. Duplicate keys at any depth, trailing commas, and
+/// malformed input are rejected — native last-wins is a wire-contract
+/// violation, not data.
+pub fn ext_json_parse(text: &str) -> Result<Value, ExtJsonError> {
+    // ── validate_strict — exact port of the reference scanner ─────────────
+    // Single-pass tokenizer: full grammar validation, duplicate-key
+    // rejection, trailing-comma rejection. Positions are byte offsets —
+    // identical to the reference UTF-16 code-unit positions on ASCII input,
+    // which is the conformance-tested domain (spec §6.2).
+    fn validate_strict(t: &str) -> Result<(), ExtJsonError> {
+        let b = t.as_bytes();
+        let n = b.len();
+        let mut i = 0usize;
+        fn fail(body: String) -> ExtJsonError {
+            ExtJsonError::new(format!("ext-json: {body}"))
+        }
+        macro_rules! ws {
+            () => {
+                while i < n && b[i] <= 32 {
+                    i += 1;
+                }
+            };
+        }
+        struct Scope {
+            obj: bool,
+            st: &'static str, // "key" | "val" | "sep"
+            first: bool,
+            keys: Vec<(usize, usize)>, // raw key token spans — the reference compares raw source tokens
+        }
+        let mut stack: Vec<Scope> = vec![Scope {
+            obj: false,
+            st: "val",
+            first: true,
+            keys: Vec::new(),
+        }];
+        loop {
+            ws!();
+            if i >= n {
+                break;
+            }
+            // one token per iteration — mirrors the reference token()
+            ws!();
+            if i >= n {
+                return Err(fail(format!("unexpected end of input @{i}")));
+            }
+            let c = b[i];
+            let top = stack.last_mut().expect("bottom scope never pops");
+            let val_pos = top.st == "val";
+            if c == b'"' {
+                // scan the string token — backslash-aware closing quote
+                let start = i;
+                let mut j = i + 1;
+                loop {
+                    if j >= n {
+                        return Err(fail(format!("unterminated string @{start}")));
+                    }
+                    if b[j] == b'"' {
+                        // count preceding backslashes — odd means escaped quote
+                        let mut bs = 0usize;
+                        let mut k = j;
+                        while k > 0 && b[k - 1] == b'\\' {
+                            bs += 1;
+                            k -= 1;
+                        }
+                        if bs.is_multiple_of(2) {
+                            break;
+                        }
+                    }
+                    j += 1;
+                }
+                let token_end = j + 1;
+                if top.obj && top.st == "key" {
+                    i = token_end;
+                    ws!();
+                    if i >= n || b[i] != b':' {
+                        return Err(fail(format!("expected ':' @{i}")));
+                    }
+                    i += 1;
+                    if top
+                        .keys
+                        .iter()
+                        .any(|&(s, e)| t[s..e] == t[start..token_end])
+                    {
+                        return Err(fail(format!("duplicate key {} @{i}", &t[start..token_end])));
+                    }
+                    top.keys.push((start, token_end));
+                    top.first = false;
+                    top.st = "val";
+                } else if top.st == "val" {
+                    i = token_end;
+                    top.first = false;
+                    top.st = "sep";
+                } else {
+                    return Err(fail(format!("string in wrong position @{start}")));
+                }
+                continue;
+            }
+            if top.st == "sep" {
+                if c == b',' {
+                    i += 1;
+                    top.st = if top.obj { "key" } else { "val" };
+                    continue;
+                }
+                if c == b'}' && top.obj {
+                    stack.pop();
+                    i += 1;
+                    // closing a scope is itself a completed value — the parent moves to sep
+                    if let Some(parent) = stack.last_mut() {
+                        parent.st = "sep";
+                    }
+                    continue;
+                }
+                if c == b']' && !top.obj {
+                    stack.pop();
+                    i += 1;
+                    if let Some(parent) = stack.last_mut() {
+                        parent.st = "sep";
+                    }
+                    continue;
+                }
+                return Err(fail(format!("expected ',' or closing bracket @{i}")));
+            }
+            if c == b'{' && val_pos {
+                top.first = false;
+                top.st = "sep";
+                i += 1;
+                stack.push(Scope {
+                    obj: true,
+                    keys: Vec::new(),
+                    st: "key",
+                    first: true,
+                });
+                continue;
+            }
+            if c == b'[' && val_pos {
+                top.first = false;
+                top.st = "sep";
+                i += 1;
+                stack.push(Scope {
+                    obj: false,
+                    keys: Vec::new(),
+                    st: "val",
+                    first: true,
+                });
+                continue;
+            }
+            if c == b'}' && top.obj && top.st == "key" && top.first {
+                stack.pop();
+                i += 1;
+                if let Some(parent) = stack.last_mut() {
+                    parent.st = "sep";
+                }
+                continue;
+            }
+            if c == b']' && !top.obj && top.st == "val" && top.first {
+                stack.pop();
+                i += 1;
+                if let Some(parent) = stack.last_mut() {
+                    parent.st = "sep";
+                }
+                continue;
+            }
+            if c == b'}' || c == b']' {
+                return Err(fail(format!(
+                    "mismatched closing bracket or trailing comma @{i}"
+                )));
+            }
+            if top.obj && top.st == "key" {
+                return Err(fail(format!("expected key string @{i}")));
+            }
+            if top.st != "val" {
+                return Err(fail(format!("expected value @{i}")));
+            }
+            // literal token — scan to delimiter, then validate
+            let mut j = i;
+            while j < n && !b",}] \t\n\r".contains(&b[j]) {
+                j += 1;
+            }
+            let lit = &t[i..j];
+            let lit_end = j;
+            if lit == "true" || lit == "false" || lit == "null" {
+                i = lit_end;
+                top.first = false;
+                top.st = "sep";
+                continue;
+            }
+            if !num_literal_valid(lit) {
+                return Err(fail(format!("invalid literal {lit} @{lit_end}")));
+            }
+            i = lit_end;
+            top.first = false;
+            top.st = "sep";
+        }
+        if stack.len() != 1 || stack[0].st != "sep" {
+            return Err(fail(format!("unclosed or truncated input @{i}")));
+        }
+        Ok(())
+    }
+
+    /// The reference NUM_LITERAL regex as a hand-written matcher:
+    /// `-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?` — no regex crate is admitted.
+    fn num_literal_valid(lit: &str) -> bool {
+        let b = lit.as_bytes();
+        let mut p = 0usize;
+        if p < b.len() && b[p] == b'-' {
+            p += 1;
+        }
+        // int part: 0 or [1-9]\d*
+        if p >= b.len() {
+            return false;
+        }
+        if b[p] == b'0' {
+            p += 1;
+        } else if b[p].is_ascii_digit() && b[p] != b'0' {
+            while p < b.len() && b[p].is_ascii_digit() {
+                p += 1;
+            }
+        } else {
+            return false;
+        }
+        // optional fraction: \.\d+
+        if p < b.len() && b[p] == b'.' {
+            p += 1;
+            let start = p;
+            while p < b.len() && b[p].is_ascii_digit() {
+                p += 1;
+            }
+            if p == start {
+                return false;
+            }
+        }
+        // optional exponent: [eE][+-]?\d+
+        if p < b.len() && (b[p] == b'e' || b[p] == b'E') {
+            p += 1;
+            if p < b.len() && (b[p] == b'+' || b[p] == b'-') {
+                p += 1;
+            }
+            let start = p;
+            while p < b.len() && b[p].is_ascii_digit() {
+                p += 1;
+            }
+            if p == start {
+                return false;
+            }
+        }
+        p == b.len()
+    }
+
+    /// Plain-integer lexical form — the reference INT_TOKEN `-?\d+` gated by
+    /// NUM_LITERAL validity (leading zeros already rejected).
+    fn is_plain_integer(lit: &str) -> bool {
+        let b = lit.as_bytes();
+        let start = if !b.is_empty() && b[0] == b'-' { 1 } else { 0 };
+        start < b.len() && b[start..].iter().all(|c| c.is_ascii_digit())
+    }
+
+    // ── materialize — direct typed parse of the validated input ──────────
+    // Validation already passed: this descent cannot hit malformed input.
+    // Each number token types itself by the reference rule: plain-integer
+    // lexical forms become exact bigints (arbitrary length); decimal-point
+    // and exponent forms become bigint only when integer-valued inside the
+    // safe domain, else stay f64.
+    fn parse_value(b: &[u8], t: &str, i: &mut usize) -> Value {
+        ws_bytes(b, i);
+        match b[*i] {
+            b'{' => parse_object(b, t, i),
+            b'[' => parse_array(b, t, i),
+            b'"' => Value::Str(parse_string(b, i)),
+            _ => parse_literal(b, t, i),
+        }
+    }
+
+    fn ws_bytes(b: &[u8], i: &mut usize) {
+        while *i < b.len() && b[*i] <= 32 {
+            *i += 1;
+        }
+    }
+
+    fn parse_object(b: &[u8], t: &str, i: &mut usize) -> Value {
+        let mut obj = OrderedObject::new();
+        *i += 1; // consume {
+        ws_bytes(b, i);
+        if b[*i] == b'}' {
+            *i += 1;
+            return Value::Object(obj);
+        }
+        loop {
+            ws_bytes(b, i);
+            let key = parse_string(b, i);
+            ws_bytes(b, i);
+            *i += 1; // consume :
+            let v = parse_value(b, t, i);
+            obj.insert(key, v);
+            ws_bytes(b, i);
+            if b[*i] == b',' {
+                *i += 1;
+                continue;
+            }
+            *i += 1; // consume }
+            break;
+        }
+        // RFC7807 problem-details shape — type+title+detail strings: the
+        // status integer stays a NUMBER inside this shape only.
+        let is_problem_details = obj.get("type").and_then(Value::as_str).is_some()
+            && obj.get("title").and_then(Value::as_str).is_some()
+            && obj.get("detail").and_then(Value::as_str).is_some();
+        if is_problem_details && let Some(Value::BigInt(status)) = obj.get("status") {
+            let as_f64 = bigint_to_f64_lossy(status);
+            obj.insert("status", Value::Number(as_f64));
+        }
+        Value::Object(obj)
+    }
+
+    fn parse_array(b: &[u8], t: &str, i: &mut usize) -> Value {
+        let mut arr = Vec::new();
+        *i += 1; // consume [
+        ws_bytes(b, i);
+        if b[*i] == b']' {
+            *i += 1;
+            return Value::Array(arr);
+        }
+        loop {
+            arr.push(parse_value(b, t, i));
+            ws_bytes(b, i);
+            if b[*i] == b',' {
+                *i += 1;
+                continue;
+            }
+            *i += 1; // consume ]
+            break;
+        }
+        Value::Array(arr)
+    }
+
+    fn parse_string(b: &[u8], i: &mut usize) -> String {
+        // validation passed: escapes are not yet validated here — invalid
+        // escape sequences throw (contractual: only the throw matters,
+        // spec §6.2 — these inputs pass the reference validator and die in
+        // its engine stage exactly the same way).
+        *i += 1; // consume opening quote
+        let mut out = String::new();
+        loop {
+            let c = b[*i];
+            if c == b'"' {
+                *i += 1;
+                return out;
+            }
+            if c == b'\\' {
+                *i += 1;
+                let e = b[*i];
+                *i += 1;
+                match e {
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'/' => out.push('/'),
+                    b'b' => out.push('\u{8}'),
+                    b'f' => out.push('\u{c}'),
+                    b'n' => out.push('\n'),
+                    b'r' => out.push('\r'),
+                    b't' => out.push('\t'),
+                    b'u' => {
+                        let hi = parse_hex4(b, i);
+                        let scalar = if (0xD800..0xDC00).contains(&hi) {
+                            // surrogate pair — a lone surrogate is unrepresentable
+                            // in Rust's UTF-8 strings: rejected loud, never corrupted.
+                            if b[*i] == b'\\' && b[*i + 1] == b'u' {
+                                *i += 2;
+                                let lo = parse_hex4(b, i);
+                                if (0xDC00..0xE000).contains(&lo) {
+                                    0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)
+                                } else {
+                                    panic!("ext-json: lone or mismatched surrogate escape")
+                                }
+                            } else {
+                                panic!("ext-json: lone surrogate escape — unrepresentable in UTF-8")
+                            }
+                        } else {
+                            hi
+                        };
+                        out.push(char::from_u32(scalar).expect("valid unicode scalar"));
+                    }
+                    _ => panic!("ext-json: invalid escape \\{}", e as char),
+                }
+                continue;
+            }
+            // raw byte of a UTF-8 sequence — copy through; validation passed
+            // so the string is well-formed UTF-8 in the source.
+            if c < 0x20 {
+                panic!("ext-json: raw control character in string");
+            }
+            let len = utf8_len(c);
+            let start = *i;
+            *i += len;
+            out.push_str(std::str::from_utf8(&b[start..*i]).expect("source is valid UTF-8"));
+        }
+    }
+
+    fn parse_hex4(b: &[u8], i: &mut usize) -> u32 {
+        let mut v = 0u32;
+        for _ in 0..4 {
+            let c = b[*i];
+            let d = (c as char)
+                .to_digit(16)
+                .unwrap_or_else(|| panic!("ext-json: invalid \\u escape"));
+            v = v * 16 + d;
+            *i += 1;
+        }
+        v
+    }
+
+    fn utf8_len(first: u8) -> usize {
+        if first < 0x80 {
+            1
+        } else if first < 0xE0 {
+            2
+        } else if first < 0xF0 {
+            3
+        } else {
+            4
+        }
+    }
+
+    fn parse_literal(b: &[u8], t: &str, i: &mut usize) -> Value {
+        let mut j = *i;
+        while j < b.len() && !b",}] \t\n\r".contains(&b[j]) {
+            j += 1;
+        }
+        let lit = &t[*i..j];
+        *i = j;
+        match lit {
+            "true" => return Value::Bool(true),
+            "false" => return Value::Bool(false),
+            "null" => return Value::Null,
+            _ => {}
+        }
+        if is_plain_integer(lit) {
+            // exact at arbitrary length — digits never touch a float
+            let v = BigInt::parse_bytes(lit.as_bytes(), 10).expect("validated integer digits");
+            return Value::BigInt(v);
+        }
+        let f: f64 = lit.parse().expect("validated numeric literal");
+        if f.fract() == 0.0 && f.abs() <= 9007199254740991.0 {
+            // integer-valued exponent/decimal-point form inside the safe domain
+            return Value::BigInt(BigInt::from(f as i64));
+        }
+        Value::Number(f)
+    }
+
+    fn bigint_to_f64_lossy(v: &BigInt) -> f64 {
+        // exact inside the safe domain (the only reachable case for HTTP
+        // statuses); beyond it the same lossy corruption the reference
+        // engine produces — alignment, not data.
+        v.to_string().parse::<f64>().unwrap_or(f64::INFINITY)
+    }
+
+    validate_strict(text)?;
+    let b = text.as_bytes();
+    let mut i = 0usize;
+    let v = parse_value(b, text, &mut i);
+    Ok(v)
+}

@@ -168,6 +168,31 @@
         "Relation": "language-metaprogramming engine binding \u2014 TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native",
         "SequenceBound": "cross-repo intersection \u2014 SequenceDecl lives in @primebrick/core (sequence.ts, unconverted web module); the intersection flattening is bounded to object-literal sibling carriers and cannot reach across repos. Type positions collapse to object? \u2014 opaque flow, coverage-noted \u2014 until the sequence module conversion lands; consumer member access (seqBound.uuid/.name) is the repository-era concern, never silently precise"
       }
+    },
+    {
+      "lang": "rs",
+      "source": "src/ext-json.ts",
+      "referenceRepo": "core",
+      "targetNamespace": "primebrick_core",
+      "targetFile": "src/generated/ext_json.rs",
+      "targetRepo": "core-rs",
+      "symbols": {
+        "extJsonParse": "ext_json_parse",
+        "extJsonStringify": "ext_json_stringify"
+      },
+      "supportOwner": true,
+      "exclusions": {
+        "validateStrict": "semantics woven inside the extJsonParse T3 fragment — the rust direct-parse architecture restructures the reference validator as a nested fn of the parse item itself (byte-exact error positions preserved); no standalone item exists because nothing else consumes it",
+        "bigintWalk": "dropped by architecture, honestly accounted: the walk exists only to re-type the JavaScript-engine materialization — the rust direct parse types each token at scan time, so the positional flags/walk alignment mechanism has no counterpart; the typing RULES are ported verbatim inside the fragment",
+        "Scope": "scanner-state shape internal to the validateStrict port — nested inside the parse item, never a module-level type",
+        "BSLASH": "byte literal inlined at the two scan sites inside the fragment — a two-use one-character constant adds indirection without information",
+        "QUOTE": "byte literal inlined at the scan sites inside the fragment — same motivation as BSLASH",
+        "INT_TOKEN": "the reference regex is rewritten as the hand-written is_plain_integer matcher inside the fragment — no regex crate is admitted in the rust lane dependency register",
+        "NUM_LITERAL": "the reference regex is rewritten as the hand-written num_literal_valid matcher inside the fragment — same no-regex admission constraint",
+        "jsonBigInstance": "host-engine serialization binding — no json-bigint engine exists in rust; the fragment serializer writes digits directly",
+        "rawJSON": "host-engine feature detection — no JSON.rawJSON exists outside JavaScript engines",
+        "hasRawJSON": "host-engine feature detection — same as rawJSON"
+      }
     }
   ]
 }

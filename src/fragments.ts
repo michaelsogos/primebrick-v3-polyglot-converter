@@ -45,3 +45,17 @@ export function lookupFragment(converterRoot: string, ledger: FragmentLedger, ha
   if (!fs.existsSync(fragmentPath)) return null;
   return { bodyText: fs.readFileSync(fragmentPath, "utf8"), entry };
 }
+
+/**
+ * Lane-aware ledger loading (RS-W02) — the rust lane keeps its own ledger
+ * file so the two lanes evolve independently: same structural-hash formula,
+ * separate namespaces. The cs file keeps its original name — backward
+ * compatibility is byte-exact. A hash collision across lanes is impossible
+ * to exploit wrongly because each lane only ever reads its own file.
+ */
+export function loadLedgerForLang(converterRoot: string, lang: "cs" | "rs"): FragmentLedger {
+  if (lang === "cs") return loadLedger(converterRoot);
+  const p = path.join(converterRoot, "fragment-ledger-rs.json");
+  if (!fs.existsSync(p)) return { entries: {} };
+  return { entries: (JSON.parse(fs.readFileSync(p, "utf8")) as { entries: Record<string, FragmentEntry> }).entries ?? {} };
+}
