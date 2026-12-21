@@ -206,6 +206,14 @@ function convertStringMethod(recv: CsExpr, name: string, args: readonly Expressi
       if (cargs.length === 1) return call(member(recv, "Substring"), cargs);
       return call(member(recv, "Substring"), []);
     }
+    case "startsWith": {
+      const cargs = args.map((a) => convertExpr(a, ctx));
+      return call(member(recv, "StartsWith"), cargs);
+    }
+    case "endsWith": {
+      const cargs = args.map((a) => convertExpr(a, ctx));
+      return call(member(recv, "EndsWith"), cargs);
+    }
     case "indexOf": {
       const cargs = args.map((a, idx) => convertStringArg(a, idx === 0, ctx));
       return call(member(recv, "IndexOf"), cargs);
@@ -554,6 +562,19 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         return member({ kind: "cast", typeName: "global::System.Collections.Generic.List<object?>", expr: obj }, "Count");
       }
       if (isArrayTyped(objNode)) return member(obj, "Count");
+      // carrier-shaped receivers — the registration/frame family carries a
+      // wire field literally named length (ColumnRegistration.length et al.):
+      // data members never rename, the BCL Length mapping belongs to
+      // string/BCL receivers only (the batch-12 reg.Length census family).
+      {
+        const lenNormalized = normalizeTypeShape(objText2);
+        const lenSimple = simpleTypeName(lenNormalized);
+        const lenMapped = mapType(lenNormalized);
+        const lenIsCarrier =
+          (lenMapped !== null && /^[A-Z]\w*$/.test(lenMapped))
+          || ctx.interfaceNames.has(lenNormalized) || ctx.interfaceNames.has(lenSimple);
+        if (lenIsCarrier) return member(obj, "length");
+      }
       return member(obj, "Length");
     }
 
@@ -817,6 +838,31 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           args: [member(call(member(ident("Spread"), "Enumerate"), [convertExpr(args[0]!, ctx)]), "Keys")],
         };
       }
+      // Object.values over a value — type-directed: record/map receivers are
+      // dictionaries in the mirror, where the typed .Values collection
+      // preserves the element type downstream lambdas access through (the
+      // batch-12 Object.values(columns).some(c => c.isClone) family — the
+      // object? collapse would blind every member access). POCO/opaque
+      // receivers fall to the reflection enumeration mirror, element typing
+      // collapsed exactly like Object.keys.
+      if (methodName === "values" && recvNode.getText() === "Object") {
+        const argType = args[0]?.getType().getText() ?? "";
+        if (argType.startsWith("Record<") || argType.startsWith("Map<") || argType.startsWith("ReadonlyMap<") || argType.startsWith("WeakMap<")) {
+          return member(convertExpr(args[0]!, ctx), "Values");
+        }
+        return member(call(member(ident("Spread"), "Enumerate"), [convertExpr(args[0]!, ctx)]), "Values");
+      }
+      // Object.entries over a value — type-directed exactly like values:
+      // dictionary receivers enumerate KeyValuePair directly (the mirror
+      // the destructuring machinery already pairs with); POCO receivers
+      // materialize through the reflection enumeration.
+      if (methodName === "entries" && recvNode.getText() === "Object") {
+        const argType = args[0]?.getType().getText() ?? "";
+        if (argType.startsWith("Record<") || argType.startsWith("Map<") || argType.startsWith("ReadonlyMap<") || argType.startsWith("WeakMap<")) {
+          return convertExpr(args[0]!, ctx);
+        }
+        return call(member(ident("Spread"), "Enumerate"), [convertExpr(args[0]!, ctx)]);
+      }
 
       // string.matchAll(regex) — eager global matching. The exact mirror is
       // Regex.Matches materialized to a typed list of Match objects: the JS
@@ -890,6 +936,24 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         const recv = convertExpr(recvNode, ctx);
         return call(member(recv, "Contains"), args.map((a) => convertExpr(a, ctx)));
       }
+      // array scan idioms — the static-LINQ mirror exactly like .map
+      // (extension syntax needs a using the skeleton never emits; the static
+      // invocation is the established pattern). some→Any, every→All —
+      // behaviorally exact. find→FirstOrDefault: JS undefined-absence
+      // collapses to null for the reference-typed carriers in play, the
+      // ratified absence mirror.
+      if (methodName === "some" && isArrayTyped(recvNode)) {
+        const recv = convertExpr(recvNode, ctx);
+        return call(member(ident("global::System.Linq.Enumerable"), "Any"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
+      }
+      if (methodName === "every" && isArrayTyped(recvNode)) {
+        const recv = convertExpr(recvNode, ctx);
+        return call(member(ident("global::System.Linq.Enumerable"), "All"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
+      }
+      if (methodName === "find" && isArrayTyped(recvNode)) {
+        const recv = convertExpr(recvNode, ctx);
+        return call(member(ident("global::System.Linq.Enumerable"), "FirstOrDefault"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
+      }
       if (methodName === "join") {
         // receiver array-literal of a single spread — copy-theater unwrap.
         if (recvNode.getKind() === SyntaxKind.ArrayLiteralExpression) {
@@ -914,7 +978,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           return call(member(ident("global::System.Convert"), "ToString"), [convertExpr(recvNode, ctx), raw(String(radix))]);
         }
       }
-      if (["slice", "indexOf", "includes", "charCodeAt"].includes(methodName) && isStringTyped(recvNode)) {
+      if (["slice", "indexOf", "includes", "charCodeAt", "startsWith", "endsWith"].includes(methodName) && isStringTyped(recvNode)) {
         return convertStringMethod(convertExpr(recvNode, ctx), methodName, args, ctx);
       }
 
@@ -1212,13 +1276,21 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     if (typeText2 === "Map") {
       let typeArgs = ne.getTypeArguments().map((ta) => ta.getText());
       if (typeArgs.length === 0) {
-        // uninstantiated — the checker knows the contextual instantiation
-        // (`x.get(k) ?? new Map()` unifies through the coalescing). Extract
-        // the type arguments from the inferred type text, never guess.
-        const inferred = ne.getType().getText();
-        const m = /^Map<(.+),\s*(.+)>$/.exec(inferred);
-        if (!m) throw new ConversionUnsupported("new Map without type arguments", `contextual inference failed — inferred '${inferred.slice(0, 60)}'`);
-        typeArgs = [m[1]!, m[2]!];
+        // uninstantiated — the contextual type knows the real instantiation
+        // where the plain checker prints Map<any, any> (object-literal field
+        // positions — the batch-12 ensureMeta family). Contextual first,
+        // inferred second, never a verbatim-any leak.
+        const contextual = (ne as unknown as { getContextualType(): { getText(): string } | undefined }).getContextualType?.();
+        const ctext = contextual?.getText() ?? "";
+        const cm = /^Map<(.+),\s*(.+)>$/.exec(ctext);
+        if (cm) {
+          typeArgs = [cm[1]!, cm[2]!];
+        } else {
+          const inferred = ne.getType().getText();
+          const m = /^Map<(.+),\s*(.+)>$/.exec(inferred);
+          if (!m) throw new ConversionUnsupported("new Map without type arguments", `contextual inference failed — inferred '${inferred.slice(0, 60)}'`);
+          typeArgs = [m[1]!, m[2]!];
+        }
       }
       if (typeArgs.length !== 2) throw new ConversionUnsupported("new Map without type arguments", "the dictionary mirror requires the explicit instantiation");
       const k = mapType(typeArgs[0]!) ?? resolveFallback(typeArgs[0]!);
