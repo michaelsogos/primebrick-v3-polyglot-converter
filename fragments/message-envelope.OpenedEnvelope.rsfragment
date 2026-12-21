@@ -1,0 +1,7 @@
+/// The opened frame: business payload plus the sensitive headers that
+/// travelled inside the ciphertext.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenedEnvelope {
+    pub payload: Value,
+    pub headers: Vec<(String, String)>,
+}

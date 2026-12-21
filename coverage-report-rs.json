@@ -1,0 +1,189 @@
+{
+  "pipelineVersion": "0.1.0-rs-w02",
+  "generatedAt": "deterministic — never a timestamp",
+  "targets": [
+    {
+      "source": "src/ext-json.ts",
+      "targetFile": "src/generated/ext_json.rs",
+      "symbols": [
+        {
+          "name": "BSLASH",
+          "status": "excluded",
+          "detail": "byte literal inlined at the two scan sites inside the fragment — a two-use one-character constant adds indirection without information"
+        },
+        {
+          "name": "QUOTE",
+          "status": "excluded",
+          "detail": "byte literal inlined at the scan sites inside the fragment — same motivation as BSLASH"
+        },
+        {
+          "name": "INT_TOKEN",
+          "status": "excluded",
+          "detail": "the reference regex is rewritten as the hand-written is_plain_integer matcher inside the fragment — no regex crate is admitted in the rust lane dependency register"
+        },
+        {
+          "name": "NUM_LITERAL",
+          "status": "excluded",
+          "detail": "the reference regex is rewritten as the hand-written num_literal_valid matcher inside the fragment — same no-regex admission constraint"
+        },
+        {
+          "name": "Scope",
+          "status": "excluded",
+          "detail": "scanner-state shape internal to the validateStrict port — nested inside the parse item, never a module-level type"
+        },
+        {
+          "name": "validateStrict",
+          "status": "excluded",
+          "detail": "semantics woven inside the extJsonParse T3 fragment — the rust direct-parse architecture restructures the reference validator as a nested fn of the parse item itself (byte-exact error positions preserved); no standalone item exists because nothing else consumes it"
+        },
+        {
+          "name": "bigintWalk",
+          "status": "excluded",
+          "detail": "dropped by architecture, honestly accounted: the walk exists only to re-type the JavaScript-engine materialization — the rust direct parse types each token at scan time, so the positional flags/walk alignment mechanism has no counterpart; the typing RULES are ported verbatim inside the fragment"
+        },
+        {
+          "name": "extJsonParse",
+          "status": "fragment",
+          "detail": "T3 fragment woven — rust-ledger hash c76f08068b16598f — fragment-first rust lane (rs-emit"
+        },
+        {
+          "name": "jsonBigInstance",
+          "status": "excluded",
+          "detail": "host-engine serialization binding — no json-bigint engine exists in rust; the fragment serializer writes digits directly"
+        },
+        {
+          "name": "rawJSON",
+          "status": "excluded",
+          "detail": "host-engine feature detection — no JSON.rawJSON exists outside JavaScript engines"
+        },
+        {
+          "name": "hasRawJSON",
+          "status": "excluded",
+          "detail": "host-engine feature detection — same as rawJSON"
+        },
+        {
+          "name": "extJsonStringify",
+          "status": "fragment",
+          "detail": "T3 fragment woven — rust-ledger hash 6bdf94556838fd83 — engine-binding residual: the TS body is a JSON"
+        }
+      ]
+    },
+    {
+      "source": "src/nats/message-envelope.ts",
+      "targetFile": "src/generated/message_envelope.rs",
+      "symbols": [
+        {
+          "name": "ENVELOPE_MARKER",
+          "status": "fragment",
+          "detail": "T3 fragment woven — rust-ledger hash fc32599dd8d590cf — the wire marker constant converts as a pub const item — deterministic data, but the rust lane has no mechanical const tier yet, so the item travels as a reviewed fragment keyed to the statement text"
+        },
+        {
+          "name": "IV_BYTES",
+          "status": "excluded",
+          "detail": "the size evaporates into the type system — Nonce<U12> carries the 12-byte constraint at compile time; a named constant would be dead text with no consumer"
+        },
+        {
+          "name": "TAG_BYTES",
+          "status": "excluded",
+          "detail": "the tag size never appears in the port — the aes-gcm crate appends and verifies the tag internally by construction; the constant exists in the reference only to slice the concatenation by hand"
+        },
+        {
+          "name": "MessageEnvelope",
+          "status": "fragment",
+          "detail": "T3 fragment woven — rust-ledger hash aad85cd16f1258b5 — the wire-shape interface converts as a struct with the snake_case wire fields verbatim — enc/gen counters narrow to i64 at the consumption seam (the reference Number() coercion is ported in numeric_as_i64 inside the isEnvelope fragment)"
+        },
+        {
+          "name": "OpenedEnvelope",
+          "status": "fragment",
+          "detail": "T3 fragment woven — rust-ledger hash 5cb3f8c1fc78fb5a — the opened-frame interface converts as a struct — headers travel as an insertion-ordered pair slice because object insertion order is contractual on the wire and the closed Value model carries it; a Map would lose the contract"
+        },
+        {
+          "name": "isEnvelope",
+          "status": "fragment",
+          "detail": "T3 fragment woven — rust-ledger hash 74f877d0db4933b9 — the type guard ports verbatim — numeric recognition accepts both numeric kinds exactly like the reference Number() comparison, because the ext-json wire materializes integer-valued numbers as BigInt"
+        },
+        {
+          "name": "sealEnvelope",
+          "status": "fragment",
+          "detail": "T3 fragment woven — rust-ledger hash c9454db72de53030 — the seal ports as a sync item — engine-binding adaptation, never semantic: the reference async shape exists only because Web Crypto is a promise engine, while aes-gcm is a synchronous CPU primitive"
+        },
+        {
+          "name": "MessageKeyUnknownError",
+          "status": "excluded",
+          "detail": "merged into the MessageOpenError enum carried by the openEnvelope fragment — rust error discipline is a single typed error channel per module, never exception classes; Display strings are byte-exact with the reference messages and the harness negative cases verify the merge empirically"
+        },
+        {
+          "name": "MessagePlaintextRejectedError",
+          "status": "excluded",
+          "detail": "merged into the MessageOpenError enum — same single-error-channel doctrine as MessageKeyUnknownError"
+        },
+        {
+          "name": "MessageIntegrityViolationError",
+          "status": "excluded",
+          "detail": "merged into the MessageOpenError enum — same single-error-channel doctrine as MessageKeyUnknownError"
+        },
+        {
+          "name": "decryptRawPlaintext",
+          "status": "fragment",
+          "detail": "T3 fragment woven — rust-ledger hash 7b14321a1a25eec1 — the internal decrypt-to-raw ports verbatim — never parses, shared by open (which parses) and rewrap (which must never)"
+        },
+        {
+          "name": "openEnvelope",
+          "status": "fragment",
+          "detail": "T3 fragment woven — rust-ledger hash 65c36e4c40e8ee58 — the open ports with the key_resolver callback inverting the provider dependency — the converted surface never touches the row-27 runtime machinery"
+        },
+        {
+          "name": "rewrapEnvelope",
+          "status": "fragment",
+          "detail": "T3 fragment woven — rust-ledger hash 00c59bbb13d6e0da — the rewrap ports verbatim — the KMS ReEncrypt primitive: decrypt and re-encrypt the EXACT same plaintext bytes, never parsed, never re-serialized — byte-identity holds across schema or codec evolution"
+        }
+      ]
+    },
+    {
+      "source": "src/nats/message-key-provider.ts",
+      "targetFile": "src/generated/message_key_provider.rs",
+      "symbols": [
+        {
+          "name": "MESSAGE_KEY_PART_A",
+          "status": "excluded",
+          "detail": "the root key-material constant is consumed exclusively by the row-27 provider shell — it converts with that surface when inventory row 27 (message-key-provider) lands; the derivation takes part_a as a parameter, so nothing in this module's converted surface references it"
+        },
+        {
+          "name": "MessageKeyMaterial",
+          "status": "excluded",
+          "detail": "the material shape is the PG-row binding of the row-27 provider shell — same deferral as the constant; no converted consumer exists in this module"
+        },
+        {
+          "name": "deriveMessageKey",
+          "status": "fragment",
+          "detail": "T3 fragment woven — rust-ledger hash a7a46d8e72ee04bb — the derivation is the contract — HMAC-SHA256 output is defined by the algorithm, byte-parity is a mathematical fact verified against the golden fixture"
+        },
+        {
+          "name": "MessageKeyMaterialReader",
+          "status": "excluded",
+          "detail": "reader type alias of the row-27 MessageKeyProvider class machinery — same deferral, mirror of the cs lane exclusion"
+        },
+        {
+          "name": "MessageKeyProvider",
+          "status": "excluded",
+          "detail": "runtime async machinery (PG reader port, debounce, cache) — its conformance surface is inventory row 27 message-key-provider; converts with that surface, mirror of the cs lane exclusion"
+        },
+        {
+          "name": "activeMessageKeyProvider",
+          "status": "excluded",
+          "detail": "singleton registry backing field — same row-27 runtime machinery deferral"
+        },
+        {
+          "name": "setMessageKeyProvider",
+          "status": "excluded",
+          "detail": "process-lifetime singleton registry — runtime machinery of the row-27 surface, same deferral"
+        },
+        {
+          "name": "getMessageKeyProvider",
+          "status": "excluded",
+          "detail": "process-lifetime singleton registry — runtime machinery of the row-27 surface, same deferral"
+        }
+      ]
+    }
+  ]
+}

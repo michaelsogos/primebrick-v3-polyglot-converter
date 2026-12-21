@@ -1,0 +1,19 @@
+/// Cryptographic copy — the KMS ReEncrypt primitive: decrypt and
+/// re-encrypt the EXACT same plaintext bytes under the current
+/// generation, a fresh iv the only difference. The plaintext is never
+/// parsed and never re-serialized — byte-identity holds even if the
+/// payload schema or the ext-json codec evolves. FABRIC MACHINERY ONLY:
+/// business code must never rewrap — it publishes fresh messages instead.
+pub fn rewrap_envelope(
+    envelope: &MessageEnvelope,
+    key_resolver: impl Fn(i64) -> Option<Vec<u8>>,
+    new_key: &[u8],
+    new_generation: i64,
+) -> Result<String, MessageOpenError> {
+    let key = key_resolver(envelope.r#gen)
+        .ok_or(MessageOpenError::KeyGenerationUnknown(envelope.r#gen))?;
+    let plaintext = decrypt_raw_plaintext(envelope, &key)?;
+    let iv = random_nonce();
+    let sealed = aes_gcm_seal(new_key, &iv, plaintext.as_bytes());
+    Ok(wire_assembly(new_generation, &iv, &sealed))
+}

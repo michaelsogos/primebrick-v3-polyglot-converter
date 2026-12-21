@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "entries": {
+    "c76f08068b16598f": {
+      "module": "src/ext-json.ts",
+      "symbol": "extJsonParse",
+      "fragmentFile": "fragments/ext-json.extJsonParse.rsfragment",
+      "motivation": "fragment-first rust lane (rs-emit.ts header): the reference validateStrict scanner is ported line-by-line inside the item as a nested fn — error positions byte-identical by construction — and materialization is a direct typed parse instead of the validate/JSON.parse/bigintWalk pipeline, which exists only because JavaScript materializes before typing. No native JSON engine exists in rust and serde is banned by doctrine, so the engine-binding architecture of the reference has no mechanical counterpart. The RFC7807 status exception, the safe-domain integer-valued-float rule and the exact-digit huge-integer rule are ported verbatim.",
+      "pipelineVersion": "0.1.0-rs-w02"
+    },
+    "6bdf94556838fd83": {
+      "module": "src/ext-json.ts",
+      "symbol": "extJsonStringify",
+      "fragmentFile": "fragments/ext-json.extJsonStringify.rsfragment",
+      "motivation": "engine-binding residual: the TS body is a JSON.rawJSON feature-detection workaround plus a json-bigint fallback — neither engine exists in rust. T1/T2 conversion is impossible by construction (the source semantics ARE the host engine). The fragment is the idiomatic serializer over the closed Value model: bigint bare digits, ryu-js byte-exact ECMAScript Number::toString for finite f64, null for non-finite mirroring JSON.stringify, exact reference escape table, space pretty-print mirror. RS-W04 amendment: the serializer gained the semantic-kind degradation arm — Decimal/Instant/Bytes/Vector serialize through Value::to_wire (D-RS8), one mechanism defined once on the value model. The TS symbol anchor is unchanged (the degradation is rust-lane value-model doctrine, never reference behavior).",
+      "pipelineVersion": "0.1.0-rs-w02"
+    },
+    "fc32599dd8d590cf": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "ENVELOPE_MARKER",
+      "fragmentFile": "fragments/message-envelope.ENVELOPE_MARKER.rsfragment",
+      "motivation": "the wire marker constant converts as a pub const item — deterministic data, but the rust lane has no mechanical const tier yet, so the item travels as a reviewed fragment keyed to the statement text. Export-ness is semantically relevant, so the hash anchors the full variable statement",
+      "pipelineVersion": "0.1.0-rs-w02"
+    },
+    "aad85cd16f1258b5": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "MessageEnvelope",
+      "fragmentFile": "fragments/message-envelope.MessageEnvelope.rsfragment",
+      "motivation": "the wire-shape interface converts as a struct with the snake_case wire fields verbatim — enc/gen counters narrow to i64 at the consumption seam (the reference Number() coercion is ported in numeric_as_i64 inside the isEnvelope fragment). gen is a reserved keyword in rust edition 2024 — the wire field name is preserved through the raw-identifier escape, never renamed",
+      "pipelineVersion": "0.1.0-rs-w02"
+    },
+    "5cb3f8c1fc78fb5a": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "OpenedEnvelope",
+      "fragmentFile": "fragments/message-envelope.OpenedEnvelope.rsfragment",
+      "motivation": "the opened-frame interface converts as a struct — headers travel as an insertion-ordered pair slice because object insertion order is contractual on the wire and the closed Value model carries it; a Map would lose the contract",
+      "pipelineVersion": "0.1.0-rs-w02"
+    },
+    "74f877d0db4933b9": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "isEnvelope",
+      "fragmentFile": "fragments/message-envelope.isEnvelope.rsfragment",
+      "motivation": "the type guard ports verbatim — numeric recognition accepts both numeric kinds exactly like the reference Number() comparison, because the ext-json wire materializes integer-valued numbers as BigInt. Bundles the numeric_as_i64 helper: the reference inline Number() coercion factors into a file-scope helper because the guard and the envelope extraction share it — factoring documented, semantics unchanged",
+      "pipelineVersion": "0.1.0-rs-w02"
+    },
+    "c9454db72de53030": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "sealEnvelope",
+      "fragmentFile": "fragments/message-envelope.sealEnvelope.rsfragment",
+      "motivation": "the seal ports as a sync item — engine-binding adaptation, never semantic: the reference async shape exists only because Web Crypto is a promise engine, while aes-gcm is a synchronous CPU primitive. Bundles the seal-side machinery factored at file scope: bytes_to_base64url (reference Buffer.toString('base64url') exact), random_nonce (OS-randomness binding mirroring crypto.getRandomValues), aes_gcm_seal (the crate primitive — ciphertext‖tag concatenation matches by construction) and wire_assembly (the ext-json object in contractual key order, shared with rewrap)",
+      "pipelineVersion": "0.1.0-rs-w02"
+    },
+    "7b14321a1a25eec1": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "decryptRawPlaintext",
+      "fragmentFile": "fragments/message-envelope.decryptRawPlaintext.rsfragment",
+      "motivation": "the internal decrypt-to-raw ports verbatim — never parses, shared by open (which parses) and rewrap (which must never). Bundles base64_to_bytes (the tolerant reference decode: url alphabet with optional padding, standard alphabet translated — normalization first, strict decode second) and aes_gcm_open (authentication failure mapped to the contract error, never to partial plaintext)",
+      "pipelineVersion": "0.1.0-rs-w02"
+    },
+    "65c36e4c40e8ee58": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "openEnvelope",
+      "fragmentFile": "fragments/message-envelope.openEnvelope.rsfragment",
+      "motivation": "the open ports with the key_resolver callback inverting the provider dependency — the converted surface never touches the row-27 runtime machinery. Bundles the MessageOpenError enum with Display/Error impls: the three reference error CLASSES merge into one enum because rust error discipline is a single typed error channel per module contract — Display strings are byte-exact with the reference messages, the fabric matches on these codes (the merge is honestly accounted in the class exclusions). Sync adaptation as in seal",
+      "pipelineVersion": "0.1.0-rs-w02"
+    },
+    "00c59bbb13d6e0da": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "rewrapEnvelope",
+      "fragmentFile": "fragments/message-envelope.rewrapEnvelope.rsfragment",
+      "motivation": "the rewrap ports verbatim — the KMS ReEncrypt primitive: decrypt and re-encrypt the EXACT same plaintext bytes, never parsed, never re-serialized — byte-identity holds across schema or codec evolution. Cross-references the seal-side machinery at file scope (legal rust, documented here)",
+      "pipelineVersion": "0.1.0-rs-w02"
+    },
+    "a7a46d8e72ee04bb": {
+      "module": "src/nats/message-key-provider.ts",
+      "symbol": "deriveMessageKey",
+      "fragmentFile": "fragments/message-key-provider.deriveMessageKey.rsfragment",
+      "motivation": "the derivation is the contract — HMAC-SHA256 output is defined by the algorithm, byte-parity is a mathematical fact verified against the golden fixture. Generation renders as plain decimal in every language, so the message bytes are byte-identical to the reference. Bundles the HmacSha256 type alias — a one-line convenience the reference expresses inline; sync adaptation as in the envelope",
+      "pipelineVersion": "0.1.0-rs-w02"
+    }
+  }
+}

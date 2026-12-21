@@ -6,11 +6,18 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { loadManifest, NO_TARGETS_MESSAGE } from "./shared.js";
+import { coverageReportFile, loadManifest, NO_TARGETS_MESSAGE, parseLangArg } from "./shared.js";
 import { generateAll, PIPELINE_VERSION } from "./generate-core.js";
+import { RS_PIPELINE_VERSION } from "./rs-emit.js";
 
 const root = process.cwd();
-const load = loadManifest(root);
+const langArg = parseLangArg(process.argv.slice(2));
+if (!langArg.ok) {
+  console.error(`coverage: FAIL-CLOSED — ${langArg.error}`);
+  process.exit(1);
+}
+const lang = langArg.lang;
+const load = loadManifest(root, lang);
 
 if (load.state === "no-targets") {
   console.error(`coverage: FAIL-CLOSED — ${NO_TARGETS_MESSAGE}`);
@@ -29,7 +36,7 @@ if (failures.length > 0) {
 }
 
 const report = {
-  pipelineVersion: PIPELINE_VERSION,
+  pipelineVersion: lang === "rs" ? RS_PIPELINE_VERSION : PIPELINE_VERSION,
   targets: results.map((r) => r.coverage),
 };
 fs.writeFileSync(path.join(root, "coverage-report.json"), JSON.stringify(report, null, 2) + "\n");

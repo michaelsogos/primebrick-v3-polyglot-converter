@@ -7,6 +7,13 @@
  */
 
 export interface ConversionTarget {
+  /**
+   * Target language lane — "cs" (default when absent, backward-compatible
+   * with every pre-existing target) or "rs" (arch-polyglot-rust-microservices.md
+   * §10.2). The `--lang` CLI filter selects exactly one lane per run; mixed
+   * emission in one run is impossible by construction.
+   */
+  readonly lang?: "cs" | "rs";
   /** Repo-relative TS source path in the reference implementation, e.g. "src/ext-json.ts". */
   readonly source: string;
   /** Reference repo key, e.g. "core" — resolution against sibling checkouts. */
@@ -45,6 +52,15 @@ export interface ConversionTarget {
    * this gate the scan duplicated ExtJsonObject into sdk-cs — the ambiguity
    * compile error CS0104 was the honest signal (CS-W02 MG1 empirical).
    */
+  /**
+   * Rust-lane module preamble — the `//!` module documentation lines and the
+   * `use` block, in emission order, exactly as they appear between the banner
+   * and the support/weave sections. Rust module heads carry semantic porting
+   * notes and admission-pinned crate bindings that no mechanical derivation
+   * can invent — they are declared data, owned by the manifest, mirrored by
+   * construction. cs targets never carry it (the cs head is derived).
+   */
+  readonly preamble?: readonly string[];
   readonly supportOwner?: boolean;
   readonly assemblySupportOwner?: boolean;
   /** per-assembly OrderedSet ownership — within one targetRepo exactly one
@@ -83,7 +99,7 @@ export function validateManifest(raw: unknown): ManifestValidation {
     errors.push("targets must be an array");
     return { ok: false, errors };
   }
-  const allowedTarget = new Set(["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions", "supportOwner", "orderedSetOwner", "assemblySupportOwner", "memberSemantics", "frameExclusions"]);
+  const allowedTarget = new Set(["lang", "source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions", "supportOwner", "orderedSetOwner", "assemblySupportOwner", "memberSemantics", "frameExclusions", "preamble"]);
   (raw["targets"] as unknown[]).forEach((t, i) => {
     if (!isRecord(t)) {
       errors.push(`targets[${i}] must be an object`);
@@ -96,14 +112,37 @@ export function validateManifest(raw: unknown): ManifestValidation {
       if (typeof t[f] !== "string" || (t[f] as string).length === 0)
         errors.push(`targets[${i}].${f} must be a non-empty string`);
     }
+    if (t["lang"] !== undefined && t["lang"] !== "cs" && t["lang"] !== "rs")
+      errors.push(`targets[${i}].lang must be exactly "cs" or "rs"`);
     if (t["symbols"] !== undefined) {
       if (!isRecord(t["symbols"])) {
         errors.push(`targets[${i}].symbols must be an object mapping symbol → placement`);
       } else {
+        // lane-shaped placement validation: cs placements are container-qualified
+        // (classes are mandatory containers — ClassName.MemberName dotted
+        // PascalCase); rust placements are free-standing snake_case item names —
+        // the file IS the namespace, no container exists to qualify (rs-emit.ts
+        // header documents the fragment granularity doctrine).
+        const lane = t["lang"] ?? "cs";
         for (const [sk, sv] of Object.entries(t["symbols"] as Record<string, unknown>)) {
-          if (typeof sv !== "string" || !/^[A-Z][A-Za-z0-9]*(\.[A-Z][A-Za-z0-9]*)+$/.test(sv as string))
-            errors.push(`targets[${i}].symbols['${sk}'] must be dotted PascalCase ClassName.MemberName`);
+          if (lane === "rs") {
+            if (typeof sv !== "string" || !/^([a-z][a-z0-9_]*|[A-Z][A-Za-z0-9]*|[A-Z][A-Z0-9_]*)$/.test(sv as string))
+              errors.push(`targets[${i}].symbols['${sk}'] must be a rust item name (snake_case fn, PascalCase type or UPPER_SNAKE const)`);
+          } else {
+            if (typeof sv !== "string" || !/^[A-Z][A-Za-z0-9]*(\.[A-Z][A-Za-z0-9]*)+$/.test(sv as string))
+              errors.push(`targets[${i}].symbols['${sk}'] must be dotted PascalCase ClassName.MemberName`);
+          }
         }
+      }
+    }
+  });
+  (raw["targets"] as unknown[]).forEach((t, i) => {
+    if (!isRecord(t)) return;
+    if (t["preamble"] !== undefined) {
+      if ((t["lang"] ?? "cs") !== "rs") {
+        errors.push(`targets[${i}].preamble is rust-lane data — a cs target never carries it`);
+      } else if (!Array.isArray(t["preamble"]) || !(t["preamble"] as unknown[]).every((x) => typeof x === "string")) {
+        errors.push(`targets[${i}].preamble must be an array of strings`);
       }
     }
   });

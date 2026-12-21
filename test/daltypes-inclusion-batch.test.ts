@@ -81,7 +81,7 @@ describe("DalTypes.cs compile-inclusion — the batch-11 end-user result", () =>
     assert.equal(failures.length, 0);
     const dalTypes = results.find((r) => r.coverage.source === "src/types/types.ts");
     assert.ok(dalTypes, "types/types.ts target missing");
-    const emission = dalTypes!.csharpText ?? "";
+    const emission = dalTypes!.emittedText ?? "";
     const leaks = emission.match(/\bRecord\s*</g) ?? [];
     assert.equal(
       leaks.length,
