@@ -7,7 +7,7 @@
  */
 import type { InterfaceDeclaration } from "ts-morph";
 import { SyntaxKind } from "ts-morph";
-import { csIdent } from "./transpile.js";
+import { csIdent, mapType } from "./transpile.js";
 import { COLUMN_META_SHAPE } from "./megaframe-keys.js";
 
 /** the ordered object node — the ratified value-model type (public API). */
@@ -251,6 +251,15 @@ function mapPublicMemberType(typeText: string, optional: boolean): string {
       if (t === "PropertyKey") return "string";
       // constructor token — the reified class mirror.
       if (t === "EntityClass") return "global::System.Type";
+      // Set<K> member positions — insertion-ordered mirror OrderedSet<K>
+      // (ratified doctrine: JS Set iteration order is contract). PropertyKey
+      // collapses to string exactly like in the Map fold.
+      if (t.startsWith("Set<") || t.startsWith("ReadonlySet<")) {
+        const sinner = t.slice(t.indexOf("<") + 1, -1).trim();
+        const sv = sinner === "PropertyKey" ? "string" : mapPublicMemberType(sinner, false).replace(/\?$/, "");
+        const os = `OrderedSet<${sv}>`;
+        return optional ? os + "?" : os;
+      }
       // Map<K, V> member positions — recursive depth-aware fold, same mirror
       // as the expression-layer dictionary conversion. The verbatim-gapp
       // branch below deliberately excludes Map<>; without this handler the
@@ -294,6 +303,17 @@ function mapPublicMemberType(typeText: string, optional: boolean): string {
         const inner = mapPublicMemberType(t.slice(0, -2).trim(), false).replace(/\?$/, "");
         const list = `global::System.Collections.Generic.List<${inner}>`;
         return optional ? list + "?" : list;
+      }
+      // generalized-table delegation — one type system, never two tables
+      // (the ratified unification doctrine): shape-keyed frame entries live
+      // in the transpile table and member positions must see them too —
+      // the reasonCompanionOf/reasonVocabularyOf census family collapsed
+      // to object? exactly because the lookup stopped here.
+      {
+        const generalized = mapType(t);
+        if (generalized !== null && generalized !== "object?") {
+          return optional && !generalized.endsWith("?") ? generalized + "?" : generalized;
+        }
       }
       return "object?";
   }
@@ -809,6 +829,8 @@ public sealed class EntityPersistenceColumnMeta
     public bool? isPartition;
     /// <summary>Wire field partitionOpts.</summary>
     public PartitionOptions? partitionOpts;
+    /// <summary>Wire field isRetention.</summary>
+    public bool? isRetention;
     /// <summary>Wire field retentionOpts.</summary>
     public RetentionOptsFrame? retentionOpts;
 }
@@ -1456,6 +1478,7 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
     case "bigint": return opt("global::System.Numerics.BigInteger");
     case "Date": return opt("global::System.DateTimeOffset");
     case "PropertyKey": return "string"; // SQL-named collapse — same ratified rule as the transpile table
+    case "EntityEventsConfig": return "object?"; // false | frame mixed union — manifest-excluded compile-time-only type; positions collapse (batch-11 ratification, transpile table twin)
     case "EntityClass": return opt("global::System.Type");
     case "Function": return opt("global::System.Type");
     case "string | symbol": return opt("string");
@@ -1486,6 +1509,10 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
   // import-type references strip to the bare name — same normalizeTypeShape
   // precedent as the wire carriers (MG1).
   const importStripped = t.replace(/^import\("[^"]*"\)\./, "");
+  // import-qualified collapse — the strip must not resurrect the excluded
+  // compile-time-only type as a verbatim reference (no such carrier exists
+  // in the mirror world — the batch-11 exclusion ratification).
+  if (importStripped === "EntityEventsConfig") return "object?";
   if (/^[A-Z]\w*$/.test(importStripped)) return opt(importStripped);
   // Omit<X, keys> — compile-time-only field subtraction with zero runtime
   // presence: the runtime shape is identical to X (the omitted fields are
@@ -1517,6 +1544,12 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
       const v = mapDalMemberType(innerArgs.slice(commaAt + 1).trim(), true);
       return opt(`global::System.Collections.Generic.Dictionary<${k}, ${v}>`);
     }
+  }
+  // Set<K> member positions — OrderedSet<K> insertion-ordered mirror.
+  if (importStripped.startsWith("Set<") || importStripped.startsWith("ReadonlySet<")) {
+    const sinner = importStripped.slice(importStripped.indexOf("<") + 1, -1).trim();
+    const sv = sinner === "PropertyKey" ? "string" : mapDalMemberType(sinner, false).replace(/\?$/, "");
+    return opt(`OrderedSet<${sv}>`);
   }
   // Map<K, V> member positions — recursive depth-aware fold: the verbatim
   // gapp branch below would emit the TS container name as-is (no such C#

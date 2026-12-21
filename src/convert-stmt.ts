@@ -208,7 +208,22 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
     const emittedName = csIdent(resolveIdent(ctx, name));
     // empty collection literals need the annotated target type — var + []
     // cannot infer. With annotation present the typed decl carries it.
-    out.push({ kind: "decl", typeName: typeName ?? "var", name: emittedName, init: csInit });
+    // Spread-only/mixed collection literals share the need: the C#12
+    // collection expression is target-typed by construction and `var`
+    // provides no target (CS9176 — the batch-12 census family). The checker
+    // knows the array element type at the literal site; the typed decl is
+    // the exact same semantics with a name the compiler can use.
+    let effType = typeName ?? "var";
+    if (typeName === null && csInit.kind === "listinit") {
+      const initTypeText = init.getType().getText();
+      const arrElem = /^(?:ReadonlyArray<(.+)>|(.+)\[\])$/.exec(initTypeText);
+      const elemText = arrElem ? (arrElem[1] ?? arrElem[2] ?? "").trim() : "";
+      const mapped = elemText
+        ? (mapType(elemText) ?? (/^[A-Z]\w*$/.test(elemText) ? elemText : null))
+        : null;
+      if (mapped) effType = `global::System.Collections.Generic.List<${mapped}>`;
+    }
+    out.push({ kind: "decl", typeName: effType, name: emittedName, init: csInit });
   }
   return out;
 }

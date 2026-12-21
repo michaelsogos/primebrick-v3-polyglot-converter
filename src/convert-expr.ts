@@ -190,10 +190,42 @@ export function coerceBoolean(expr: Node, cs: CsExpr): CsExpr {
   if (isNumberTyped(expr)) return bin("!=", cs, raw("0"));
   const flags = expr.getType().getFlags();
   if ((flags & ts.TypeFlags.Boolean) !== 0 || (flags & ts.TypeFlags.BooleanLiteral) !== 0) return cs;
+  // nullable-boolean truthiness — `boolean | undefined` members (the carrier
+  // optional flags family): TS false is falsy exactly like undefined, so the
+  // mirror is `is true` — the reference-shaped `is not null` would count
+  // false as truthy, a silent behavioral lie (the batch-12 Where-predicate
+  // census family CS8619).
+  if (expr.getType().isUnion() && expr.getType().getUnionTypes().every((t) => {
+    const f = t.getFlags();
+    return (f & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral | ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !== 0;
+  }) && expr.getType().getUnionTypes().some((t) => (t.getFlags() & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !== 0)) {
+    return { kind: "is", expr: cs, pattern: "true" };
+  }
   if (isReferenceShaped(expr)) return { kind: "is", expr: cs, pattern: "not null" };
   // union types containing boolean literals (narrowed flags elements etc.)
   if (expr.getType().isUnion() && expr.getType().getUnionTypes().every((t) => (t.getFlags() & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral)) !== 0)) return cs;
   throw new ConversionUnsupported(`truthiness coercion of ${typeText(expr)}`, "only number/boolean truthiness is a declared idiom");
+}
+
+
+/** scan-predicate coercion — see the nullable-boolean truthiness doctrine in
+ * coerceBoolean: TS scan predicates return unknown by lib design (truthiness
+ * is the semantics); the mirror coerces nullable-boolean bodies exactly. */
+function coerceScanPredicate(argNode: Expression, converted: CsExpr): CsExpr {
+  if (argNode.getKind() !== SyntaxKind.ArrowFunction || converted.kind !== "lambda") return converted;
+  const arrow = argNode as import("ts-morph").ArrowFunction;
+  const body = arrow.getBody();
+  if (body.getKind() === SyntaxKind.Block) return converted;
+  const bodyType = (body as Expression).getType();
+  if (!bodyType.isUnion()) return converted;
+  const nullableBool = bodyType.getUnionTypes().every((t) => {
+    const f = t.getFlags();
+    return (f & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral | ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !== 0;
+  });
+  if (!nullableBool) return converted;
+  const lam = converted as { kind: "lambda"; body?: CsExpr; parameters: string[] };
+  if (!lam.body) return converted;
+  return { ...lam, body: coerceBoolean(body as Expression, lam.body) } as CsExpr;
 }
 
 function convertStringMethod(recv: CsExpr, name: string, args: readonly Expression[], ctx: ConversionContext): CsExpr {
@@ -514,13 +546,26 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       }
     }
 
-    const left = convertExpr(leftNode, ctx);
-    const right = convertExpr(rightNode, ctx);
     const op = mapBinaryOp(opToken);
     if (op === null) throw new ConversionUnsupported(`binary operator ${be.getOperatorToken().getText()}`, "not in the T1 operator table");
     if (op === "=" || op === "+=" || op === "-=" || op === "*=") {
+      // record-dot write — `rec.key = v` on a dictionary-mirror receiver is
+      // indexer assignment: the read-path mirror (missing-key-tolerant
+      // method call) is never assignable, and the mutation semantics are
+      // exactly the indexer set.
+      if (op === "=" && leftNode.getKind() === SyntaxKind.PropertyAccessExpression) {
+        const lpa = leftNode as import("ts-morph").PropertyAccessExpression;
+        const lobj = lpa.getExpression();
+        if (lobj.getType().getText().startsWith("Record<") && hasStringIndexSignature(lobj)) {
+          return { kind: "assign", op, target: { kind: "index", obj: convertExpr(lobj, ctx), index: str(lpa.getName()) }, value: convertExpr(rightNode, ctx) } as CsExpr;
+        }
+      }
+      const left = convertExpr(leftNode, ctx);
+      const right = convertExpr(rightNode, ctx);
       return { kind: "assign", op, target: left, value: right };
     }
+    const left = convertExpr(leftNode, ctx);
+    const right = convertExpr(rightNode, ctx);
     return bin(op, left, right);
   }
 
@@ -609,6 +654,23 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // access (bracket-shaped) keeps the strict indexer: the reference uses
     // it only for keys proven present (for-in enumeration).
     if (hasStringIndexSignature(objNode)) {
+      // dictionary-mirror receivers — Record<string, X> converts to
+      // Dictionary<string, X> (no GetOrNull instance exists there); the
+      // missing-key-tolerant read is the MapAccess extension, exactly like
+      // the .get method conversion. Tree receivers keep the ExtJsonObject
+      // GetOrNull instance mirror.
+      // the mirror direction decides, never the bare Record shape: json-tree
+      // records (value type unknown/any) collapse to ExtJsonObject — the tree
+      // GetOrNull instance IS their mirror (the MG1 ext-json family); typed
+      // registries convert to Dictionary whose missing-key read is the
+      // MapAccess extension. Same guard as the batch-11 record-fold doctrine.
+      {
+        const recText = objNode.getType().getText();
+        const recMatch = /^Record<string,\s*(.+)>$/.exec(recText);
+        if (recMatch && !/^(unknown|any)\??$/.test((recMatch[1] ?? "").trim())) {
+          return { kind: "call", target: { kind: "member", obj: convertExpr(objNode, ctx), name: "MapGetOrNull" }, args: [str(propName)] };
+        }
+      }
       return { kind: "call", target: { kind: "member", obj: convertExpr(objNode, ctx), name: "GetOrNull" }, args: [str(propName)] };
     }
 
@@ -964,7 +1026,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         // (ValueCollections et al.); Where+ToList is the same eager
         // materialization on every receiver shape, exact either way.
         const recv = convertExpr(scanRecvNode, ctx);
-        const filtered = call(member(ident("global::System.Linq.Enumerable"), "Where"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
+        const filtered = call(member(ident("global::System.Linq.Enumerable"), "Where"), [recv, ...args.map((a, ai) => ai === 0 ? coerceScanPredicate(a as Expression, convertExpr(a, ctx)) : convertExpr(a, ctx))]);
         return call(member(ident("global::System.Linq.Enumerable"), "ToList"), [filtered]);
       }
       if (methodName === "map" && isArrayTyped(recvNode)) {
@@ -985,15 +1047,15 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // ratified absence mirror.
       if (methodName === "some" && isArrayTyped(recvNode)) {
         const recv = convertExpr(scanRecvNode, ctx);
-        return call(member(ident("global::System.Linq.Enumerable"), "Any"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
+        return call(member(ident("global::System.Linq.Enumerable"), "Any"), [recv, ...args.map((a, ai) => ai === 0 ? coerceScanPredicate(a as Expression, convertExpr(a, ctx)) : convertExpr(a, ctx))]);
       }
       if (methodName === "every" && isArrayTyped(recvNode)) {
         const recv = convertExpr(scanRecvNode, ctx);
-        return call(member(ident("global::System.Linq.Enumerable"), "All"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
+        return call(member(ident("global::System.Linq.Enumerable"), "All"), [recv, ...args.map((a, ai) => ai === 0 ? coerceScanPredicate(a as Expression, convertExpr(a, ctx)) : convertExpr(a, ctx))]);
       }
       if (methodName === "find" && isArrayTyped(recvNode)) {
         const recv = convertExpr(scanRecvNode, ctx);
-        return call(member(ident("global::System.Linq.Enumerable"), "FirstOrDefault"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
+        return call(member(ident("global::System.Linq.Enumerable"), "FirstOrDefault"), [recv, ...args.map((a, ai) => ai === 0 ? coerceScanPredicate(a as Expression, convertExpr(a, ctx)) : convertExpr(a, ctx))]);
       }
       if (methodName === "join") {
         // receiver array-literal of a single spread — copy-theater unwrap.

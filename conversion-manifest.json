@@ -116,6 +116,7 @@
       "referenceRepo": "dal",
       "targetNamespace": "PrimeBrick.Dal.Pg",
       "targetFile": "src/PrimeBrick.Dal.Pg/Generated/EntityDecorators.cs",
+      "memberSemantics": "internal",
       "targetRepo": "dal-cs",
       "symbols": {
         "syncImplicitEntityColumns": "EntityDecorators.SyncImplicitEntityColumns",
