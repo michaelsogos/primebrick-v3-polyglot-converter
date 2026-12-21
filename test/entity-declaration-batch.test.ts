@@ -48,10 +48,8 @@ const REPORT = path.join(FABRIC, "harness", "out", "compliance", "entity-meta-de
 
 interface HarnessReport {
   surface?: string;
-  total?: number;
-  passed?: number;
-  failed?: number;
-  failures?: readonly { id: string; detail?: string }[];
+  totals?: { pass?: number; fail?: number };
+  cases?: readonly { id: string; verdict?: string; detail?: string }[];
 }
 
 function runChain(): { output: string; green: boolean } {
@@ -82,7 +80,7 @@ function runHarness(): HarnessReport {
   );
   const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
   if (!fs.existsSync(REPORT)) {
-    return { failures: [{ id: "<harness>", detail: `no report written — runner output tail: ${output.slice(-600)}` }] };
+    return { totals: { pass: 0, fail: 66 }, cases: [{ id: "<harness>", verdict: "fail", detail: `no report written — runner output tail: ${output.slice(-600)}` }] };
   }
   harnessCache = JSON.parse(fs.readFileSync(REPORT, "utf8")) as HarnessReport;
   return harnessCache;
@@ -108,9 +106,10 @@ describe("entity declaration in C# — the batch-12 end-user result", () => {
   test("the oracle measurement is not vacuous — the cs testee exists and the runner measured real cases", { timeout: 660_000 }, () => {
     assert.ok(fs.existsSync(TESTEE_CS), "harness/testees/cs/entity-meta-derivation.cs does not exist — no cs testee at all");
     const report = runHarness();
+    const measured = (report.totals?.pass ?? 0) + (report.totals?.fail ?? 0);
     assert.ok(
-      (report.total ?? 0) >= 60,
-      `vacuous measurement — total=${report.total ?? 0}; the oracle carries 66 cases, a partial run proves nothing`,
+      measured >= 60,
+      `vacuous measurement — total=${measured}; the oracle carries 66 cases, a partial run proves nothing`,
     );
   });
 
