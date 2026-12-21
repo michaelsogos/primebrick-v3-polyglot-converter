@@ -49,6 +49,15 @@ export function typeNodeToCs(typeText: string): string {
     const inner = typeNodeToCs(t.slice(0, -7).trim());
     return inner.endsWith("?") ? inner : inner + "?";
   }
+  // trailing ` | undefined` — the resolution-preserved nullability signal.
+  // No inner-union guard here by construction: ` | ` sequences INSIDE frame
+  // shapes (`sort?: "asc" | "desc"`) are structural noise the recursion
+  // already handles; genuine top-level multi-unions throw loud inside the
+  // recursion exactly like before — nothing approximates silently either way.
+  if (t.endsWith(" | undefined")) {
+    const inner = typeNodeToCs(t.slice(0, -12).trim());
+    return inner.endsWith("?") ? inner : inner + "?";
+  }
   // fabric ordered-set — insertion-ordered set semantics (the contract of
   // [...set] iteration order); the support type emits with the module.
   if (t === "ReadonlySet<string>" || t === "Set<string>") return "OrderedSet<string>";
@@ -199,7 +208,12 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
     const typeName = declType(decl);
     if (!init) {
       if (typeName === null) throw new ConversionUnsupported(`uninitialized untyped decl '${name}'`, "cannot infer target type");
-      out.push({ kind: "decl", typeName, name, init: null });
+      // TS uninitialized annotated decls are the annotated type's ABSENCE
+      // value immediately — `let x: T | undefined` IS undefined from the
+      // declaration on. C# locals are unassigned instead (CS0165 at use):
+      // the exact mirror initializes nullable declarations to null.
+      const nullableInit = typeName.endsWith("?") ? ({ kind: "raw", text: "null" } as CsExpr) : null;
+      out.push({ kind: "decl", typeName, name, init: nullableInit });
       continue;
     }
     const csInit = convertExpr(init, ctx);

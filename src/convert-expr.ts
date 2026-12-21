@@ -156,7 +156,18 @@ function isNumberTyped(node: Node): boolean {
 
 function isArrayTyped(node: Node): boolean {
   const t = node.getType();
-  return t.isArray() || t.isTuple() || typeText(node).endsWith("[]");
+  if (t.isArray() || t.isTuple() || typeText(node).endsWith("[]")) return true;
+  // nullable arrays — `X[] | undefined` flow types: the undefined member is
+  // the nullability marker, never the element shape; the array test looks
+  // through it exactly like the member-position nullable stripping.
+  if (t.isUnion()) {
+    const nonNull = t.getUnionTypes().filter((u) => (u.getFlags() & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) === 0);
+    if (nonNull.length === 1) {
+      const only = nonNull[0]!;
+      if (only.isArray() || only.isTuple() || only.getText().endsWith("[]")) return true;
+    }
+  }
+  return false;
 }
 
 /** string-index-signature object (Record<string, …>) — the tree-object shape. */
@@ -630,10 +641,11 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     if (propName === "length") {
       const obj = convertExpr(objNode, ctx);
       const objText2 = objNode.getType().getText();
+      const lenKind = pa.hasQuestionDotToken() ? "condmember" : "member";
       if (objText2 === "any[]" || objText2 === "unknown[]") {
         return member({ kind: "cast", typeName: "global::System.Collections.Generic.List<object?>", expr: obj }, "Count");
       }
-      if (isArrayTyped(objNode)) return member(obj, "Count");
+      if (isArrayTyped(objNode)) return { kind: lenKind, obj, name: "Count" } as CsExpr;
       // carrier-shaped receivers — the registration/frame family carries a
       // wire field literally named length (ColumnRegistration.length et al.):
       // data members never rename, the BCL Length mapping belongs to
@@ -858,6 +870,27 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       return { kind: "cast", typeName: "double", expr: acs };
     }
 
+    // Boolean(x) — the JS truthiness coercion primitive. Type-directed:
+    // plain booleans pass through untouched (identity is exact); nullable
+    // booleans (the `x | undefined` flow shapes) coerce with `is true` —
+    // the only reading that mirrors TS falsiness exactly (both null-ish
+    // AND false are falsy, so `is not null` would be a semantic lie).
+    if (exprText === "Boolean") {
+      const arg = args[0];
+      if (!arg) throw new ConversionUnsupported("Boolean() empty", "arity violation in reference");
+      const acs = convertExpr(arg, ctx);
+      const argType = arg.getType();
+      const argText = argType.getText();
+      if (argText === "boolean" || argText === "true" || argText === "false") return acs;
+      const unionParts = argType.isUnion() ? argType.getUnionTypes() : [argType];
+      const boolish = unionParts.every((p) => {
+        const f = p.getFlags();
+        return (f & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral | ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !== 0;
+      });
+      if (boolish) return coerceBoolean(arg, acs);
+      throw new ConversionUnsupported(`Boolean(${argText.slice(0, 30)})`, "truthiness coercion outside the boolean family is a conversion decision — never guessed");
+    }
+
     // Buffer.from(x, enc) / Buffer.concat([...]) — byte[] static idioms.
     if (exprText === "Buffer.from") {
       const byteBuf = (m: string) => member(ident("global::PrimeBrick.Sdk.Native.ByteBuf"), m);
@@ -1014,6 +1047,12 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       }
       if (methodName === "add" || methodName === "push") {
         return call(member(convertExpr(recvNode, ctx), "Add"), args.map((a) => convertExpr(a, ctx)));
+      }
+      // unshift — JS prepend: the exact List mirror is Insert(0, x). The JS
+      // return value (new length) is never consumed at the reference sites
+      // (statement position); a value-consuming site would be loud.
+      if (methodName === "unshift") {
+        return call(member(convertExpr(recvNode, ctx), "Insert"), [({ kind: "raw", text: "0" } as CsExpr), ...args.map((a) => convertExpr(a, ctx))]);
       }
 
       // array-receiver functional idioms — type-directed, List<T> receivers

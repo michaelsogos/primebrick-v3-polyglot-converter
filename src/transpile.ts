@@ -315,10 +315,24 @@ export function mapType(typeText: string): string | null {
       // keyof positions — a key name is a string at runtime; the constraint
       // is compile-time-only even in the reference (behaviorally lossless).
       if (/^keyof \w+ & string$/.test(t)) return "string";
+      // NonNullable<X> — the utility type is pure type theater: the mirror
+      // is the inner type with nullability stripped. MUST precede the
+      // carrier-generic branch: NonNullable is uppercase-led too, and
+      // verbatim re-emission is a type that does not exist in the mirror
+      // world (the batch-12 census leak).
+      if (t.startsWith("NonNullable<") && t.endsWith(">")) {
+        const nnInner = mapType(t.slice("NonNullable<".length, -1).trim());
+        if (nnInner !== null) return nnInner.replace(/\?$/, "");
+      }
       // generic applications on converted carrier names — verbatim name,
       // arguments recursive. Bounded: single uppercase-led identifier head.
+      // TypeScript UTILITY-type heads (NonNullable/Partial/Required/Pick/
+      // Omit/Readonly) are EXCLUDED — they are type-level computation, never
+      // runtime carriers; verbatim emission is a silent lie, the resolution
+      // paths (structural print) produce the evaluated shape instead.
       const carrierGapp = t.match(/^([A-Z]\w*)<(.+)>$/);
-      if (carrierGapp && !t.startsWith("Array<") && !t.startsWith("Record<") && !t.startsWith("Promise<") && !t.startsWith("ReadonlyArray<") && !t.startsWith("Map<") && !t.startsWith("Set<")) {
+      if (carrierGapp && !t.startsWith("Array<") && !t.startsWith("Record<") && !t.startsWith("Promise<") && !t.startsWith("ReadonlyArray<") && !t.startsWith("Map<") && !t.startsWith("Set<")
+        && !["NonNullable", "Partial", "Required", "Pick", "Omit", "Readonly"].includes(carrierGapp[1]!)) {
         const head = carrierGapp[1];
         const args = (carrierGapp[2] ?? "").split(",").map((a) => {
           const inner = a.trim();
@@ -385,6 +399,13 @@ export function resolveStructuralText(typeNode: import("ts-morph").TypeNode): st
     const t = typeNode.getType();
     const printed = t.getText(undefined, ts.TypeFormatFlags.NoTruncation);
     if (!printed || printed === "unknown" || printed === "any") return null;
+    // top-level nullability is SIGNAL, never noise: `X | undefined` as the
+    // OUTERMOST union (the trailing token — inside-brace undefined belongs
+    // to optional members and stays stripped) is the absence contract of the
+    // declaration — dropping it non-nullifies the mirror type and unassigned
+    // locals lose their exact `= null` initialization (the batch-12 CS0165
+    // census family). Detected before normalization, re-appended after.
+    const topLevelUndefined = /(?:\}|\]|\w) \| undefined$/.test(printed.trimEnd());
     // checker-print normalization — ` | undefined` noise on optional members,
     // whitespace collapse, trailing-semicolon-before-brace strip. Mirrors the
     // mapType normalization exactly so registry keys match either origin.
@@ -394,7 +415,8 @@ export function resolveStructuralText(typeNode: import("ts-morph").TypeNode): st
       .replace(/\s+/g, " ")
       .replace(/;\s*\}/g, " }")
       .trim();
-    return norm.length > 0 ? norm : null;
+    if (norm.length === 0) return null;
+    return topLevelUndefined ? `${norm} | undefined` : norm;
   } catch {
     return null;
   }
