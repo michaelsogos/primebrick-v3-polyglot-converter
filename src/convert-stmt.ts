@@ -216,6 +216,18 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
       out.push({ kind: "decl", typeName, name, init: nullableInit });
       continue;
     }
+    // bare-lambda vars — `var f = (a, b) => …` never compiles: C# lambdas
+    // have no type without a target. The checker knows the arrow type in the
+    // reference; when it is concrete (never generic — those are the local-
+    // function family) the Func/Action-typed decl is the exact mirror.
+    const initIsLambda = init.getKind() === SyntaxKind.ArrowFunction || init.getKind() === SyntaxKind.FunctionExpression;
+    let lambdaTypeOverride: string | null = null;
+    if (initIsLambda && typeName === null) {
+      const arrowText = decl.getType().getText();
+      if (!arrowText.startsWith("<")) {
+        lambdaTypeOverride = arrowTypeTextToCsDelegate(arrowText);
+      }
+    }
     const csInit = convertExpr(init, ctx);
     // alpha-renamed when the declaration space demanded it — decl and usage
     // resolve through the same chain, so they can never diverge.
@@ -227,8 +239,8 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
     // provides no target (CS9176 — the batch-12 census family). The checker
     // knows the array element type at the literal site; the typed decl is
     // the exact same semantics with a name the compiler can use.
-    let effType = typeName ?? "var";
-    if (typeName === null && csInit.kind === "listinit") {
+    let effType = typeName ?? lambdaTypeOverride ?? "var";
+    if (typeName === null && lambdaTypeOverride === null && csInit.kind === "listinit") {
       const initTypeText = init.getType().getText();
       const arrElem = /^(?:ReadonlyArray<(.+)>|(.+)\[\])$/.exec(initTypeText);
       const elemText = arrElem ? (arrElem[1] ?? arrElem[2] ?? "").trim() : "";
@@ -240,6 +252,53 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
     out.push({ kind: "decl", typeName: effType, name: emittedName, init: csInit });
   }
   return out;
+}
+
+/** checker arrow-type text → C# delegate type — the bare-lambda var family.
+ * `(a: string, b: number) => string` → `Func<string, int, string>`; void
+ * returns → Action. Params map through the one type table; anything
+ * unmapped is loud-null (the caller keeps `var` — compile-gate feedback). */
+export function arrowTypeTextToCsDelegate(typeText: string): string | null {
+  const m = typeText.match(/^\((.*)\)\s*=>\s*(.+)$/);
+  if (!m) return null;
+  const paramsText = m[1]!.trim();
+  const retText = m[2]!.trim();
+  const paramTypes: string[] = [];
+  if (paramsText.length > 0) {
+    // depth-aware top-level comma — object-literal param types carry commas.
+    let depth = 0; let start = 0; const parts: string[] = [];
+    for (let i = 0; i < paramsText.length; i++) {
+      const ch = paramsText[i]!;
+      if (ch === "{" || ch === "<" || ch === "(") depth++;
+      else if (ch === "}" || ch === ">" || ch === ")") depth--;
+      else if (ch === "," && depth === 0) { parts.push(paramsText.slice(start, i)); start = i + 1; }
+    }
+    parts.push(paramsText.slice(start));
+    for (const part of parts) {
+      const pm = part.trim().match(/^\w+\??\s*:\s*(.+)$/);
+      if (!pm) return null;
+      let cs: string;
+      try {
+        cs = typeNodeToCs(pm[1]!.trim().replace(/\s*\| undefined$/, ""));
+      } catch {
+        return null;
+      }
+      if (!cs) return null;
+      paramTypes.push(cs);
+    }
+  }
+  let retCs: string;
+  const retClean = retText.replace(/\s*\| undefined$/, "");
+  try {
+    retCs = retText === "void" ? "void" : typeNodeToCs(retClean);
+  } catch {
+    return null;
+  }
+  if (retCs === "void") {
+    return paramTypes.length === 0 ? "global::System.Action" : `global::System.Action<${paramTypes.join(", ")}>`;
+  }
+  const all = [...paramTypes, retCs];
+  return `global::System.Func<${all.join(", ")}>`;
 }
 
 /** single-statement bodies normalize to one-element lists; blocks flatten. */
