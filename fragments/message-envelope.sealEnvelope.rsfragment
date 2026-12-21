@@ -1,0 +1,70 @@
+/// Unpadded base64url encode — byte-exact with the reference
+/// `Buffer.toString("base64url")`.
+fn bytes_to_base64url(bytes: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Fresh random 12-byte nonce — the OS-randomness binding of the crate
+/// ecosystem, exactly the entropy source the reference draws from
+/// `crypto.getRandomValues`.
+fn random_nonce() -> [u8; 12] {
+    use aes_gcm::aead::Generate;
+    let nonce = Nonce::<U12>::generate();
+    let mut out = [0u8; 12];
+    out.copy_from_slice(&nonce);
+    out
+}
+
+/// AES-256-GCM seal — returns `ciphertext ‖ tag` exactly as the reference
+/// assembles it (the crate emits the same concatenation by construction).
+fn aes_gcm_seal(key: &[u8], iv: &[u8], plaintext: &[u8]) -> Vec<u8> {
+    let cipher = Aes256Gcm::new_from_slice(key)
+        .expect("key length is validated at the provider seam — 32 bytes by contract");
+    let iv12: [u8; 12] = iv.try_into().expect("iv is 12 bytes by wire contract");
+    let nonce = Nonce::<U12>::from(iv12);
+    cipher
+        .encrypt(&nonce, plaintext)
+        .expect("AES-GCM encryption of in-memory plaintext is infallible")
+}
+
+/// The wire assembly shared by seal and rewrap — ext-json object in the
+/// contractual key order enc/gen/iv/data.
+fn wire_assembly(generation: i64, iv: &[u8], sealed: &[u8]) -> String {
+    ext_json_stringify(
+        &Value::object(vec![
+            ("enc".to_string(), Value::bigint(ENVELOPE_MARKER)),
+            ("gen".to_string(), Value::bigint(generation)),
+            ("iv".to_string(), Value::string(bytes_to_base64url(iv))),
+            (
+                "data".to_string(),
+                Value::string(bytes_to_base64url(sealed)),
+            ),
+        ]),
+        None,
+    )
+}
+
+/// Seal payload + sensitive headers into the wire envelope string.
+/// `key` is the 32-byte generation key from the key provider; the iv is
+/// freshly random per message — the crate OS-randomness binding.
+pub fn seal_envelope(
+    key: &[u8],
+    generation: i64,
+    payload: &Value,
+    headers: &[(String, String)],
+) -> String {
+    let iv = random_nonce();
+    let mut frame = vec![("p".to_string(), payload.clone())];
+    frame.push((
+        "h".to_string(),
+        Value::object(
+            headers
+                .iter()
+                .map(|(k, v)| (k.clone(), Value::string(v)))
+                .collect::<Vec<_>>(),
+        ),
+    ));
+    let plaintext = ext_json_stringify(&Value::object(frame), None);
+    let sealed = aes_gcm_seal(key, &iv, plaintext.as_bytes());
+    wire_assembly(generation, &iv, &sealed)
+}

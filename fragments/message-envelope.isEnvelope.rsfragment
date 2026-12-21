@@ -1,0 +1,24 @@
+/// Numeric coercion at the consumption seam — the exact mirror of the
+/// reference `Number(x)` for the small-counter domain. Absent or foreign
+/// shapes coerce to None and the guard rejects them.
+fn numeric_as_i64(v: Option<&Value>) -> Option<i64> {
+    match v {
+        Some(Value::BigInt(b)) => i64::try_from(b).ok(),
+        Some(Value::Number(n)) if n.fract() == 0.0 => Some(*n as i64),
+        _ => None,
+    }
+}
+
+/// Type guard — a parsed wire object is an encrypted envelope. The
+/// ext-json wire contract materializes integer-valued numbers as BigInt,
+/// so numeric recognition accepts both numeric kinds exactly like the
+/// reference `Number()` comparison does.
+pub fn is_envelope(parsed: &Value) -> bool {
+    let Value::Object(o) = parsed else {
+        return false;
+    };
+    numeric_as_i64(o.get("enc")) == Some(ENVELOPE_MARKER)
+        && numeric_as_i64(o.get("gen")).is_some()
+        && matches!(o.get("iv"), Some(Value::Str(_)))
+        && matches!(o.get("data"), Some(Value::Str(_)))
+}

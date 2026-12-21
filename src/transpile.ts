@@ -31,6 +31,12 @@ export interface ModuleAnalysis {
 
 export interface ModuleConst {
   readonly name: string;
+  /** full variable-statement source text — the structural-hash input of the
+   *  rust fragment weave (rs-emit.ts): export-ness is semantically relevant,
+   *  so the statement — never the bare declarator — is the anchored text. */
+  readonly declarationText: string;
+  /** source start position of the statement — the emission-order sort key. */
+  readonly position: number;
   readonly typeText: string | undefined;
   readonly initializerKind: string;
   /** mutable module state (`let`) — converts to a static backing field,
@@ -91,6 +97,8 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
       const isRegex = init?.getKind() === SyntaxKind.RegularExpressionLiteral;
       moduleConsts.push({
         name: decl.getName(),
+        declarationText: vs.getText(),
+        position: vs.getStart(),
         typeText: decl.getTypeNode()?.getText(),
         initializerKind: init?.getKindName() ?? "none",
         isMutable: vs.getDeclarationKind() === "let",

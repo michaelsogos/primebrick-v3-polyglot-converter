@@ -87,8 +87,15 @@ const hashOf = (sourceText: string, symbol: string): string => {
   const project = new Project({ compilerOptions: { strict: true, skipLibCheck: true } });
   const sf = project.createSourceFile("synthetic.ts", sourceText);
   const fn = sf.getFunction(symbol);
-  if (!fn) throw new Error(`synthetic source missing function ${symbol}`);
-  return structuralHash(fn.getText(), symbol, RS_PIPELINE_VERSION);
+  if (fn) return structuralHash(fn.getText(), symbol, RS_PIPELINE_VERSION);
+  const iface = sf.getInterface(symbol);
+  if (iface) return structuralHash(iface.getText(), symbol, RS_PIPELINE_VERSION);
+  for (const vs of sf.getVariableStatements()) {
+    for (const decl of vs.getDeclarations()) {
+      if (decl.getName() === symbol) return structuralHash(vs.getText(), symbol, RS_PIPELINE_VERSION);
+    }
+  }
+  throw new Error(`synthetic source missing symbol ${symbol}`);
 };
 
 describe("generateTargetRs — the fragment-first emission", () => {
@@ -114,6 +121,67 @@ describe("generateTargetRs — the fragment-first emission", () => {
       assert.equal(cov.find((s) => s.name === "internalHelper")?.status, "excluded");
       assert.equal(cov.find((s) => s.name === "MAGIC")?.status, "excluded");
     });
+  });
+
+  test("multi-kind weave — consts and interfaces are woven in TS source order like functions (RS-W03)", () => {
+    // the unified weave: every declarable kind fragments by the same ledger
+    // mechanism, emission order IS the reference layout.
+    const MULTI_SOURCE = `export const WIRE_MARKER = 1;
+
+export interface WireShape {
+  enc: number;
+}
+
+export function shapeGuard(parsed: unknown): boolean {
+  return typeof parsed === "object";
+}
+`;
+    withWorkspace((converterRoot) => {
+      for (const [symbol, body] of [
+        ["WIRE_MARKER", `pub const WIRE_MARKER: i64 = 1;
+`],
+        ["WireShape", `#[derive(Debug, Clone, PartialEq)]
+pub struct WireShape {
+    pub enc: i64,
+}
+`],
+        ["shapeGuard", `pub fn shape_guard(parsed: &Value) -> bool {
+    matches!(parsed, Value::Object(_))
+}
+`],
+      ] as const) {
+        const hash = hashOf(MULTI_SOURCE, symbol);
+        fs.writeFileSync(path.join(converterRoot, "fragments", `synthetic.${symbol}.rsfragment`), body);
+        const ledgerPath = path.join(converterRoot, "fragment-ledger-rs.json");
+        const ledger = fs.existsSync(ledgerPath)
+          ? (JSON.parse(fs.readFileSync(ledgerPath, "utf8")) as { entries: Record<string, unknown> })
+          : { entries: {} };
+        ledger.entries[hash] = {
+          module: "src/synthetic.ts",
+          symbol,
+          fragmentFile: `fragments/synthetic.${symbol}.rsfragment`,
+          motivation: "synthetic test fragment",
+          pipelineVersion: RS_PIPELINE_VERSION,
+        };
+        fs.writeFileSync(ledgerPath, JSON.stringify({ schemaVersion: 1, entries: ledger.entries }));
+      }
+      const r = generateTargetRs(
+        converterRoot,
+        target({
+          symbols: { WIRE_MARKER: "WIRE_MARKER", WireShape: "WireShape", shapeGuard: "shape_guard" },
+          exclusions: {},
+        }),
+      );
+      assert.equal(isFailure(r), false);
+      if (isFailure(r)) return;
+      const constIdx = r.emittedText.indexOf("pub const WIRE_MARKER");
+      const structIdx = r.emittedText.indexOf("pub struct WireShape");
+      const fnIdx = r.emittedText.indexOf("pub fn shape_guard");
+      assert.ok(constIdx > 0 && structIdx > constIdx && fnIdx > structIdx, "emission order is the TS source order — const, struct, function");
+      for (const name of ["WIRE_MARKER", "WireShape", "shapeGuard"]) {
+        assert.equal(r.coverage.symbols.find((s) => s.name === name)?.status, "fragment", `${name} accounted as fragment`);
+      }
+    }, MULTI_SOURCE);
   });
 
   test("supportOwner weaves the support section before the weave marker", () => {

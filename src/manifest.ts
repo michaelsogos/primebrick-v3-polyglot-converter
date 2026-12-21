@@ -52,6 +52,15 @@ export interface ConversionTarget {
    * this gate the scan duplicated ExtJsonObject into sdk-cs — the ambiguity
    * compile error CS0104 was the honest signal (CS-W02 MG1 empirical).
    */
+  /**
+   * Rust-lane module preamble — the `//!` module documentation lines and the
+   * `use` block, in emission order, exactly as they appear between the banner
+   * and the support/weave sections. Rust module heads carry semantic porting
+   * notes and admission-pinned crate bindings that no mechanical derivation
+   * can invent — they are declared data, owned by the manifest, mirrored by
+   * construction. cs targets never carry it (the cs head is derived).
+   */
+  readonly preamble?: readonly string[];
   readonly supportOwner?: boolean;
   /** per-assembly OrderedSet ownership — within one targetRepo exactly one
    *  target emits the type; consumers in the same assembly reference it.
@@ -85,7 +94,7 @@ export function validateManifest(raw: unknown): ManifestValidation {
     errors.push("targets must be an array");
     return { ok: false, errors };
   }
-  const allowedTarget = new Set(["lang", "source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions", "supportOwner", "orderedSetOwner", "memberSemantics"]);
+  const allowedTarget = new Set(["lang", "source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions", "supportOwner", "orderedSetOwner", "memberSemantics", "preamble"]);
   (raw["targets"] as unknown[]).forEach((t, i) => {
     if (!isRecord(t)) {
       errors.push(`targets[${i}] must be an object`);
@@ -112,13 +121,23 @@ export function validateManifest(raw: unknown): ManifestValidation {
         const lane = t["lang"] ?? "cs";
         for (const [sk, sv] of Object.entries(t["symbols"] as Record<string, unknown>)) {
           if (lane === "rs") {
-            if (typeof sv !== "string" || !/^[a-z][a-z0-9_]*$/.test(sv as string))
-              errors.push(`targets[${i}].symbols['${sk}'] must be a snake_case rust item name`);
+            if (typeof sv !== "string" || !/^([a-z][a-z0-9_]*|[A-Z][A-Za-z0-9]*|[A-Z][A-Z0-9_]*)$/.test(sv as string))
+              errors.push(`targets[${i}].symbols['${sk}'] must be a rust item name (snake_case fn, PascalCase type or UPPER_SNAKE const)`);
           } else {
             if (typeof sv !== "string" || !/^[A-Z][A-Za-z0-9]*(\.[A-Z][A-Za-z0-9]*)+$/.test(sv as string))
               errors.push(`targets[${i}].symbols['${sk}'] must be dotted PascalCase ClassName.MemberName`);
           }
         }
+      }
+    }
+  });
+  (raw["targets"] as unknown[]).forEach((t, i) => {
+    if (!isRecord(t)) return;
+    if (t["preamble"] !== undefined) {
+      if ((t["lang"] ?? "cs") !== "rs") {
+        errors.push(`targets[${i}].preamble is rust-lane data — a cs target never carries it`);
+      } else if (!Array.isArray(t["preamble"]) || !(t["preamble"] as unknown[]).every((x) => typeof x === "string")) {
+        errors.push(`targets[${i}].preamble must be an array of strings`);
       }
     }
   });
