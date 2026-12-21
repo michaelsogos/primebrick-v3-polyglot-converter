@@ -12,7 +12,7 @@
       "module": "src/ext-json.ts",
       "symbol": "extJsonStringify",
       "fragmentFile": "fragments/ext-json.extJsonStringify.rsfragment",
-      "motivation": "engine-binding residual: the TS body is a JSON.rawJSON feature-detection workaround plus a json-bigint fallback — neither engine exists in rust. T1/T2 conversion is impossible by construction (the source semantics ARE the host engine). The fragment is the idiomatic serializer over the closed Value model: bigint bare digits, ryu-js byte-exact ECMAScript Number::toString for finite f64, null for non-finite mirroring JSON.stringify, exact reference escape table, space pretty-print mirror.",
+      "motivation": "engine-binding residual: the TS body is a JSON.rawJSON feature-detection workaround plus a json-bigint fallback — neither engine exists in rust. T1/T2 conversion is impossible by construction (the source semantics ARE the host engine). The fragment is the idiomatic serializer over the closed Value model: bigint bare digits, ryu-js byte-exact ECMAScript Number::toString for finite f64, null for non-finite mirroring JSON.stringify, exact reference escape table, space pretty-print mirror. RS-W04 amendment: the serializer gained the semantic-kind degradation arm — Decimal/Instant/Bytes/Vector serialize through Value::to_wire (D-RS8), one mechanism defined once on the value model. The TS symbol anchor is unchanged (the degradation is rust-lane value-model doctrine, never reference behavior).",
       "pipelineVersion": "0.1.0-rs-w02"
     },
     "fc32599dd8d590cf": {

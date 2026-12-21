@@ -198,7 +198,9 @@
         "//! cs lane shape, where the support types live inside the generated file.",
         "",
         "use num_bigint::BigInt;",
-        "use std::fmt;"
+        "use primebrick_decimal::Decimal;",
+        "use std::fmt;",
+        "use time::OffsetDateTime;"
       ],
       "exclusions": {
         "validateStrict": "semantics woven inside the extJsonParse T3 fragment — the rust direct-parse architecture restructures the reference validator as a nested fn of the parse item itself (byte-exact error positions preserved); no standalone item exists because nothing else consumes it",
