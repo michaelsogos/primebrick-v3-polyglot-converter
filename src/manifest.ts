@@ -104,9 +104,20 @@ export function validateManifest(raw: unknown): ManifestValidation {
       if (!isRecord(t["symbols"])) {
         errors.push(`targets[${i}].symbols must be an object mapping symbol → placement`);
       } else {
+        // lane-shaped placement validation: cs placements are container-qualified
+        // (classes are mandatory containers — ClassName.MemberName dotted
+        // PascalCase); rust placements are free-standing snake_case item names —
+        // the file IS the namespace, no container exists to qualify (rs-emit.ts
+        // header documents the fragment granularity doctrine).
+        const lane = t["lang"] ?? "cs";
         for (const [sk, sv] of Object.entries(t["symbols"] as Record<string, unknown>)) {
-          if (typeof sv !== "string" || !/^[A-Z][A-Za-z0-9]*(\.[A-Z][A-Za-z0-9]*)+$/.test(sv as string))
-            errors.push(`targets[${i}].symbols['${sk}'] must be dotted PascalCase ClassName.MemberName`);
+          if (lane === "rs") {
+            if (typeof sv !== "string" || !/^[a-z][a-z0-9_]*$/.test(sv as string))
+              errors.push(`targets[${i}].symbols['${sk}'] must be a snake_case rust item name`);
+          } else {
+            if (typeof sv !== "string" || !/^[A-Z][A-Za-z0-9]*(\.[A-Z][A-Za-z0-9]*)+$/.test(sv as string))
+              errors.push(`targets[${i}].symbols['${sk}'] must be dotted PascalCase ClassName.MemberName`);
+          }
         }
       }
     }

@@ -94,7 +94,7 @@ describe("loadManifest — lane filtering", () => {
       assert.equal(load.state, "loaded");
       if (load.state === "loaded") {
         assert.equal(load.manifest.targets.length, 1);
-        assert.equal(load.manifest.targets[0].targetRepo, "core-cs");
+        assert.equal(load.manifest.targets[0]?.targetRepo, "core-cs");
       }
     });
   });
@@ -105,7 +105,7 @@ describe("loadManifest — lane filtering", () => {
       assert.equal(load.state, "loaded");
       if (load.state === "loaded") {
         assert.equal(load.manifest.targets.length, 1);
-        assert.equal(load.manifest.targets[0].targetRepo, "core-rs");
+        assert.equal(load.manifest.targets[0]?.targetRepo, "core-rs");
       }
     });
   });
@@ -116,11 +116,18 @@ describe("loadManifest — lane filtering", () => {
     });
   });
 
-  test("the current committed manifest has zero rs targets — the RS-W00 contract", () => {
+  test("the current committed manifest carries exactly the ext-json rs target — the RS-W02 contract", () => {
     // process.cwd() is the converter repo when tests run through `bun test`
     // from the repo root — the only supported invocation.
+    // RS-W00 pinned zero rs targets (the fail-closed world); RS-W02 lands
+    // the first one — the contract flips by design, exactly once.
     const load = loadManifest(process.cwd(), "rs");
-    assert.equal(load.state, "no-targets");
+    assert.equal(load.state, "loaded");
+    if (load.state === "loaded") {
+      assert.equal(load.manifest.targets.length, 1);
+      assert.equal(load.manifest.targets[0]?.source, "src/ext-json.ts");
+      assert.equal(load.manifest.targets[0]?.targetRepo, "core-rs");
+    }
     const csLoad = loadManifest(process.cwd(), "cs");
     assert.equal(csLoad.state, "loaded");
   });

@@ -17,6 +17,7 @@ import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, con
   SPREAD_TYPE, FRAME_CARRIERS, MAP_ACCESS_TYPE, escapeCarrierDocXml } from "./support-emit.js";
 import { emitStatements } from "./csharp-emit.js";
 import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
+import { generateTargetRs } from "./rs-emit.js";
 
 export const PIPELINE_VERSION = "0.1.0-w01";
 
@@ -48,7 +49,7 @@ export interface TargetCoverage {
 
 export interface GenerationResult {
   readonly target: ConversionTarget;
-  readonly csharpText: string;
+  readonly emittedText: string;
   readonly outputPath: string;
   readonly coverage: TargetCoverage;
 }
@@ -725,7 +726,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     if (!iface.isExported() && scanText.includes(iface.getName())) helperTypes.push(convertInterfaceToClass(iface));
   }
 
-  const csharpText = emitSkeleton({
+  const emittedText = emitSkeleton({
     targetNamespace: target.targetNamespace,
     sourceFingerprint: fingerprint,
     pipelineVersion: PIPELINE_VERSION,
@@ -743,7 +744,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   const outputPath = path.join(resolveSibling(converterRoot, targetRepoName), target.targetFile);
   return {
     target,
-    csharpText,
+    emittedText,
     outputPath,
     coverage: { source: target.source, targetFile: target.targetFile, symbols: coverageSymbols },
   };
@@ -766,7 +767,11 @@ export function generateAll(converterRoot: string, manifest: ConversionManifest)
   const results: GenerationResult[] = [];
   const failures: GenerationFailure[] = [];
   for (const target of manifest.targets) {
-    const r = generateTarget(converterRoot, target, resolution);
+    // Lane dispatch — the two emission paths share the input channel
+    // doctrine (ts-morph analysis of the fingerprinted TS source) and the
+    // result/coverage shapes, never the conversion machinery: cs converts
+    // T1/T2-first, rust is fragment-first (rs-emit.ts header documents why).
+    const r = target.lang === "rs" ? generateTargetRs(converterRoot, target) : generateTarget(converterRoot, target, resolution);
     if (isFailure(r)) failures.push(r);
     else results.push(r);
   }

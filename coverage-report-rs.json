@@ -1,0 +1,72 @@
+{
+  "pipelineVersion": "0.1.0-rs-w02",
+  "generatedAt": "deterministic — never a timestamp",
+  "targets": [
+    {
+      "source": "src/ext-json.ts",
+      "targetFile": "src/generated/ext_json.rs",
+      "symbols": [
+        {
+          "name": "extJsonParse",
+          "status": "fragment",
+          "detail": "T3 fragment woven — rust-ledger hash c76f08068b16598f — fragment-first rust lane (rs-emit"
+        },
+        {
+          "name": "extJsonStringify",
+          "status": "fragment",
+          "detail": "T3 fragment woven — rust-ledger hash 6bdf94556838fd83 — engine-binding residual: the TS body is a JSON"
+        },
+        {
+          "name": "validateStrict",
+          "status": "excluded",
+          "detail": "semantics woven inside the extJsonParse T3 fragment — the rust direct-parse architecture restructures the reference validator as a nested fn of the parse item itself (byte-exact error positions preserved); no standalone item exists because nothing else consumes it"
+        },
+        {
+          "name": "bigintWalk",
+          "status": "excluded",
+          "detail": "dropped by architecture, honestly accounted: the walk exists only to re-type the JavaScript-engine materialization — the rust direct parse types each token at scan time, so the positional flags/walk alignment mechanism has no counterpart; the typing RULES are ported verbatim inside the fragment"
+        },
+        {
+          "name": "BSLASH",
+          "status": "excluded",
+          "detail": "byte literal inlined at the two scan sites inside the fragment — a two-use one-character constant adds indirection without information"
+        },
+        {
+          "name": "QUOTE",
+          "status": "excluded",
+          "detail": "byte literal inlined at the scan sites inside the fragment — same motivation as BSLASH"
+        },
+        {
+          "name": "INT_TOKEN",
+          "status": "excluded",
+          "detail": "the reference regex is rewritten as the hand-written is_plain_integer matcher inside the fragment — no regex crate is admitted in the rust lane dependency register"
+        },
+        {
+          "name": "NUM_LITERAL",
+          "status": "excluded",
+          "detail": "the reference regex is rewritten as the hand-written num_literal_valid matcher inside the fragment — same no-regex admission constraint"
+        },
+        {
+          "name": "jsonBigInstance",
+          "status": "excluded",
+          "detail": "host-engine serialization binding — no json-bigint engine exists in rust; the fragment serializer writes digits directly"
+        },
+        {
+          "name": "rawJSON",
+          "status": "excluded",
+          "detail": "host-engine feature detection — no JSON.rawJSON exists outside JavaScript engines"
+        },
+        {
+          "name": "hasRawJSON",
+          "status": "excluded",
+          "detail": "host-engine feature detection — same as rawJSON"
+        },
+        {
+          "name": "Scope",
+          "status": "excluded",
+          "detail": "scanner-state shape internal to the validateStrict port — nested inside the parse item, never a module-level type"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+/// Serialize a value to an ext-json string.
+/// BigInt values serialize as bare JSON numbers (42n → "42"); floats stay
+/// numbers printed byte-exact ECMAScript `Number::toString` (ryu-js);
+/// non-finite numbers serialize as `null` mirroring `JSON.stringify`.
+/// `space` mirrors JSON.stringify's pretty-print indent.
+pub fn ext_json_stringify(data: &Value, space: Option<u32>) -> String {
+    fn write_value(out: &mut String, v: &Value, space: Option<u32>, depth: usize) {
+        match v {
+            Value::Null => out.push_str("null"),
+            Value::Bool(true) => out.push_str("true"),
+            Value::Bool(false) => out.push_str("false"),
+            Value::BigInt(v) => out.push_str(&v.to_string()),
+            Value::Number(n) => write_number(out, *n),
+            Value::Str(s) => write_string(out, s),
+            Value::Array(arr) => {
+                out.push('[');
+                for (idx, item) in arr.iter().enumerate() {
+                    if idx > 0 {
+                        out.push(',');
+                    }
+                    newline_indent(out, space, depth + 1);
+                    write_value(out, item, space, depth + 1);
+                }
+                if !arr.is_empty() {
+                    newline_indent(out, space, depth);
+                }
+                out.push(']');
+            }
+            Value::Object(obj) => {
+                out.push('{');
+                for (idx, (k, val)) in obj.iter().enumerate() {
+                    if idx > 0 {
+                        out.push(',');
+                    }
+                    newline_indent(out, space, depth + 1);
+                    write_string(out, k);
+                    out.push(':');
+                    if space.is_some() {
+                        out.push(' ');
+                    }
+                    write_value(out, val, space, depth + 1);
+                }
+                if !obj.is_empty() {
+                    newline_indent(out, space, depth);
+                }
+                out.push('}');
+            }
+        }
+    }
+
+    fn newline_indent(out: &mut String, space: Option<u32>, depth: usize) {
+        if let Some(width) = space {
+            out.push('\n');
+            for _ in 0..width as usize * depth {
+                out.push(' ');
+            }
+        }
+    }
+
+    fn write_number(out: &mut String, n: f64) {
+        if !n.is_finite() {
+            // JSON.stringify serializes NaN/Infinity as null
+            out.push_str("null");
+            return;
+        }
+        out.push_str(ryu_js::Buffer::new().format(n));
+    }
+
+    fn write_string(out: &mut String, s: &str) {
+        out.push('"');
+        for ch in s.chars() {
+            match ch {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                '\u{8}' => out.push_str("\\b"),
+                '\u{c}' => out.push_str("\\f"),
+                c if (c as u32) < 0x20 => {
+                    out.push_str(&format!("\\u{:04x}", c as u32));
+                }
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+    }
+
+    let mut out = String::new();
+    write_value(&mut out, data, space, 0);
+    out
+}

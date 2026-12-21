@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "entries": {
+    "c76f08068b16598f": {
+      "module": "src/ext-json.ts",
+      "symbol": "extJsonParse",
+      "fragmentFile": "fragments/ext-json.extJsonParse.rsfragment",
+      "motivation": "fragment-first rust lane (rs-emit.ts header): the reference validateStrict scanner is ported line-by-line inside the item as a nested fn — error positions byte-identical by construction — and materialization is a direct typed parse instead of the validate/JSON.parse/bigintWalk pipeline, which exists only because JavaScript materializes before typing. No native JSON engine exists in rust and serde is banned by doctrine, so the engine-binding architecture of the reference has no mechanical counterpart. The RFC7807 status exception, the safe-domain integer-valued-float rule and the exact-digit huge-integer rule are ported verbatim.",
+      "pipelineVersion": "0.1.0-rs-w02"
+    },
+    "6bdf94556838fd83": {
+      "module": "src/ext-json.ts",
+      "symbol": "extJsonStringify",
+      "fragmentFile": "fragments/ext-json.extJsonStringify.rsfragment",
+      "motivation": "engine-binding residual: the TS body is a JSON.rawJSON feature-detection workaround plus a json-bigint fallback — neither engine exists in rust. T1/T2 conversion is impossible by construction (the source semantics ARE the host engine). The fragment is the idiomatic serializer over the closed Value model: bigint bare digits, ryu-js byte-exact ECMAScript Number::toString for finite f64, null for non-finite mirroring JSON.stringify, exact reference escape table, space pretty-print mirror.",
+      "pipelineVersion": "0.1.0-rs-w02"
+    }
+  }
+}
