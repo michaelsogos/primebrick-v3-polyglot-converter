@@ -201,6 +201,17 @@ function isStringIndexAccess(node: Node): boolean {
 /** reference-shaped truthiness — nullable unions and object types test
  * null-absence in TS semantics (undefined collapses into the same absence,
  * exactly like the GetOrNull doctrine). */
+/** entries-pair truthiness — tuple-shaped operands (`[K, V] | undefined`)
+ * mirror as KeyValuePair in C#, a VALUE type: absence is the default pair,
+ * never null. The honest absence test is the null Key (reference-typed keys
+ * in every entity map — string collapsing of PropertyKey). Detects the tuple
+ * shape through the undefined-union noise. */
+function isPairTupleShaped(node: Node): boolean {
+  const t = node.getType();
+  const texts = t.isUnion() ? t.getUnionTypes().map((u) => u.getText()) : [t.getText()];
+  return texts.some((x) => /^\[.+,.+\]$/.test(x));
+}
+
 function isReferenceShaped(node: Node): boolean {
   const t = node.getType();
   const text = t.getText();
@@ -280,7 +291,18 @@ function convertStringMethod(recv: CsExpr, name: string, args: readonly Expressi
       return call(qmember(recv, "IndexOf"), cargs);
     }
     case "includes": {
-      const cargs = args.map((a) => convertExpr(a, ctx));
+      // string-index argument — `"delims".includes(t[j])`: the 1-char string
+      // membership test IS char membership; the .NET Contains(char) overload
+      // is the exact mirror (raw char index, never the Substring mirror).
+      const cargs = args.map((a) => {
+        if (a.getKind() === SyntaxKind.ElementAccessExpression
+          && isStringTyped((a as import("ts-morph").ElementAccessExpression).getExpression())
+          && isNumberTyped((a as import("ts-morph").ElementAccessExpression).getArgumentExpressionOrThrow())) {
+          const ea = a as import("ts-morph").ElementAccessExpression;
+          return { kind: "index", obj: convertExpr(ea.getExpression(), ctx), index: convertExpr(ea.getArgumentExpressionOrThrow(), ctx) } as CsExpr;
+        }
+        return convertExpr(a, ctx);
+      });
       return call(qmember(recv, "Contains"), cargs);
     }
     case "trim": {
@@ -493,7 +515,10 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         const v = (litNode as import("ts-morph").StringLiteral).getLiteralValue();
         if (v.length === 1) {
           const idxSide = lIsStrIdx ? leftNode : rightNode;
-          const idxCs = convertExpr(idxSide, ctx);
+          // raw char index, never the Substring string mirror: equality against
+          // a 1-char literal IS char equality — same value semantics byte-exact.
+          const ea = idxSide as import("ts-morph").ElementAccessExpression;
+          const idxCs: CsExpr = { kind: "index", obj: convertExpr(ea.getExpression(), ctx), index: convertExpr(ea.getArgumentExpressionOrThrow(), ctx) };
           const chCs: CsExpr = { kind: "charlit", value: v };
           return bin(isEq ? "==" : "!=", idxCs, chCs);
         }
@@ -838,6 +863,24 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           }
         }
       }
+    }
+    // entries-pair indexing — TS `pair[0]`/`pair[1]` over a tuple receiver.
+    // The mirror direction is KeyValuePair (ratified in the foreach-entry
+    // destructuring doctrine): [0] → .Key, [1] → .Value. Bounded to literal
+    // indices on tuple-shaped receivers — anything else falls through loud.
+    if (/^\[.+,.+\](\s*\|\s*undefined)?$/.test(recvText) && idxNode.getKind() === SyntaxKind.NumericLiteral) {
+      const litValue = (idxNode as import("ts-morph").NumericLiteral).getLiteralText();
+      if (litValue === "0") return member(recv, "Key");
+      if (litValue === "1") return member(recv, "Value");
+    }
+    // string indexing — TS s[i] yields a 1-char STRING, never a char: the
+    // mirror is Substring(i, 1) so downstream string idioms (parseInt radix
+    // parses, concatenation, equality against string literals) convert
+    // verbatim. Out-of-range yields undefined in TS vs throw here — the
+    // reference indexes validated-length strings only (same doctrine as
+    // charCodeAt: in-range is the contract, the mirror may throw).
+    if (isStringTyped(recvNode) && isNumberTyped(idxNode)) {
+      return call(member(recv, "Substring"), [idx, { kind: "raw", text: "1" }]);
     }
     return { kind: "index", obj: recv, index: idx };
   }
@@ -1734,6 +1777,11 @@ export function convertCondition(node: Expression | Node, ctx: ConversionContext
         }
         if (!isBool && !isNumberTyped(inner)) {
           // reference-shaped truthiness negation — !x is null-absence denial.
+          // Pair-tuples first: KeyValuePair is a value type — absence is the
+          // default pair, the honest test is the null Key.
+          if (isPairTupleShaped(inner)) {
+            return { kind: "is", expr: member(convertExpr(inner, ctx), "Key"), pattern: "null" };
+          }
           if (isReferenceShaped(inner)) {
             return { kind: "is", expr: convertExpr(inner, ctx), pattern: "null" };
           }
@@ -1751,6 +1799,7 @@ export function convertCondition(node: Expression | Node, ctx: ConversionContext
     const flags = node.getType().getFlags();
     if ((flags & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral)) !== 0) return cs;
     if (isNumberTyped(node)) return bin("!=", cs, raw("0"));
+    if (isPairTupleShaped(node)) return { kind: "is", expr: member(cs, "Key"), pattern: "not null" };
     if (isReferenceShaped(node)) return { kind: "is", expr: cs, pattern: "not null" };
     return cs;
   }

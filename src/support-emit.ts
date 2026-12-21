@@ -607,6 +607,10 @@ public sealed class SequenceDecl
     public string? revive_grace;
     /// <summary>Wire field revive_slot.</summary>
     public string? revive_slot;
+    /// <summary>Resolution-time field uuid — phase-flattened from the reference intersection <c>SequenceBound = SequenceDecl &amp; { uuid: string; name: string }</c>: the authored declaration never carries it, the resolution copy fills it. Absent-in-phase IS the runtime truth — the ratified union-flattened carrier doctrine applied across the phase boundary.</summary>
+    public string? uuid;
+    /// <summary>Resolution-time field name — same phase-flattening as uuid.</summary>
+    public string? name;
 }
 `,
   ReasonVocabularyOfFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ ownerTable: string; parentField: string }</c> — mutable fields, object-literal population.</summary>
