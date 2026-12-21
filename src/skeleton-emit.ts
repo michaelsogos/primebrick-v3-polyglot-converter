@@ -98,6 +98,18 @@ export function emitSkeleton(input: SkeletonInput): string {
 
     // module constants — converted deterministic data, never engine bindings.
     let anyConst = false;
+    // visibility mirrors the reference export-ness exactly: an exported
+    // const is the module's public data surface (SEQUENCE_REVIVE_UNITS et
+    // al.), an internal one stays private.
+    const vis = (c: (typeof input.analysis.moduleConsts)[number]) => c.isExported ? "public" : "private";
+    // publicly visible members carry XML doc or the consumer assemblies
+    // reject them (CS1591-as-error measured in sdk-cs — the batch-12 oracle
+    // regression of the const-table round): the reference consts are the
+    // module's documented public data surface.
+    const constDoc = (c: (typeof input.analysis.moduleConsts)[number]) => c.isExported
+      ? `    /// <summary>Public deterministic-data constant converted from the reference module — see source fingerprint in the file header.</summary>
+`
+      : "";
     for (const c of input.analysis.moduleConsts) {
       if (c.isExternalEngineBinding) continue; // T3 serializer seam — excluded here, counted in coverage
       if (input.exclusions?.has(c.name)) continue; // manifest exclusion — the deferral covers the backing field exactly like the functions
@@ -110,13 +122,15 @@ export function emitSkeleton(input: SkeletonInput): string {
       } else if (c.initializerKind === "NumericLiteral") {
         // numeric module consts — internal machinery narrows to int.
         const value = (c as { readonly literalText?: string }).literalText ?? "0";
-        out.push(`    private const int ${constName(c.name)} = ${value};\n`);
+        if (c.isExported) out.push(constDoc(c));
+        out.push(`    ${vis(c)} const int ${constName(c.name)} = ${value};\n`);
         anyConst = true;
       } else if (c.initializerKind === "StringLiteral") {
         // string module consts — compile-time constants (default-param use
         // is exactly why const-ness matters, never static readonly).
         const lit = (c as { readonly stringLiteralText?: string }).stringLiteralText ?? "";
-        out.push(`    private const string ${constName(c.name)} = "${lit.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}";\n`);
+        if (c.isExported) out.push(constDoc(c));
+        out.push(`    ${vis(c)} const string ${constName(c.name)} = "${lit.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}";\n`);
         anyConst = true;
       } else if (c.isMutable) {
         // mutable module state (`let`) — a static backing field, never a
@@ -143,16 +157,33 @@ export function emitSkeleton(input: SkeletonInput): string {
         });
         out.push(`    private static readonly global::System.Collections.Generic.Dictionary<string, ${valType}> ${constName(c.name)} = new global::System.Collections.Generic.Dictionary<string, ${valType}> { ${entries.join(", ")} };\n`);
         anyConst = true;
-      } else if (c.initializerKind === "NewExpression" && (c.initializerText ?? "").startsWith("new Set(")) {
+      } else if (c.initializerKind === "NewExpression" && /^new Set(?:<[^>]+>)?\(/.test(c.initializerText ?? "")) {
         // deterministic-data set of string literals — ordered-set emission:
         // insertion order IS the iteration contract. Bounded shape: array
         // literal of string literals only — coverage counts deviation loud.
-        const m = (c.initializerText ?? "").match(/^new Set\(\[([^\]]*)\]\)$/);
+        // The generic-args form (`new Set<string>(…)`) is the same shape —
+        // the type argument is compile-time theater over string elements.
+        const m = (c.initializerText ?? "").match(/^new Set(?:<[^>]+>)?\(\[([^\]]*)\]\)$/);
         if (!m) continue; // coverage loud
         const elements = (m[1] ?? "").split(",").map((e) => e.trim()).filter((e) => e.length > 0);
         if (!elements.every((e) => e.startsWith('"') && e.endsWith('"'))) continue; // coverage loud
         const items = elements.map((e) => e.slice(1, -1).replace(/\\/g, "\\\\").replace(/"/g, '\\"'));
-        out.push(`    private static readonly OrderedSet<string> ${constName(c.name)} = new OrderedSet<string>(new string[] { ${items.map((i) => `"${i}"`).join(", ")} });\n`);
+        if (c.isExported) out.push(constDoc(c));
+        out.push(`    ${vis(c)} static readonly OrderedSet<string> ${constName(c.name)} = new OrderedSet<string>(new string[] { ${items.map((i) => `"${i}"`).join(", ")} });\n`);
+        anyConst = true;
+      } else if (c.initializerKind === "ArrayLiteralExpression" && c.arrayLiteralStrings !== undefined) {
+        // deterministic-data arrays of string literals — the PERIOD_ORDER/
+        // SEQUENCE_REVIVE_UNITS shape. The mirror is List<string>, never a
+        // bare array: the reference consumes indexOf/includes/iteration and
+        // List mirrors every one of them instance-side exactly — a bare
+        // array would strand indexOf on the static Array class and the
+        // naive method-name conversion would not compile (measured
+        // interlock). Extraction is structural at analysis time — arrays
+        // outside the shape (LABEL_SHAPES object elements et al.) never
+        // reach this branch and stay loud exactly like before.
+        const escArr = (v: string) => v.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+        if (c.isExported) out.push(constDoc(c));
+        out.push(`    ${vis(c)} static readonly global::System.Collections.Generic.List<string> ${constName(c.name)} = new global::System.Collections.Generic.List<string> { ${c.arrayLiteralStrings.map((i) => `"${escArr(i)}"`).join(", ")} };\n`);
         anyConst = true;
       } else if (c.initializerKind === "NewExpression" && (c.initializerText ?? "").startsWith("new WeakMap<")) {
         // registration-store seam — WeakMap constructor-keyed metadata. Weak

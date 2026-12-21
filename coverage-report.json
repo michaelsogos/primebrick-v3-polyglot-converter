@@ -62,8 +62,7 @@
         },
         {
           "name": "renderDateToken",
-          "status": "unresolved",
-          "detail": "unsupported construct: String(number) — non-string operand stringification is a conversion decision — the identity covers string operands exactly"
+          "status": "converted"
         },
         {
           "name": "renderTimeToken",
@@ -107,8 +106,7 @@
         },
         {
           "name": "derivePeriodKey",
-          "status": "unresolved",
-          "detail": "unsupported construct: String(number) — non-string operand stringification is a conversion decision — the identity covers string operands exactly — no fragment ledger entry for structural hash 710304c86dd68f67"
+          "status": "converted"
         },
         {
           "name": "parseReviveInterval",
@@ -252,23 +250,23 @@
         },
         {
           "name": "DATE_TOKENS",
-          "status": "unresolved",
-          "detail": "const initializer kind 'NewExpression' outside the deterministic-data table"
+          "status": "converted",
+          "detail": "deterministic data set — ordered-set emission"
         },
         {
           "name": "TIME_TOKENS",
-          "status": "unresolved",
-          "detail": "const initializer kind 'NewExpression' outside the deterministic-data table"
+          "status": "converted",
+          "detail": "deterministic data set — ordered-set emission"
         },
         {
           "name": "SEZ_TOKENS",
-          "status": "unresolved",
-          "detail": "const initializer kind 'NewExpression' outside the deterministic-data table"
+          "status": "converted",
+          "detail": "deterministic data set — ordered-set emission"
         },
         {
           "name": "PERIOD_ORDER",
-          "status": "unresolved",
-          "detail": "const initializer kind 'ArrayLiteralExpression' outside the deterministic-data table"
+          "status": "converted",
+          "detail": "deterministic data array — List<string> emission"
         },
         {
           "name": "SEZ_JOIN",
@@ -277,13 +275,13 @@
         },
         {
           "name": "pad2",
-          "status": "unresolved",
-          "detail": "const initializer kind 'ArrowFunction' outside the deterministic-data table"
+          "status": "converted",
+          "detail": "arrow-function const — internal static method conversion"
         },
         {
           "name": "SEQUENCE_REVIVE_UNITS",
-          "status": "unresolved",
-          "detail": "const initializer kind 'ArrayLiteralExpression' outside the deterministic-data table"
+          "status": "converted",
+          "detail": "deterministic data array — List<string> emission"
         },
         {
           "name": "LABEL_SHAPES",

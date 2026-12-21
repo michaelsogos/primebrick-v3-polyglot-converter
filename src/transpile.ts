@@ -48,6 +48,11 @@ export interface ModuleConst {
   /** mutable module state (`let`) — converts to a static backing field,
    *  never a const: the module-state idiom of schema-domain et al. */
   readonly isMutable: boolean;
+  /** exported consts are the module's public data surface — visibility mirrors. */
+  readonly isExported: boolean;
+  /** the declaration node — arrow-function const conversion needs the live
+   *  node for body conversion; data-only consumers never touch it. */
+  readonly declNode: import("ts-morph").VariableDeclaration;
   /** verbatim initializer text for the deterministic-data table when the
    *  shape is covered there (Set-of-literals et al.). */
   readonly initializerText?: string | undefined;
@@ -59,6 +64,11 @@ export interface ModuleConst {
   readonly literalText?: string | undefined;
   /** verbatim literal value for string consts — deterministic data emission. */
   readonly stringLiteralText?: string | undefined;
+  /** string elements for deterministic-data array literals — extracted
+   *  structurally at analysis time: homogeneous string literals only.
+   *  Absent when ANY element breaks the shape — the array stays loud
+   *  (LABEL_SHAPES object elements et al.), never parsed out of raw text. */
+  readonly arrayLiteralStrings?: readonly string[] | undefined;
   /** lookup-table entries for deterministic-data object literals — extracted
    *  structurally at analysis time: string-literal keys, values either string
    *  literals or arrays of string literals, homogeneous per table. Absent
@@ -111,6 +121,20 @@ function extractLookupEntries(init: import("ts-morph").Expression | undefined): 
   return entries.length > 0 ? entries : undefined;
 }
 
+/** structural extraction of deterministic-data string arrays — array
+ *  literals whose every element is a string literal. Returns undefined when
+ *  any element steps outside the shape: non-string arrays never convert
+ *  from raw text. */
+function extractArrayLiteralStrings(init: import("ts-morph").Expression | undefined): readonly string[] | undefined {
+  if (!init || init.getKind() !== SyntaxKind.ArrayLiteralExpression) return undefined;
+  const items: string[] = [];
+  for (const el of (init as import("ts-morph").ArrayLiteralExpression).getElements()) {
+    if (el.getKind() !== SyntaxKind.StringLiteral) return undefined;
+    items.push((el as import("ts-morph").StringLiteral).getLiteralValue());
+  }
+  return items.length > 0 ? items : undefined;
+}
+
 export function analyzeModule(sf: SourceFile): ModuleAnalysis {
   const exportedFunctions: FunctionDeclaration[] = [];
   const internalFunctions: FunctionDeclaration[] = [];
@@ -153,6 +177,8 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
         typeText: decl.getTypeNode()?.getText(),
         initializerKind: init?.getKindName() ?? "none",
         isMutable: vs.getDeclarationKind() === "let",
+        isExported: vs.isExported(),
+        declNode: decl,
         initializerText: initText || undefined,
         isRegex,
         regexPattern: isRegex ? initText.replace(/^\/(.*)\/[a-z]*$/, "$1") : undefined,
@@ -164,6 +190,7 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
         literalText: init?.getKind() === SyntaxKind.NumericLiteral ? initText : undefined,
         stringLiteralText: init?.getKind() === SyntaxKind.StringLiteral
           ? (init as import("ts-morph").StringLiteral).getLiteralValue() : undefined,
+        arrayLiteralStrings: extractArrayLiteralStrings(init),
         lookupEntries: extractLookupEntries(init),
       });
     }

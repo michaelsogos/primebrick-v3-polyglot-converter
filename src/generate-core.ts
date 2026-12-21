@@ -10,7 +10,7 @@ import { Project, SyntaxKind } from "ts-morph";
 import type { ConversionManifest, ConversionTarget } from "./manifest.js";
 import { analyzeModule, mapType, resolveTypeViaChecker, resolveStructuralText, csIdent, registerStringUnionAliases, registerAliasedTypeMirrors, aliasedTypeMirror } from "./transpile.js";
 import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton-emit.js";
-import { convertFunctionBody, restructureClosures, internalSignature } from "./convert-module.js";
+import { convertFunctionBody, restructureClosures, internalSignature, arrowConstSignature, convertArrowConstBody } from "./convert-module.js";
 import { convertInstanceClass } from "./convert-class.js";
 import { ConversionUnsupported } from "./convert-expr.js";
 import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertUnionFlattenedCarrier, convertStringEnum, convertPortInterface, mapDalMemberType, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
@@ -175,6 +175,12 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       .map((f) => f.getName() ?? "")
       .filter((n) => n.length > 0),
   );
+  // arrow-function module consts convert as internal static methods — their
+  // names join the same resolution channel so call sites rewrite PascalCase
+  // exactly like function-declaration calls (pad2 → Pad2).
+  for (const c of analysis.moduleConsts) {
+    if (c.initializerKind === "ArrowFunction" && !c.isExternalEngineBinding) internalNames.add(c.name);
+  }
   const constNames = new Set(analysis.moduleConsts.filter((c) => !c.isExternalEngineBinding).map((c) => c.name));
   const ifaceNames = new Set(analysis.interfaces.map((i) => i.getName()));
   // §6.5 cross-target resolution — imported converted symbols resolve to
@@ -266,6 +272,31 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   const auxTypes: string[] = [];
   const internalMethods: string[] = [];
   const bodyTextScan: string[] = [];
+
+  // ── arrow-function module consts first — the function-value idiom: they
+  // convert as internal static methods exactly like function declarations,
+  // and function bodies may call them (renderTimeToken → pad2 measured). ──
+  const arrowConstOutcomes = new Map<string, { readonly status: "converted" } | { readonly status: "unresolved"; readonly detail: string }>();
+  for (const c of analysis.moduleConsts) {
+    if (c.initializerKind !== "ArrowFunction" || c.isExternalEngineBinding) continue;
+    if (target.exclusions?.[c.name]) continue; // the exclusion path counts it in coverage
+    try {
+      const arrow = c.declNode.getInitializerOrThrow() as import("ts-morph").ArrowFunction;
+      const sig = arrowConstSignature(c.name, arrow);
+      const body = convertArrowConstBody(c.name, arrow, constNames, internalNames, ifaceNamesWithAliases, extras);
+      const bodyText = emitStatements(body, { indent: "    " }, 2);
+      internalMethods.push(`    ${sig}
+    {
+${bodyText}    }
+`);
+      bodyTextScan.push(bodyText);
+      arrowConstOutcomes.set(c.name, { status: "converted" });
+    } catch (e) {
+      if (e instanceof ConversionUnsupported) {
+        arrowConstOutcomes.set(c.name, { status: "unresolved", detail: e.message });
+      } else throw e;
+    }
+  }
 
   // ── internal functions first — the exported bodies may depend on their
   // conversion artifacts (state classes, boxes) existing in the scan set. ──
@@ -735,12 +766,25 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       continue;
     }
     if (c.initializerKind === "ObjectLiteralExpression") continue; // the namespace pass owns object-literal consts — never double-count
-    if (c.initializerKind === "NumericLiteral" || c.initializerKind === "StringLiteral") {
+    if (c.initializerKind === "ArrowFunction") {
+      // counted by the conversion loop — converted with the method emission
+      // or unresolved with the conversion reason, never double-counted here.
+      const outcome = arrowConstOutcomes.get(c.name);
+      if (outcome !== undefined) {
+        coverageSymbols.push(outcome.status === "converted"
+          ? { name: c.name, status: "converted", detail: "arrow-function const — internal static method conversion" }
+          : { name: c.name, status: "unresolved", detail: outcome.detail });
+      } else {
+        coverageSymbols.push({ name: c.name, status: "unresolved", detail: "const initializer kind 'ArrowFunction' outside the deterministic-data table" });
+      }
+    } else if (c.initializerKind === "NumericLiteral" || c.initializerKind === "StringLiteral") {
       coverageSymbols.push({ name: c.name, status: "converted", detail: "deterministic data const" });
     } else if (c.isMutable && c.initializerKind === "NullKeyword") {
       coverageSymbols.push({ name: c.name, status: "converted", detail: "mutable module state — static backing field" });
-    } else if (c.initializerKind === "NewExpression" && (c.initializerText ?? "").startsWith("new Set(")) {
+    } else if (c.initializerKind === "NewExpression" && /^new Set(?:<[^>]+>)?\(/.test(c.initializerText ?? "")) {
       coverageSymbols.push({ name: c.name, status: "converted", detail: "deterministic data set — ordered-set emission" });
+    } else if (c.initializerKind === "ArrayLiteralExpression" && c.arrayLiteralStrings !== undefined) {
+      coverageSymbols.push({ name: c.name, status: "converted", detail: "deterministic data array — List<string> emission" });
     } else if (c.initializerKind === "NewExpression" && (c.initializerText ?? "").startsWith("new WeakMap<")) {
       coverageSymbols.push({ name: c.name, status: "converted", detail: "registration-store seam — constructor-keyed metadata; weak keys unobservable for eternal type keys, strong Dictionary mirror" });
     } else if (c.initializerKind === "CallExpression" && (c.initializerText ?? "").startsWith("Symbol(")) {

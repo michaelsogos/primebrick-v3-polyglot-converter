@@ -250,5 +250,52 @@ function annotationToCs(typeNode: import("ts-morph").TypeNode | undefined): stri
   }
 }
 
+// ── arrow-function module consts — the function-value idiom ─────────────────
+
+/** arrow-const signature — same narrowing type table as internal functions.
+ *  Params must carry annotations in the bounded shape (pad2 et al. do);
+ *  the return type is checker-inferred — arrows almost never annotate, and
+ *  the checker resolves the expression body's type structurally. */
+export function arrowConstSignature(name: string, arrow: import("ts-morph").ArrowFunction): string {
+  const parms = arrow.getParameters().map((p) => {
+    const ann = p.getTypeNode();
+    if (!ann) {
+      throw new ConversionUnsupported(`arrow const '${name}' param '${p.getName()}' unannotated`, "parameter inference over arrow-const methods is outside the bounded shape");
+    }
+    return `${annotationToCs(ann)} ${csIdent(p.getName())}`;
+  }).join(", ");
+  const retText = arrow.getReturnType().getText();
+  let ret: string;
+  try {
+    ret = typeNodeToCs(retText);
+  } catch {
+    throw new ConversionUnsupported(`arrow const '${name}' return type '${retText.slice(0, 40)}'`, "checker-inferred return type outside the internal type table");
+  }
+  return `private static ${ret} ${pascal(name)}(${parms})`;
+}
+
+/** arrow-const body — expression-bodied arrows only: the single expression
+ *  converts to the return statement. Block bodies are function-shaped
+ *  machinery outside the bounded shape — loud, never approximated. */
+export function convertArrowConstBody(
+  name: string,
+  arrow: import("ts-morph").ArrowFunction,
+  moduleConsts: ReadonlySet<string>,
+  allInternal: ReadonlySet<string>,
+  interfaceNames: ReadonlySet<string> = new Set(),
+  extras: ConversionExtras = {},
+): readonly CsStmt[] {
+  const body = arrow.getBody();
+  if (body.getKind() === SyntaxKind.Block) {
+    throw new ConversionUnsupported(`arrow const '${name}' block body`, "statement-bodied arrows are outside the deterministic-data-adjacent shape — convert as a function declaration or stay loud");
+  }
+  const ctx = buildCtx(allInternal, moduleConsts, new Set(), interfaceNames, extras);
+  const { pushScope, popScope } = requireScopes();
+  pushScope(ctx, arrow.getParameters().map((p) => p.getName()));
+  const conv = convertExpr(body as import("ts-morph").Expression, ctx);
+  popScope(ctx);
+  return [{ kind: "return", expr: conv }];
+}
+
 import * as exprModule from "./convert-expr.js";
 function requireScopes() { return exprModule; }

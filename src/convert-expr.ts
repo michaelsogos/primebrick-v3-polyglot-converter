@@ -1058,7 +1058,26 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       const isKeyUnion = argTypeText === "PropertyKey"
         || (argTypeText.includes("|") && argTypeText.split("|").every((part) => ["string", "number", "symbol"].includes(part.trim())));
       if (isStringTyped(arg) || isKeyUnion) return convertExpr(arg, ctx);
+      // number operand — the exactness chain: internal machinery narrows
+      // TS number to C# int (convert-stmt numeric narrowing), and over the
+      // int domain JS String(n) is plain decimal digits — exactly what
+      // invariant-culture conversion renders, with zero edge cases (int32
+      // magnitude never reaches the JS exponent threshold 1e21). Where a
+      // double survives narrowing the mirror stays exact for integer-valued
+      // operands and common fractions; the extreme-magnitude/exponent
+      // divergence is documented, never silently exact.
+      if (argTypeText === "number") {
+        return call(member(ident("global::System.Convert"), "ToString"), [convertExpr(arg, ctx), member(ident("global::System.Globalization.CultureInfo"), "InvariantCulture")]);
+      }
       throw new ConversionUnsupported(`String(${arg.getType().getText().slice(0, 30)})`, "non-string operand stringification is a conversion decision — the identity covers string operands exactly");
+    }
+
+    // Number.isInteger(x) — the exact static mirror exists since .NET 7:
+    // false over NaN/±Infinity on both engines, integer test otherwise.
+    if (exprText === "Number.isInteger") {
+      const arg = args[0];
+      if (!arg) throw new ConversionUnsupported("Number.isInteger() empty", "arity violation in reference");
+      return call(member(ident("global::System.Double"), "IsInteger"), [convertExpr(arg, ctx)]);
     }
 
     // parseInt(x, radix) — bounded to explicit-radix usage over hex-clean
@@ -1476,6 +1495,32 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // Date.toISOString() — wire-contract format: JS renders the instant in
       // UTC with millisecond precision and the Z suffix, always. The mirror
       // normalizes to universal time first — the rendering is byte-exact.
+      // bigint no-arg toString — JS renders plain decimal digits with the
+      // ASCII minus sign; the invariant-culture mirror is exact (digit
+      // shapes are culture-independent, the negative sign is the only
+      // culture-sensitive piece and invariant matches JS exactly).
+      if (methodName === "toString" && args.length === 0 && recvNode.getType().getText() === "bigint") {
+        return call(member(convertExpr(recvNode, ctx), "ToString"), [member(ident("global::System.Globalization.CultureInfo"), "InvariantCulture")]);
+      }
+      // padStart/padEnd over string receivers — JS pads with a fill STRING
+      // repeated-truncated to width; .NET PadLeft/PadRight take a single
+      // fill char. Bounded to single-char literal fills — every reference
+      // use site ("0", " ") is one — anything else is loud, never approximated.
+      if ((methodName === "padStart" || methodName === "padEnd") && isStringTyped(recvNode)) {
+        const mirror = methodName === "padStart" ? "PadLeft" : "PadRight";
+        const widthArg = args[0];
+        if (!widthArg) throw new ConversionUnsupported(`${methodName}() empty`, "arity violation in reference");
+        const cargs: CsExpr[] = [convertExpr(widthArg, ctx)];
+        const fillNode = args[1];
+        if (fillNode !== undefined) {
+          if (fillNode.getKind() !== SyntaxKind.StringLiteral || (fillNode as import("ts-morph").StringLiteral).getLiteralValue().length !== 1) {
+            throw new ConversionUnsupported(`${methodName} multi-char/non-literal fill`, "the .NET char mirror covers single-char fills exactly — anything else is a conversion decision");
+          }
+          const ch = (fillNode as import("ts-morph").StringLiteral).getLiteralValue().replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+          cargs.push({ kind: "raw", text: `'${ch}'` });
+        }
+        return call(member(convertExpr(recvNode, ctx), mirror), cargs);
+      }
       if (methodName === "toISOString" && recvNode.getType().getText() === "Date") {
         const recv = convertExpr(recvNode, ctx);
         const utc = call(member(recv, "ToUniversalTime"), []);

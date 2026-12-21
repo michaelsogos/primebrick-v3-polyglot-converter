@@ -41,7 +41,8 @@
       },
       "frameExclusions": [
         "SequenceDecl"
-      ]
+      ],
+      "assemblySupportOwner": true
     },
     {
       "source": "src/nats/message-envelope.ts",
