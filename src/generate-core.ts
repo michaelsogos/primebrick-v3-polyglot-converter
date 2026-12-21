@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Project, SyntaxKind } from "ts-morph";
 import type { ConversionManifest, ConversionTarget } from "./manifest.js";
-import { analyzeModule, mapType, resolveTypeViaChecker, resolveStructuralText, csIdent, registerStringUnionAliases } from "./transpile.js";
+import { analyzeModule, mapType, resolveTypeViaChecker, resolveStructuralText, csIdent, registerStringUnionAliases, registerAliasedTypeMirrors, aliasedTypeMirror } from "./transpile.js";
 import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature } from "./convert-module.js";
 import { convertInstanceClass } from "./convert-class.js";
@@ -135,6 +135,29 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       }
     }
     registerStringUnionAliases(unionNames);
+
+    // transparent type-alias mirrors — aliases that are neither unions nor
+    // object-literal carriers (those families emit types through their own
+    // conversion paths). When the expansion text fully resolves through the
+    // generalized table, positions carrying the alias name resolve to the
+    // same mirror and the alias emits nothing — the zero-runtime-presence
+    // doctrine exactly like the union family. Ordering matters: union
+    // aliases register FIRST because expansions may reference them
+    // (Partial<Record<SequenceSezToken, string>> — the measured case).
+    const mirrors = new Map<string, string>();
+    for (const alias of analysis.typeAliases) {
+      const node = alias.getTypeNode();
+      if (!node) continue;
+      if (node.getKind() === SyntaxKind.UnionType) continue;
+      if (node.getKind() === SyntaxKind.TypeLiteral) continue;
+      const expansion = node.getText().replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").trim();
+      if (expansion === alias.getName()) continue;
+      const mirror = mapType(expansion);
+      if (mirror !== null && mirror !== "object?" && mirror !== expansion) {
+        mirrors.set(alias.getName(), mirror);
+      }
+    }
+    registerAliasedTypeMirrors(mirrors);
   }
 
   const coverageSymbols: SymbolCoverage[] = [];
@@ -574,6 +597,17 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       const refName = (aliasTypeNode as unknown as { getTypeName(): { getText(): string } }).getTypeName().getText();
       if (/^[A-Z]/.test(refName) && !aliasTypeNode.getText().includes("<")) {
         coverageSymbols.push({ name: aname, status: "converted", detail: `alias-of-alias of ${refName} — transparent compile-time documentation; positions resolve to the target carrier` });
+        continue;
+      }
+    }
+    //  (c) type-level composition aliases whose expansion fully resolves
+    //      through the generalized table (Partial<Record<…>> et al. — the
+    //      SequencePartitions family): registered transparent at conversion
+    //      start, positions resolve to the expansion mirror, zero emission.
+    {
+      const registeredMirror = aliasedTypeMirror(aname);
+      if (registeredMirror !== undefined) {
+        coverageSymbols.push({ name: aname, status: "converted", detail: `transparent type-level composition — positions resolve to the expansion mirror (${registeredMirror}); zero runtime presence in the reference, zero emission` });
         continue;
       }
     }

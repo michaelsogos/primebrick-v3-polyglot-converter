@@ -142,6 +142,16 @@ export function typeNodeToCs(typeText: string, typeParamsInScope: ReadonlySet<st
   // exist in the mirror world, so the heads fall loud and the structural
   // resolution path produces the full parametrized shape instead.
   if (typeParamsInScope.has(t)) return t;
+  // generalized-table consultation BEFORE the verbatim passthrough — the
+  // same unification doctrine as the member mapper (batch-13): registered
+  // union aliases and transparent alias mirrors carry ratified resolutions
+  // in the generalized table; the verbatim passthrough is only for genuine
+  // converted carriers, which the generalized table passes through
+  // identically — no legitimate carrier resolution changes.
+  {
+    const generalizedEarly = mapType(t);
+    if (generalizedEarly !== null && generalizedEarly !== t) return generalizedEarly;
+  }
   if (/^[A-Z]\w+$/.test(t) && !["Record", "Map", "WeakMap", "ReadonlyMap", "Set", "ReadonlySet", "Array", "ReadonlyArray", "Promise"].includes(t)) return t;
   if (t.startsWith("Record<string,")) return "global::PrimeBrick.Core.ExtJsonObject";
   // the public table is the generalized superset — internal narrowing owns

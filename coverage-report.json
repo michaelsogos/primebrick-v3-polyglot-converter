@@ -222,8 +222,8 @@
         },
         {
           "name": "SequencePartitions",
-          "status": "unresolved",
-          "detail": "type-alias conversion loud: type alias SequencePartitions is not an object literal shape — outside the carrier idiom"
+          "status": "converted",
+          "detail": "transparent type-level composition — positions resolve to the expansion mirror (global::System.Collections.Generic.Dictionary<string, string>); zero runtime presence in the reference, zero emission"
         },
         {
           "name": "SequenceReviveUnit",

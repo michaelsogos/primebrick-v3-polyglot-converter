@@ -306,6 +306,25 @@ export function isStringUnionAlias(name: string): boolean {
   return stringUnionAliases.has(name);
 }
 
+// transparent type-alias mirror registry — aliases that are pure type-level
+// compositions (never unions, never object-literal carriers: those families
+// have their own conversion paths and EMIT types). When the alias expansion
+// fully resolves through the generalized table, the alias name in type
+// positions resolves to the same mirror — the alias itself emits nothing,
+// exactly like the union aliases. generate-core populates per-target.
+const aliasedTypeMirrors = new Map<string, string>();
+
+/** Reset and populate the transparent-alias mirrors for the target about to convert. */
+export function registerAliasedTypeMirrors(entries: ReadonlyMap<string, string>): void {
+  aliasedTypeMirrors.clear();
+  for (const [k, v] of entries) aliasedTypeMirrors.set(k, v);
+}
+
+/** The registered mirror of a transparent alias name, when one exists. */
+export function aliasedTypeMirror(name: string): string | undefined {
+  return aliasedTypeMirrors.get(name);
+}
+
 export function mapType(typeText: string): string | null {
   const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
   const frameHitEarly = FRAME_MAP.get(t);
@@ -384,6 +403,24 @@ export function mapType(typeText: string): string | null {
       if (t.startsWith("Set<") && t.endsWith(">")) {
         const el = mapType(t.slice(4, -1).trim()) ?? "object?";
         return `OrderedSet<${el}>`;
+      }
+      // transparent type-alias mirrors — module-local structural knowledge,
+      // same registry doctrine as the union aliases: the alias is a pure
+      // type-level composition whose expansion fully maps (Partial<Record>
+      // et al.) — zero runtime presence, positions resolve to the expansion
+      // mirror. MUST precede the uppercase-verbatim passthrough exactly like
+      // the union check: the alias emits no type, verbatim is always a lie
+      // (the SequencePartitions census family).
+      if (aliasedTypeMirrors.has(t)) return aliasedTypeMirrors.get(t)!;
+      // Partial<Record<K, V>> — presence-optional keys over a record. The
+      // runtime semantics IS the record: key lookup may miss, and a
+      // Dictionary carries exactly that — Partial is compile-time theater
+      // over the keyspace, never a runtime shape. Bounded exactly to the
+      // Record composition: Partial of anything else stays loud (frame
+      // member optionality is semantics, never theater).
+      if (t.startsWith("Partial<Record<") && t.endsWith(">>")) {
+        const partialInner = mapType(t.slice("Partial<".length, -1));
+        if (partialInner !== null) return partialInner;
       }
       // Record<K, V> recursion — the batch-12 indexed-access family
       // (EntityPersistenceMeta["columns"] → Record<string, {meta shape}>):
