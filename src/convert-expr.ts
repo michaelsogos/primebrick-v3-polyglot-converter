@@ -677,6 +677,27 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       }
     }
 
+    // numeric value-selection `||` — in VALUE position `x || y` is not a
+    // boolean operator at all: JS evaluates x and yields X ITSELF when
+    // truthy (nonzero), y otherwise. The comparator idiom is the family:
+    // `a.order - b.order || a.sqlName.localeCompare(b.sqlName)` — multi-key
+    // ordering where the first nonzero key decides. Boolean `||` on ints
+    // does not exist in C#; the exact mirror is the ternary selection.
+    // Pure-arithmetic operands make the duplicated evaluation semantics-
+    // preserving (no side effects in arithmetic). In CONDITION context the
+    // net truthiness collapses to logical-or exactly (proven: result-truthy
+    // iff x-truthy or y-truthy either way), so convertCondition needs no
+    // fork — this fork belongs to value position only. Mixed numeric/boolean
+    // operands are nonsense JS even where technically defined — loud.
+    if (opToken === SyntaxKind.BarBarToken && isNumberTyped(leftNode)) {
+      if (!isNumberTyped(rightNode)) {
+        throw new ConversionUnsupported("numeric || with non-numeric right operand", "the value-selection mirror covers homogeneous numeric chains — mixed truthiness is a conversion decision");
+      }
+      const lval = convertExpr(leftNode, ctx);
+      const rval = convertExpr(rightNode, ctx);
+      return { kind: "ternary", cond: bin("!=", lval, raw("0")), then: lval, else: rval } as CsExpr;
+    }
+
     const op = mapBinaryOp(opToken);
     if (op === null) throw new ConversionUnsupported(`binary operator ${be.getOperatorToken().getText()}`, "not in the T1 operator table");
     if (op === "=" || op === "+=" || op === "-=" || op === "*=") {
@@ -948,7 +969,20 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
             const idxTypeText = idxNode.getType().getText();
             const idxIsStringExact = idxTypeText === "string";
             const keyExpr = idxIsStringExact ? idx : ({ kind: "cast", typeName: "string", expr: { kind: "nullforgive", operand: idx } } as CsExpr);
-            return call(member(recv, "MapGetOrNull"), [keyExpr]);
+            const accessCall = call(member(recv, "MapGetOrNull"), [keyExpr]);
+            // TS-static-nullability mirror — `columns[k]` types NON-nullable
+            // in the reference (no noUncheckedIndexedAccess): TS's own static
+            // claim is "present", while runtime still yields undefined for
+            // absent keys and any dereference throws. The exact mirror of
+            // that assertion is the null-forgiveness: compiles like TS,
+            // throws like TS. When the checker type IS nullable the mirror
+            // keeps the honest nullable type — the reference never claimed
+            // anything. (The batch-12 CS8602 family: member dereferences on
+            // record-indexed entries.)
+            if (!node.getType().isNullable()) {
+              return { kind: "nullforgive", operand: accessCall } as CsExpr;
+            }
+            return accessCall;
           }
         }
       }
@@ -1241,12 +1275,22 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         return call(member(convertExpr(recvNode, ctx), "MapGetOrNull"), args.map((a) => convertExpr(a, ctx)));
       }
       if (methodName === "set" && isMapRecv) {
-        // indexer assignment — JS Map.set returns the map, but every usage
-        // in the reference is statement-level; the assignment expression
-        // mirrors the mutation exactly (value position identical).
         const [kArg, vArg] = args;
         if (kArg === undefined || vArg === undefined || args.length !== 2) {
           throw new ConversionUnsupported("Map.set arity ≠ 2", "the indexer mirror requires exactly key + value");
+        }
+        // chain position — JS Map.set returns THE MAP and the reference's
+        // get-or-create idiom uses it (`map.set(k, v).get(k)`). The C#
+        // indexer assignment yields the assigned VALUE, never the receiver —
+        // the chain would silently re-target (the batch-12 CS0411 family).
+        // Statement-level positions keep the indexer mirror (the mutation IS
+        // the semantics); every value position mirrors through the chain
+        // extension. Detection is positional, never speculative: direct child
+        // of an expression statement is the only statement-level shape.
+        const setParent = (node as import("ts-morph").CallExpression).getParent();
+        const isStatementLevel = setParent !== undefined && setParent.getKind() === SyntaxKind.ExpressionStatement;
+        if (!isStatementLevel) {
+          return call(member(convertExpr(recvNode, ctx), "MapSetChain"), [convertExpr(kArg, ctx), convertExpr(vArg, ctx)]);
         }
         return { kind: "assign", op: "=", target: { kind: "index", obj: convertExpr(recvNode, ctx), index: convertExpr(kArg, ctx) }, value: convertExpr(vArg, ctx) } as CsExpr;
       }
@@ -1333,6 +1377,26 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         const recv = convertExpr(scanRecvNode, ctx);
         return call(member(ident("global::System.Linq.Enumerable"), "FirstOrDefault"), [recv, ...args.map((a, ai) => ai === 0 ? coerceScanPredicate(a as Expression, convertExpr(a, ctx)) : convertExpr(a, ctx))]);
       }
+      if (methodName === "sort" && isArrayTyped(recvNode)) {
+        // in-place array sort — JS semantics: mutates the receiver AND returns
+        // the same reference. List<T>.Sort(Comparison<T>) is the exact mutation
+        // mirror but returns void, so the position decides: direct child of an
+        // expression statement → plain Sort (the mutation IS the semantics);
+        // every value position → the SortChain extension (sort + return the
+        // same list — the chain-value half of the contract). Comparator-less
+        // sort (default string-coercion ordering) has no honest mirror — loud.
+        if (args.length !== 1) {
+          throw new ConversionUnsupported("Array.sort arity ≠ 1", "the comparator-less default collation is environment-dependent — no honest mirror without an explicit comparator");
+        }
+        const sortRecv = convertExpr(scanRecvNode, ctx);
+        const cmp = convertExpr(args[0]!, ctx);
+        const sortParent = (node as import("ts-morph").CallExpression).getParent();
+        const sortStatementLevel = sortParent !== undefined && sortParent.getKind() === SyntaxKind.ExpressionStatement;
+        if (sortStatementLevel) {
+          return call(member(sortRecv, "Sort"), [cmp]);
+        }
+        return call(member(sortRecv, "SortChain"), [cmp]);
+      }
       if (methodName === "join") {
         // receiver array-literal of a single spread — copy-theater unwrap.
         if (recvNode.getKind() === SyntaxKind.ArrayLiteralExpression) {
@@ -1356,6 +1420,19 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         if (radix === 16 || radix === 10 || radix === 2) {
           return call(member(ident("global::System.Convert"), "ToString"), [convertExpr(recvNode, ctx), raw(String(radix))]);
         }
+      }
+      if (methodName === "localeCompare" && isStringTyped(recvNode)) {
+        // collation mirror — JS localeCompare is host-locale collation
+        // (ICU), so the reference behavior itself is environment-sensitive;
+        // the honest deterministic mirror is ordinal byte order. For the
+        // ascii snake_case identifier space in play (sql names) the oracle
+        // owns the conformance measurement — a collation divergence would
+        // surface there, never silently. Static form exactly like Join:
+        // extension syntax needs a using the skeleton never emits.
+        if (args.length !== 1) {
+          throw new ConversionUnsupported("localeCompare arity ≠ 1", "the mirror is the pairwise ordinal comparison");
+        }
+        return call(member(ident("global::System.String"), "CompareOrdinal"), [convertExpr(recvNode, ctx), convertExpr(args[0]!, ctx)]);
       }
       if (["slice", "indexOf", "includes", "charCodeAt", "startsWith", "endsWith", "toLowerCase", "toUpperCase", "trim"].includes(methodName) && isStringTyped(recvNode)) {
         return convertStringMethod(convertExpr(recvNode, ctx), methodName, args, ctx, pa.hasQuestionDotToken());

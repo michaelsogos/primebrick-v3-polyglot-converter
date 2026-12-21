@@ -443,6 +443,24 @@ public static class MapAccess
     /// <summary>Get the value or null/default when the key is absent — the exact Map.get mirror.</summary>
     public static V? MapGetOrNull<K, V>(this global::System.Collections.Generic.Dictionary<K, V> map, K key) where K : notnull
         => map.TryGetValue(key, out var v) ? v : default;
+    /// <summary>Set and return the map — the exact JS Map.set chain mirror (set returns the map for chaining; the C# indexer assignment yields the value, never the receiver).</summary>
+    public static global::System.Collections.Generic.Dictionary<K, V> MapSetChain<K, V>(this global::System.Collections.Generic.Dictionary<K, V> map, K key, V value) where K : notnull
+    {
+        map[key] = value;
+        return map;
+    }
+}
+`;
+
+export const LIST_CHAIN_TYPE = `/// <summary>In-place list sort returning the receiver — the exact JS Array.prototype.sort chain mirror (sort mutates in place AND returns the same array reference; List.Sort returns void).</summary>
+public static class ListChain
+{
+    /// <summary>Sort in place with the comparator and return the same list — mutation and chain value exactly like JS.</summary>
+    public static global::System.Collections.Generic.List<T> SortChain<T>(this global::System.Collections.Generic.List<T> list, global::System.Comparison<T> comparison)
+    {
+        list.Sort(comparison);
+        return list;
+    }
 }
 `;
 

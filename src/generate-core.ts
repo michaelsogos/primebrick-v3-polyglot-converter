@@ -14,7 +14,7 @@ import { convertFunctionBody, restructureClosures, internalSignature } from "./c
 import { convertInstanceClass } from "./convert-class.js";
 import { ConversionUnsupported } from "./convert-expr.js";
 import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertUnionFlattenedCarrier, convertStringEnum, convertPortInterface, mapDalMemberType, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
-  SPREAD_TYPE, FRAME_CARRIERS, MAP_ACCESS_TYPE, TYPE_ERROR_TYPE, escapeCarrierDocXml } from "./support-emit.js";
+  SPREAD_TYPE, FRAME_CARRIERS, MAP_ACCESS_TYPE, TYPE_ERROR_TYPE, LIST_CHAIN_TYPE, escapeCarrierDocXml } from "./support-emit.js";
 import { emitStatements } from "./csharp-emit.js";
 import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
 
@@ -742,6 +742,11 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   if (target.assemblySupportOwner === true) {
     supportTypes.push(SPREAD_TYPE);
     supportTypes.push(MAP_ACCESS_TYPE);
+    // unconditional exactly like MAP_ACCESS — the owner cannot scan for
+    // consumer needs (SortChain appears in entity-decorators, never in
+    // types.ts): assembly-level support emits whole, consumers reference
+    // same-assembly. The type is small and behaviorally inert when unused.
+    supportTypes.push(LIST_CHAIN_TYPE);
     // the doc text carries the wire-contract literal "TypeError: <message>" —
     // raw angle brackets are malformed XML inside the doc comment (the
     // batch-10 CS1570 family) — escape at emission exactly like the frames.
