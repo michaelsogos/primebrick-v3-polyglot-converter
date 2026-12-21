@@ -53,6 +53,12 @@ export interface ModuleConst {
   readonly literalText?: string | undefined;
   /** verbatim literal value for string consts — deterministic data emission. */
   readonly stringLiteralText?: string | undefined;
+  /** lookup-table entries for deterministic-data object literals — extracted
+   *  structurally at analysis time: string-literal keys, values either string
+   *  literals or arrays of string literals, homogeneous per table. Absent
+   *  when ANY entry breaks the shape — the table stays loud, never parsed
+   *  out of raw text. */
+  readonly lookupEntries?: readonly (readonly [string, string | readonly string[]])[] | undefined;
 }
 
 export interface ImportInfo {
@@ -60,6 +66,43 @@ export interface ImportInfo {
   readonly isExternalLibrary: boolean;
   /** Named import symbols — the cross-target resolution input (§6.5). */
   readonly namedImports: readonly string[];
+}
+
+/** structural extraction of deterministic-data lookup tables — object
+ *  literals whose every entry is a string-literal key with either a string
+ *  literal or an array of string literals as value. Returns undefined when
+ *  any entry steps outside the shape: the table never converts from raw
+ *  text, and a non-table object literal stays loud exactly like before. */
+function extractLookupEntries(init: import("ts-morph").Expression | undefined): readonly (readonly [string, string | readonly string[]])[] | undefined {
+  if (!init || init.getKind() !== SyntaxKind.ObjectLiteralExpression) return undefined;
+  const entries: (readonly [string, string | readonly string[]])[] = [];
+  let homogeneous: "string" | "array" | null = null;
+  for (const prop of (init as import("ts-morph").ObjectLiteralExpression).getProperties()) {
+    if (prop.getKind() !== SyntaxKind.PropertyAssignment) return undefined;
+    const pa = prop as import("ts-morph").PropertyAssignment;
+    const nameNode = pa.getNameNode();
+    let key: string;
+    if (nameNode.getKind() === SyntaxKind.StringLiteral) key = (nameNode as import("ts-morph").StringLiteral).getLiteralValue();
+    else if (nameNode.getKind() === SyntaxKind.Identifier) key = nameNode.getText();
+    else return undefined;
+    const valueNode = pa.getInitializer();
+    if (!valueNode) return undefined;
+    if (valueNode.getKind() === SyntaxKind.StringLiteral) {
+      if (homogeneous === "array") return undefined;
+      homogeneous = "string";
+      entries.push([key, (valueNode as import("ts-morph").StringLiteral).getLiteralValue()] as const);
+    } else if (valueNode.getKind() === SyntaxKind.ArrayLiteralExpression) {
+      if (homogeneous === "string") return undefined;
+      homogeneous = "array";
+      const items: string[] = [];
+      for (const el of (valueNode as import("ts-morph").ArrayLiteralExpression).getElements()) {
+        if (el.getKind() !== SyntaxKind.StringLiteral) return undefined;
+        items.push((el as import("ts-morph").StringLiteral).getLiteralValue());
+      }
+      entries.push([key, items] as const);
+    } else return undefined;
+  }
+  return entries.length > 0 ? entries : undefined;
 }
 
 export function analyzeModule(sf: SourceFile): ModuleAnalysis {
@@ -113,6 +156,7 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
         literalText: init?.getKind() === SyntaxKind.NumericLiteral ? initText : undefined,
         stringLiteralText: init?.getKind() === SyntaxKind.StringLiteral
           ? (init as import("ts-morph").StringLiteral).getLiteralValue() : undefined,
+        lookupEntries: extractLookupEntries(init),
       });
     }
   }

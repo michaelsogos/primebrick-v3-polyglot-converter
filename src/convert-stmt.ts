@@ -243,6 +243,20 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
 }
 
 /** single-statement bodies normalize to one-element lists; blocks flatten. */
+/** switch-clause terminal validation — the no-fallthrough boundedness:
+ *  empty clauses fall through legally in BOTH languages; non-empty ones
+ *  must end in a terminal statement. Anything else is TS fallthrough
+ *  semantics — loud, never re-plumbed silently. */
+function assertTerminalSwitchBody(body: readonly CsStmt[], label: string): void {
+  if (body.length === 0) return; // empty clause — legal shared fallthrough
+  const last = body[body.length - 1]!;
+  if (last.kind === "return" || last.kind === "throw" || last.kind === "break" || last.kind === "continue") return;
+  throw new ConversionUnsupported(
+    `switch ${label}-clause without terminal statement`,
+    "TS case fallthrough is control-flow semantics with no C# mirror — the bounded conversion covers terminal clauses only, never re-plumbed flow",
+  );
+}
+
 function convertBody(node: Node, ctx: ConversionContext): readonly CsStmt[] {
   if (node.getKind() === SyntaxKind.Block) {
     return convertStatements((node as import("ts-morph").Block).getStatements(), ctx);
@@ -517,6 +531,32 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
       ...(catchVar !== undefined ? { catchVar } : {}),
       ...(finallyBlock ? { finallyBody: convertStatements(finallyBlock.getStatements(), ctx) } : {}),
     }];
+  }
+
+  // switch — bounded to the no-fallthrough shape: every clause body must
+  // end with a terminal statement (return/throw/break/continue). TS case
+  // fallthrough is control-flow semantics C# forbids by construction, so a
+  // fallthrough clause is loud — never silently re-plumbed. `break` inside
+  // the clause is the exact same statement in both languages.
+  if (kind === SyntaxKind.SwitchStatement) {
+    const sw = node as import("ts-morph").SwitchStatement;
+    const expr = convertExpr(sw.getExpression(), ctx);
+    const cases: import("./csharp-emit.js").SwitchCase[] = [];
+    for (const clause of sw.getCaseBlock().getClauses()) {
+      if (clause.getKind() === SyntaxKind.CaseClause) {
+        const cc = clause as import("ts-morph").CaseClause;
+        const test = convertExpr(cc.getExpression(), ctx);
+        const body = convertStatements(cc.getStatements(), ctx);
+        assertTerminalSwitchBody(body, "case");
+        cases.push({ test, body });
+      } else {
+        const dc = clause as import("ts-morph").DefaultClause;
+        const body = convertStatements(dc.getStatements(), ctx);
+        assertTerminalSwitchBody(body, "default");
+        cases.push({ test: null, body });
+      }
+    }
+    return [{ kind: "switch", expr, cases }];
   }
 
   if (kind === SyntaxKind.Block) {

@@ -195,7 +195,11 @@ export type CsStmt =
   | { readonly kind: "break" }
   | { readonly kind: "continue" }
   | { readonly kind: "try"; readonly body: readonly CsStmt[]; readonly catchBody?: readonly CsStmt[]; readonly catchVar?: string; readonly finallyBody?: readonly CsStmt[] }
+  | { readonly kind: "switch"; readonly expr: CsExpr; readonly cases: readonly SwitchCase[] }
   | { readonly kind: "block"; readonly body: readonly CsStmt[] };
+
+/** one switch section — test null is the default clause. */
+export type SwitchCase = { readonly test: CsExpr | null; readonly body: readonly CsStmt[] };
 
 export interface EmitOptions {
   readonly indent: string;
@@ -260,6 +264,14 @@ function emitStatement(s: CsStmt, opt: EmitOptions, level: number, pad: string):
         : "";
       const fin = s.finallyBody !== undefined ? `\n${pad}finally\n${pad}{\n${inner(s.finallyBody)}${pad}}` : "";
       return `${pad}try\n${pad}{\n${inner(s.body)}${pad}}${catchPart}${fin}\n`;
+    }
+    case "switch": {
+      const casePad = opt.indent.repeat(level + 1);
+      const parts = s.cases.map((c) => {
+        const label = c.test === null ? `${casePad}default:` : `${casePad}case ${emitExpr(c.test)}:`;
+        return `${label}\n${emitStatements(c.body, opt, level + 2)}`;
+      });
+      return `${pad}switch (${emitExpr(s.expr)})\n${pad}{\n${parts.join("")}${pad}}\n`;
     }
     case "block": return `${pad}{\n${inner(s.body)}${pad}}\n`;
   }

@@ -170,6 +170,26 @@
         "Relation": "language-metaprogramming engine binding \u2014 TypeScript decorators execute registration logic at class-definition time against the META WeakMap; C# attributes are declarative, never executable. Reborn as thin native attribute shells + a reflection-time loader in dal-cs (class-B hand-written), per the ratified MG2 design capstone: the metadata assembly chain converts, the entity declaration stays language-native",
         "SequenceBound": "cross-repo intersection \u2014 SequenceDecl lives in @primebrick/core (sequence.ts, unconverted web module); the intersection flattening is bounded to object-literal sibling carriers and cannot reach across repos. Type positions collapse to object? \u2014 opaque flow, coverage-noted \u2014 until the sequence module conversion lands; consumer member access (seqBound.uuid/.name) is the repository-era concern, never silently precise"
       }
+    },
+    {
+      "source": "src/meta/entity-ts-to-pg.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/EntityTsToPg.cs",
+      "memberSemantics": "internal",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "canonicalPgType": "EntityTsToPg.CanonicalPgType",
+        "pgTypeFromAnnotation": "EntityTsToPg.PgTypeFromAnnotation",
+        "inferPgTypeFromEntityColumn": "EntityTsToPg.InferPgTypeFromEntityColumn",
+        "resolvePgTypeForSchema": "EntityTsToPg.ResolvePgTypeForSchema",
+        "assertPgTypeCompatible": "EntityTsToPg.AssertPgTypeCompatible",
+        "columnTypeWarnings": "EntityTsToPg.ColumnTypeWarnings"
+      },
+      "exclusions": {
+        "JsType": "value-space union (codec-name strings | class constructors) — the runtime values flow through untouched as object? in every member position exactly like the reference; typeof-discrimination converts to the System.Type test verbatim. The exhaustiveness precision loss is compile-time-only even in the reference, coverage-noted here.",
+        "JsTypeCtor": "constructor-signature intersection of the JsType union — class constructors as values are System.Type in the mirror (the EntityClass design); positions collapse to object? with the same coverage note"
+      }
     }
   ]
 }

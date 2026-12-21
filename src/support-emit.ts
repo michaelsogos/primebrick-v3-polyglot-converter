@@ -712,6 +712,33 @@ public sealed class ForeignKeyDeclFrame
     public string name = null!;
 }
 `,
+  EntityAnnotationInfo: `/// <summary>Per-property type facts extracted from source — the frame carrier of the reference exported type alias <c>EntityAnnotationInfo</c> (entity-annotation-extract.ts — compiler-extraction machinery, never in conversion scope; the data shape is the exact contract, runtime-absent in the oracle paths). Mutable fields, object-literal population.</summary>
+public sealed class EntityAnnotationInfo
+{
+    /// <summary>Property name as declared.</summary>
+    public string prop = null!;
+    /// <summary>Raw annotation text.</summary>
+    public string annotation = null!;
+    /// <summary>Checker-resolved display type — aliases preserved.</summary>
+    public string typeName = null!;
+    /// <summary>Wire field optional.</summary>
+    public bool optional;
+    /// <summary>Wire field nullableUnion.</summary>
+    public bool nullableUnion;
+    /// <summary>Wire field isArray.</summary>
+    public bool isArray;
+    /// <summary>Array element resolved name (when isArray).</summary>
+    public string? elementTypeName;
+    /// <summary>Wire field isStringLiteralUnion.</summary>
+    public bool isStringLiteralUnion;
+    /// <summary>Wire field isObjectLike.</summary>
+    public bool isObjectLike;
+    /// <summary>Wire field isUnmappable.</summary>
+    public bool isUnmappable;
+    /// <summary>Absolute source file of the declaring class.</summary>
+    public string file = null!;
+}
+`,
   ForeignKeyRegistrationFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ target: () => EntityClass; opts: ForeignKeyOptions }</c> — the lazy target thunk mirrors as the exact reified-constructor factory delegate (circular-dependency contract unchanged); mutable fields, object-literal population.</summary>
 public sealed class ForeignKeyRegistrationFrame
 {

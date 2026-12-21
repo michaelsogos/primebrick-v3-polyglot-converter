@@ -123,6 +123,23 @@ export function emitSkeleton(input: SkeletonInput): string {
         const stateType = c.typeText ? typeNodeToCs(c.typeText) : "object?";
         out.push(`    private static ${stateType} ${constName(c.name)};\n`);
         anyConst = true;
+      } else if (c.lookupEntries !== undefined) {
+        // deterministic-data lookup tables — object literals with string
+        // keys and string/string-array values (the pg-type pin/alias/allow
+        // tables): the exact mirror is a static readonly Dictionary with
+        // indexer initializer entries. Extraction is structural at analysis
+        // time — anything outside the shape never reaches this branch.
+        const esc = (v: string) => v.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+        const isArrayTable = c.lookupEntries.some(([, v]) => Array.isArray(v));
+        const valType = isArrayTable ? "string[]" : "string";
+        const entries = c.lookupEntries.map(([k, v]) => {
+          const valueText = Array.isArray(v)
+            ? `new string[] { ${v.map((item) => `"${esc(item)}"`).join(", ")} }`
+            : `"${esc(v as string)}"`;
+          return `["${esc(k)}"] = ${valueText}`;
+        });
+        out.push(`    private static readonly global::System.Collections.Generic.Dictionary<string, ${valType}> ${constName(c.name)} = new global::System.Collections.Generic.Dictionary<string, ${valType}> { ${entries.join(", ")} };\n`);
+        anyConst = true;
       } else if (c.initializerKind === "NewExpression" && (c.initializerText ?? "").startsWith("new Set(")) {
         // deterministic-data set of string literals — ordered-set emission:
         // insertion order IS the iteration contract. Bounded shape: array

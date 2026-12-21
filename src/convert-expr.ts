@@ -924,6 +924,33 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       return call(ident("__IsSafeInteger"), [convertExpr(arg, ctx)]);
     }
 
+    // Number.isFinite(v) — no-coercion primitive: non-number inputs are
+    // false in JS without conversion. Mirror type-directed: nullable
+    // numerics are false exactly when null (undefined is never finite in
+    // the reference either — the null conjunction IS the exact semantics);
+    // plain numerics delegate to double.IsFinite — exact over int too
+    // (integral values are always finite, the call still answers true).
+    if (exprText === "Number.isFinite") {
+      const arg = args[0];
+      if (!arg) throw new ConversionUnsupported("Number.isFinite() empty", "arity violation in reference");
+      const acs = convertExpr(arg, ctx);
+      const argText = arg.getType().getText();
+      const isNullable = arg.getType().isUnion() && arg.getType().getUnionTypes().some((t) => (t.getFlags() & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !== 0);
+      const finite = call(member(ident("global::System.Double"), "IsFinite"), [{ kind: "cast", typeName: "double", expr: acs } as CsExpr]);
+      if (isNullable || argText.includes("undefined") || argText.includes("null")) {
+        return bin("&&", { kind: "is", expr: acs, pattern: "not null" } as CsExpr, finite);
+      }
+      return finite;
+    }
+
+    // Math.trunc(x) — the exact .NET mirror is Math.Truncate: integral-
+    // valued result, same rounding-toward-zero semantics in both languages.
+    if (exprText === "Math.trunc") {
+      const arg = args[0];
+      if (!arg) throw new ConversionUnsupported("Math.trunc() empty", "arity violation in reference");
+      return call(member(ident("global::System.Math"), "Truncate"), [convertExpr(arg, ctx)]);
+    }
+
     // Array.isArray(v) — arrays are List<object?> in the dynamic tree.
     // STATICALLY array-typed receivers fold to the `true` literal: the C#
     // signature already carries the List type — the runtime test is vacuous
