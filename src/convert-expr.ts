@@ -1766,6 +1766,52 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
   const props = ol.getProperties();
   const hasSpread = props.some((p) => p.getKind() === SyntaxKind.SpreadAssignment);
   if (hasSpread) {
+    // carrier-copy idiom — exactly one spread operand whose type is a named
+    // structured carrier plus plain property assignments: the TS shallow-
+    // copy-then-override. The exact mirror is the object initializer copying
+    // every carrier field with the overrides applied — field-by-field
+    // assignment IS the shallow copy, compile-enforced, never the dictionary
+    // type-lie. Record-shaped row data keeps the dictionary merge below.
+    {
+      const spreads = props.filter((pp) => pp.getKind() === SyntaxKind.SpreadAssignment);
+      const nonSpreads = props.filter((pp) => pp.getKind() !== SyntaxKind.SpreadAssignment);
+      const allPlain = nonSpreads.every((pp) => pp.getKind() === SyntaxKind.PropertyAssignment || pp.getKind() === SyntaxKind.ShorthandPropertyAssignment);
+      if (spreads.length === 1 && allPlain) {
+        const opNode = (spreads[0] as import("ts-morph").SpreadAssignment).getExpression();
+        const opType = opNode.getType();
+        const opTextRaw = opType.getText();
+        const opSimple = opTextRaw.replace(/import\("[^"]*"\)\./g, "").replace(/^Readonly</, "<");
+        const isRecordShaped = opTextRaw.startsWith("Record<string,") || opTextRaw === "any" || opTextRaw === "unknown" || opType.getStringIndexType() !== undefined;
+        const carrierName = !isRecordShaped && /^[A-Z]\w*$/.test(opSimple) && (ctx.interfaceNames.has(opSimple) || opType.getProperties().length > 0)
+          ? opSimple
+          : null;
+        if (carrierName !== null) {
+          const spreadExpr = convertExpr(opNode, ctx);
+          // override keys win over spread fields — first the spread fields in
+          // declaration order minus the overridden, then the assignments in
+          // literal order. Values read through the source object — shallow.
+          const overrideKeys = new Set(nonSpreads.map((pp) => pp.getKind() === SyntaxKind.PropertyAssignment
+            ? (pp as import("ts-morph").PropertyAssignment).getName()
+            : (pp as import("ts-morph").ShorthandPropertyAssignment).getName()));
+          const entries: [string, CsExpr][] = [];
+          for (const sym of opType.getProperties()) {
+            const fname = sym.getName();
+            if (overrideKeys.has(fname)) continue;
+            entries.push([fname, member(spreadExpr, fname)]);
+          }
+          for (const pp of nonSpreads) {
+            if (pp.getKind() === SyntaxKind.PropertyAssignment) {
+              const pa = pp as import("ts-morph").PropertyAssignment;
+              entries.push([pa.getName(), convertExpr(pa.getInitializerOrThrow(), ctx)]);
+            } else {
+              const spa = pp as import("ts-morph").ShorthandPropertyAssignment;
+              entries.push([spa.getName(), convertExpr(spa.getNameNode() as unknown as Expression, ctx)]);
+            }
+          }
+          return { kind: "objinit", typeName: carrierName, entries } as CsExpr;
+        }
+      }
+    }
     // spread semantics — uniform in-order processing: consecutive property
     // assignments coalesce into one record-frame operand, each spread is an
     // operand; the fold left-to-right mirrors the JS override order exactly
