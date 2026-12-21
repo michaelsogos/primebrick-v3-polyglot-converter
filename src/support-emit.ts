@@ -1622,7 +1622,16 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
     }
     if (commaAt > 0) {
       const k = mapDalMemberType(innerArgs.slice(0, commaAt).trim(), false).replace(/\?$/, "");
-      const v = mapDalMemberType(innerArgs.slice(commaAt + 1).trim(), true);
+      // value nullability mirrors the reference exactly — TS Record values
+      // are non-null when V is non-null, and the mirror must not widen:
+      // the missing-key tolerance lives in the READ path (MapGetOrNull
+      // returns V? regardless), never in the stored-value type. The
+      // historical forced-true widened every value nullable — a pure
+      // precision loss that turned the batch-12 meta construction into
+      // generic-nullability mismatches (CS8619) and phantom dereference
+      // errors (CS8602) at every enumeration. Nullable inners keep their
+      // own nullability through the recursion; non-null inners stay exact.
+      const v = mapDalMemberType(innerArgs.slice(commaAt + 1).trim(), false);
       return opt(`global::System.Collections.Generic.Dictionary<${k}, ${v}>`);
     }
   }

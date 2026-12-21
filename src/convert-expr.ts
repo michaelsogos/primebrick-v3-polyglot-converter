@@ -505,7 +505,18 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
               if (constituentMatch) {
                 const mapped = mapType(narrowedText) ?? (/^[A-Z]\w*$/.test(narrowedText) ? narrowedText : null);
                 if (mapped !== null && mapped !== "object" && mapped !== "object?") {
-                  return { kind: "cast", typeName: mapped, expr: ident(csIdent(resolveIdent(ctx, name))) } as CsExpr;
+                  // the narrowing proves non-null AND of-type — TS refined to
+                  // the constituent exactly because the value IS that type in
+                  // this branch. The mirror cast from object? needs the same
+                  // double assertion: the null-forgiveness inside the cast —
+                  // compiles like TS, and a hypothetical null hits the same
+                  // downstream throw in both worlds. (The batch-12 CS8600/
+                  // CS8602 pair in the columns-member normalization.)
+                  const nonNullableTarget = !mapped.endsWith("?");
+                  const operand: CsExpr = nonNullableTarget
+                    ? { kind: "nullforgive", operand: ident(csIdent(resolveIdent(ctx, name))) } as CsExpr
+                    : ident(csIdent(resolveIdent(ctx, name)));
+                  return { kind: "cast", typeName: mapped, expr: operand } as CsExpr;
                 }
               }
             }
