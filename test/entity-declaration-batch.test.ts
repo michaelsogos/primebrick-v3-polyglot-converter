@@ -116,12 +116,12 @@ describe("entity declaration in C# — the batch-12 end-user result", () => {
 
   test("the cs testee passes the entity-meta-derivation oracle — derivation byte-conformant with the reference", { timeout: 660_000 }, () => {
     const report = runHarness();
-    const failed = (report.total ?? 0) - (report.passed ?? 0);
+    const failed = report.totals?.fail ?? 66;
     assert.equal(
       failed,
       0,
       `${failed} oracle case(s) failing:\n` +
-        (report.failures ?? []).slice(0, 8).map((f) => `  ${f.id} — ${(f.detail ?? "").slice(0, 160)}`).join("\n"),
+        (report.cases ?? []).filter((c) => c.verdict === "fail").slice(0, 8).map((f) => `  ${f.id} — ${(f.detail ?? "").slice(0, 160)}`).join("\n"),
     );
   });
 
