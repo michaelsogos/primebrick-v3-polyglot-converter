@@ -298,7 +298,28 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
         lambdaTypeOverride = arrowTypeTextToCsDelegate(arrowText);
       }
     }
-    const csInit = convertExpr(init, ctx);
+    let csInit = convertExpr(init, ctx);
+    // target-typed dictionary literal — `const X: Record<string, string> =
+    // { k: "v" }`: the annotation already materialized the declared type as
+    // the typed-dictionary mirror, so the initializer must materialize as
+    // the same type — the tree-node emission is a type lie (CS0029 measured
+    // on the catalog TIME_KEYS local). Bounded strict: homogeneous string-
+    // literal values, plain keys, no spread/computed — anything richer
+    // stays on the general path rather than lie.
+    if (typeName === "global::System.Collections.Generic.Dictionary<string, string>"
+      && init.getKind() === SyntaxKind.ObjectLiteralExpression) {
+      const entries: (readonly [string, CsExpr])[] = [];
+      let homogeneous = true;
+      for (const prop of (init as import("ts-morph").ObjectLiteralExpression).getProperties()) {
+        if (prop.getKind() !== SyntaxKind.PropertyAssignment) { homogeneous = false; break; }
+        const pa = prop as import("ts-morph").PropertyAssignment;
+        if (pa.getNameNode().getKind() === SyntaxKind.ComputedPropertyName) { homogeneous = false; break; }
+        const valNode = pa.getInitializerOrThrow();
+        if (valNode.getKind() !== SyntaxKind.StringLiteral) { homogeneous = false; break; }
+        entries.push([pa.getName(), convertExpr(valNode, ctx)] as const);
+      }
+      if (homogeneous) csInit = { kind: "dictinit", entries, valueType: "string" };
+    }
     // alpha-renamed when the declaration space demanded it — decl and usage
     // resolve through the same chain, so they can never diverge.
     const emittedName = csIdent(resolveIdent(ctx, name));
@@ -586,9 +607,31 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
       }
       throw new ConversionUnsupported("for-of pair destructuring outside Object.entries/Map/array.entries", `the mirror requires pair enumeration — receiver type '${iterType.slice(0, 50)}'`);
     }
+    // array-literal receiver in iteration position — the bare collection
+    // expression has no target type inside a foreach header (the CS9176
+    // family, measured in the catalog loops): the target-explicit array
+    // construction is the exact mirror. Bounded to homogeneous string
+    // literals — anything else keeps the general conversion.
+    let iterable: import("./csharp-emit.js").CsExpr;
+    // assertion-transparent — `as const`/`as T` are compile-time assertions
+    // with zero runtime effect: the array literal underneath is the value.
+    let iterNode = exprNode;
+    while (iterNode.getKind() === SyntaxKind.AsExpression || iterNode.getKind() === SyntaxKind.SatisfiesExpression) {
+      iterNode = (iterNode as import("ts-morph").AsExpression).getExpression();
+    }
+    if (iterNode.getKind() === SyntaxKind.ArrayLiteralExpression) {
+      const els = (iterNode as import("ts-morph").ArrayLiteralExpression).getElements();
+      if (els.length > 0 && els.every((e) => e.getKind() === SyntaxKind.StringLiteral)) {
+        iterable = { kind: "newarray", elementType: "string", items: els.map((e) => convertExpr(e as import("ts-morph").Expression, ctx)) };
+      } else {
+        iterable = convertExpr(exprNode, ctx);
+      }
+    } else {
+      iterable = convertExpr(exprNode, ctx);
+    }
     return [{
       kind: "foreach", typeName: "var", name: csIdent(decl.getName()),
-      iterable: convertExpr(exprNode, ctx),
+      iterable,
       body: convertBody(fo.getStatement(), ctx),
     }];
   }

@@ -159,9 +159,14 @@ function isStringTyped(node: Node): boolean {
   // IS a string, exactly like the array-typed look-through.
   if (t.isUnion()) {
     const nonNull = t.getUnionTypes().filter((u) => (u.getFlags() & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) === 0);
-    if (nonNull.length === 1) {
-      const uf = nonNull[0]!.getFlags();
-      if ((uf & (ts.TypeFlags.String | ts.TypeFlags.StringLiteral)) !== 0) return true;
+    // every-constituent-string — a union of string literals (`"yyyy" | "yy"
+    // | …` — the as-const iteration family) IS a string: every value the
+    // union admits is a string in both languages, so the string idiom table
+    // applies exactly. The single-constituent nullable case is the same
+    // rule at length 1.
+    if (nonNull.length >= 1
+      && nonNull.every((u) => (u.getFlags() & (ts.TypeFlags.String | ts.TypeFlags.StringLiteral | ts.TypeFlags.TemplateLiteral)) !== 0)) {
+      return true;
     }
   }
   return false;
@@ -727,6 +732,38 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       const right = convertExpr(rightNode, ctx);
       return { kind: "assign", op, target: left, value: right };
     }
+    // ?? empty-record materialization — `partitions ?? {}` where the left
+    // operand is a pure string-indexed record shape: TS types the empty
+    // literal as that same record shape at the join, never as a tree node.
+    // The mirror is the empty typed dictionary — the tree-node emission
+    // would be a type lie against the left operand's dictionary mirror
+    // (CS0019 measured in ValidateSequencePartitions). Detection is
+    // structural checker-driven: a string index signature, no named
+    // properties, string-valued.
+    // gated on a PLAIN IDENTIFIER left operand: the variable's own
+    // declaration decided the dictionary mirror, so the empty fallback
+    // joins coherently. A member access into the ext-json tree (`frame.h
+    // ?? {}`) is tree-sourced instead — values inside the tree are tree
+    // nodes in the mirror world, and the empty fallback must stay a tree
+    // node (the envelope-headers drift measured this misfire).
+    if (opToken === SyntaxKind.QuestionQuestionToken
+      && rightNode.getKind() === SyntaxKind.ObjectLiteralExpression
+      && (rightNode as import("ts-morph").ObjectLiteralExpression).getProperties().length === 0
+      && leftNode.getKind() === SyntaxKind.Identifier) {
+      // the mirror-type oracle decides — the SAME mapType that materializes
+      // the variable's declared type decides the empty fallback here, so
+      // declaration and fallback can never diverge. Structural probing of
+      // the reference type is insufficient by construction: finite-key
+      // unions materialize as fixed shapes (Partial<Record<SezToken,string>>
+      // carries three optional properties, never an index signature), and
+      // only the mapper's own judgment is coherent with the declaration.
+      const leftText = leftNode.getType().getNonNullableType().getText()
+        .replace(/import\("[^"]*"\)\./g, "");
+      const mirror = mapType(leftText);
+      if (mirror !== null && mirror.startsWith("global::System.Collections.Generic.Dictionary<")) {
+        return bin(op, convertExpr(leftNode, ctx), raw(`new ${mirror}()`));
+      }
+    }
     const left = convertExpr(leftNode, ctx);
     const right = convertExpr(rightNode, ctx);
     return bin(op, left, right);
@@ -963,10 +1000,24 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // their indexer IS the exact tree mirror and MapGetOrNull does not
       // exist there (the MG1 ext-json regression family). Typed-value records
       // are true dictionaries in the mirror — the missing-key-tolerant read.
-      const recordMatch = recvText.match(/^Record<string,\s*(.+?)>$/);
-      if (recordMatch) {
-        const valueText = recordMatch[1]!.trim();
-        const isTreeValue = /^(unknown|any|object|\{\})$/.test(valueText) || valueText.includes("unknown") || valueText.includes("ExtJson");
+      const recvTextStripped = recvText.replace(/import\("[^"]*"\)\./g, "");
+      const recordMatch = recvTextStripped.match(/^Record<string,\s*(.+?)>$/);
+      // the mirror-type oracle extends the detection where the bare regex is
+      // blind: finite-key unions and Partial compositions expand to checker
+      // shapes that never read as `Record<string, X>` (`Partial<Record<
+      // SezToken, string>>` carries three optional properties), yet the
+      // mapper's judgment IS the mirror decision — a receiver whose type
+      // maps to the typed-dictionary mirror IS a dictionary in the mirror
+      // world, and the missing-key-tolerant read applies exactly. Tree-
+      // valued records never reach here through this path: their mirror is
+      // ExtJsonObject, never Dictionary.
+      const oracleMirror = recordMatch === null ? mapType(recvTextStripped) : null;
+      const oracleDict = oracleMirror !== null
+        && oracleMirror.startsWith("global::System.Collections.Generic.Dictionary<");
+      if (recordMatch || oracleDict) {
+        const valueText = recordMatch ? recordMatch[1]!.trim() : "";
+        const isTreeValue = recordMatch !== null
+          && (/^(unknown|any|object|\{\})$/.test(valueText) || valueText.includes("unknown") || valueText.includes("ExtJson"));
         if (!isTreeValue) {
           // write-position exclusion — `table[k] = v`: the indexer SET is the
           // exact mirror (TS object-write always writes); only READS are
@@ -1344,6 +1395,17 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         return convertExpr(recvNode, ctx);
       }
       if (methodName === "add" || methodName === "push") {
+        // multi-arg push — JS push splats every argument onto the tail; the
+        // exact mirror is AddRange over an implicitly typed array, never a
+        // single Add (the arity collapse measured CS1501-shaped in the
+        // catalog brace literals). The mutation IS the semantics; the JS
+        // return value (new length) is never consumed at the reference
+        // sites — a consuming site would not compile against void, fail-closed.
+        if (methodName === "push" && args.length > 1) {
+          return call(member(convertExpr(recvNode, ctx), "AddRange"), [
+            { kind: "newarray", elementType: "", items: args.map((a) => convertExpr(a, ctx)) } as CsExpr,
+          ]);
+        }
         return call(member(convertExpr(recvNode, ctx), "Add"), args.map((a) => convertExpr(a, ctx)));
       }
       // unshift — JS prepend: the exact List mirror is Insert(0, x). The JS
@@ -1382,6 +1444,12 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         const recv = convertExpr(scanRecvNode, ctx);
         const mapped = call(member(ident("global::System.Linq.Enumerable"), "Select"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
         return call(member(ident("global::System.Linq.Enumerable"), "ToList"), [mapped]);
+      }
+      if (methodName === "indexOf" && isArrayTyped(recvNode)) {
+        // JS array indexOf — first occurrence, strict equality. List<T>.IndexOf
+        // is the exact instance mirror (ordinal equality for strings, reference
+        // for objects — the same split JS applies).
+        return call(member(convertExpr(recvNode, ctx), "IndexOf"), args.map((a) => convertExpr(a, ctx)));
       }
       if (methodName === "includes" && isArrayTyped(recvNode)) {
         // array membership — the static-LINQ mirror exactly like filter/map
@@ -1922,6 +1990,33 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       return { kind: "lambda", parameters: [pairName], bodyStmts };
     }
     const params = rawParams.map((pp) => pp.getName());
+    // arity padding — JS functions are arity-insensitive BY SEMANTICS: a
+    // closure declaring fewer parameters than the slot expects is exactly
+    // assignable (extra arguments evaporate). The C# delegate mirror is
+    // arity-exact, so the lambda must carry the contextual delegate's full
+    // arity. The padding parameters are safe by construction: the body
+    // compiled in JS without them existing, so it can never reference them;
+    // the __padN names cannot collide with anything the body legitimately
+    // binds. Detection is checker-driven — the contextual type's call
+    // signature, never a guess (the catalog brace-literal family measured
+    // CS1593: `example: () => "{"` in a one-param Func slot).
+    // the padding is gated on POSITION, never just the contextual type:
+    // arrows remapped onto a different API shape by the conversion itself
+    // (map→Select, filter→Where — the LINQ family) take their arity from
+    // the TARGET api, never from the source callback signature — padding
+    // there is a type lie in the mirror world. The measured family is the
+    // object-literal carrier field, where the mirror preserves the delegate
+    // shape exactly (same arity by construction of the type mapping).
+    if (arrow.getParent()?.getKind() === SyntaxKind.PropertyAssignment) {
+      const contextualType = arrow.getContextualType();
+      if (contextualType !== undefined) {
+        const sigs = contextualType.getCallSignatures();
+        if (sigs.length > 0) {
+          const expectedArity = sigs[0]!.getParameters().length;
+          for (let pad = params.length; pad < expectedArity; pad++) params.push(`__pad${pad}`);
+        }
+      }
+    }
     if (arrowBody.getKind() !== SyntaxKind.Block) {
       return { kind: "lambda", parameters: params.map((p) => csIdent(p)), body: convertExpr(arrowBody as Expression, ctx) };
     }

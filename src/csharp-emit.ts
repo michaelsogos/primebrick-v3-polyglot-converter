@@ -37,9 +37,10 @@ export type CsExpr =
   | { readonly kind: "is"; readonly expr: CsExpr; readonly pattern: string }
   | { readonly kind: "cast"; readonly typeName: string; readonly expr: CsExpr }
   | { readonly kind: "listinit"; readonly items: readonly CsExpr[] } // [a, b] collection expression
+  | { readonly kind: "newarray"; readonly elementType: string; readonly items: readonly CsExpr[] } // new T[] { a, b } — target-explicit, compiles in inference-dead positions (foreach et al. — the CS9176 family)
   | { readonly kind: "objinit"; readonly typeName: string; readonly entries: readonly (readonly [string, CsExpr])[] } // new T { Key = v }
   | { readonly kind: "extobjinit"; readonly entries: readonly (readonly [string, CsExpr])[] } // new ExtJsonObject { ["k"] = v } — tree materialization
-  | { readonly kind: "dictinit"; readonly entries: readonly (readonly [string, CsExpr])[] } // new Dictionary<string,object?> { ["k"] = v } — record-frame materialization
+  | { readonly kind: "dictinit"; readonly entries: readonly (readonly [string, CsExpr])[]; readonly valueType?: string } // new Dictionary<string,object?> { ["k"] = v } — record-frame materialization; valueType narrows when the target annotation is exact (Record<string,string> et al.)
   | { readonly kind: "lambda"; readonly parameters: readonly string[]; readonly body?: CsExpr; readonly bodyStmts?: readonly CsStmt[] }
   | { readonly kind: "spread"; readonly operand: CsExpr } // `.. x` inside collection expressions — the C# 12 exact mirror of TS spread
   | { readonly kind: "await"; readonly operand: CsExpr }; // await x — the exact mirror over Task
@@ -148,6 +149,9 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
     case "is": text = `${emitExpr(e.expr, 10)} is ${e.pattern}`; break;
     case "cast": text = `(${e.typeName})${emitExpr(e.expr, 13)}`; break;
     case "listinit": text = `[${e.items.map((i) => emitExpr(i)).join(", ")}]`; break;
+    case "newarray": text = e.elementType.length === 0
+      ? `new[] { ${e.items.map((i) => emitExpr(i)).join(", ")} }` // implicitly typed — homogeneous element inference
+      : `new ${e.elementType}[] { ${e.items.map((i) => emitExpr(i)).join(", ")} }`; break;
     case "objinit": {
       const body = e.entries.map(([k, v]) => `${csMember(k)} = ${emitExpr(v)}`).join(", ");
       text = `new ${e.typeName} { ${body} }`;
@@ -155,7 +159,7 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
     }
     case "dictinit": {
       const body = e.entries.map(([k, v]) => `[${JSON.stringify(k)}] = ${emitExpr(v)}`).join(", ");
-      text = `new global::System.Collections.Generic.Dictionary<string, object?> { ${body} }`;
+      text = `new global::System.Collections.Generic.Dictionary<string, ${e.valueType ?? "object?"}> { ${body} }`;
       break;
     }
     case "extobjinit": {
