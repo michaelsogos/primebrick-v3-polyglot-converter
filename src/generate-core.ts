@@ -752,6 +752,14 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   // contributes its own references. Deterministic: discovery order follows
   // the entries order each pass — scan-direct frames keep the exact legacy
   // sequence (byte-identical regeneration of every pre-batch-9 output).
+  // cross-target frame ownership — a frame carrier consumed by a second
+  // target inside the same assembly duplicates exactly like the support
+  // types did (CS0101 — the compile gate speaks loud by construction).
+  // The owning target emits it (the module whose shape the frame is);
+  // consumers declare frameExclusions and reference the type same-assembly.
+  // EntitySchemaMeta: schema-domain owns, entity-decorators consumes (the
+  // structural-projection adaptation, batch-12).
+  const frameExclusions = new Set<string>(target.frameExclusions ?? []);
   const frameEntries = Object.entries(FRAME_CARRIERS);
   const selectedFrames: string[] = [];
   const frameScanParts = [scanText];
@@ -761,6 +769,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     const frameScanText = frameScanParts.join("\n");
     for (const [frameName, frameText] of frameEntries) {
       if (selectedFrames.includes(frameName)) continue;
+      if (frameExclusions.has(frameName)) continue;
       if (frameScanText.includes(frameName)) {
         selectedFrames.push(frameName);
         frameScanParts.push(frameText);

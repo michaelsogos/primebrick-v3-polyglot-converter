@@ -52,6 +52,10 @@ export interface ConversionTarget {
    *  Same ownership doctrine as the shared support (CS-W02 MG1), scoped to
    *  the module-local ordered-set (CS-W03: the second consumer arrived). */
   readonly orderedSetOwner?: boolean;
+  /** frames owned by another target in the same assembly — never re-emit
+   *  even when scan-referenced (cross-target frame ownership, batch-12:
+   *  EntitySchemaMeta is schema-domain's, entity-decorators consumes). */
+  readonly frameExclusions?: readonly string[];
 }
 
 export interface ConversionManifest {
@@ -79,7 +83,7 @@ export function validateManifest(raw: unknown): ManifestValidation {
     errors.push("targets must be an array");
     return { ok: false, errors };
   }
-  const allowedTarget = new Set(["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions", "supportOwner", "orderedSetOwner", "assemblySupportOwner", "memberSemantics"]);
+  const allowedTarget = new Set(["source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions", "supportOwner", "orderedSetOwner", "assemblySupportOwner", "memberSemantics", "frameExclusions"]);
   (raw["targets"] as unknown[]).forEach((t, i) => {
     if (!isRecord(t)) {
       errors.push(`targets[${i}] must be an object`);

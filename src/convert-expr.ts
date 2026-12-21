@@ -25,7 +25,7 @@ import { csIdent, mapType } from "./transpile.js";
 import { mapDalMemberType } from "./support-emit.js";
 // circular by design — recursive-descent mutual recursion, deferred use only
 // (neither module touches the partner's exports at initialization time).
-import { convertStatements } from "./convert-stmt.js";
+import { convertStatements, typeNodeToCs } from "./convert-stmt.js";
 
 export class ConversionUnsupported extends Error {
   readonly construct: string;
@@ -1399,7 +1399,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // §6.5 cross-target resolution — imported converted symbols resolve to
       // their manifest placement, qualified. Surfaces compose by reference.
       if (ctx.importedSymbols?.has(name)) {
-        return call(ident(ctx.importedSymbols.get(name)!), args.map((a) => convertExpr(a, ctx)));
+        return call(ident(ctx.importedSymbols.get(name)!), projectStructurally(ce, args, args.map((a) => convertExpr(a, ctx)), ctx));
       }
       // node:crypto engine bindings — the native port factory calls. The
       // shell mirrors the reference operational shape exactly (driver seam,
@@ -1414,12 +1414,12 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         return call(ident(SHELL_SEAM_CALLS[name]!), args.map((a) => convertExpr(a, ctx)));
       }
       if (ctx.internalFunctions.has(name)) {
-        return call(ident(pascal(name)), args.map((a) => convertExpr(a, ctx)));
+        return call(ident(pascal(name)), projectStructurally(ce, args, args.map((a) => convertExpr(a, ctx)), ctx));
       }
       if (ctx.closureMethods.has(name)) {
-        return call(ident(pascal(name)), args.map((a) => convertExpr(a, ctx)));
+        return call(ident(pascal(name)), projectStructurally(ce, args, args.map((a) => convertExpr(a, ctx)), ctx));
       }
-      return call(ident(name), args.map((a) => convertExpr(a, ctx)));
+      return call(ident(name), projectStructurally(ce, args, args.map((a) => convertExpr(a, ctx)), ctx));
     }
 
     throw new ConversionUnsupported(`call target shape ${exprNode.getKindName()}`, "not in the call idiom table");
@@ -2124,6 +2124,56 @@ function normalizeTypeShape(text: string): string {
     .replace(/;}/g, " }")
     .trim()
     .replace(/ \| null$/, "");
+}
+
+/** structural-projection adaptation — TS structural typing passes ANY object
+ * carrying the parameter's shape; C# nominal typing requires the exact
+ * carrier. When the parameter shape is an anonymous frame resolving to a
+ * known carrier through the one type table, and the argument is a DIFFERENT
+ * named carrier carrying every frame field (checker-proven), the exact
+ * behavioral mirror is the projection construction — the callee reads only
+ * those fields either way. Bounded: identifier-position arguments only,
+ * never object literals (their construction is already contextual). */
+function projectStructurally(
+  ce: import("ts-morph").CallExpression,
+  args: readonly Expression[],
+  converted: readonly CsExpr[],
+  ctx: ConversionContext,
+): readonly CsExpr[] {
+  let sigs: readonly import("ts-morph").Signature[];
+  try {
+    sigs = ce.getExpression().getType().getCallSignatures();
+  } catch {
+    return converted;
+  }
+  if (sigs.length === 0) return converted;
+  const params = sigs[0]!.getParameters();
+  return converted.map((cs, i) => {
+    if (i >= params.length || i >= args.length) return cs;
+    const pdecl = params[i]!.getDeclarations()[0];
+    if (pdecl === undefined) return cs;
+    const ptype = (pdecl as import("ts-morph").ParameterDeclaration).getType?.() ?? (pdecl as Node).getType();
+    const ptText = normalizeTypeShape(ptype.getText());
+    if (!ptText.startsWith("{")) return cs;
+    let carrier: string;
+    try {
+      carrier = typeNodeToCs(ptText);
+    } catch {
+      return cs;
+    }
+    if (!/^[A-Z]\w*$/.test(carrier)) return cs;
+    const argNode = args[i]!;
+    if (argNode.getKind() === SyntaxKind.ObjectLiteralExpression) return cs;
+    const argType = argNode.getType();
+    const argSimple = simpleTypeName(normalizeTypeShape(argType.getText()));
+    if (argSimple === carrier) return cs;
+    if (!/^[A-Z]\w*$/.test(argSimple)) return cs;
+    const frameFields = ptype.getProperties().map((sym) => sym.getName());
+    if (frameFields.length === 0) return cs;
+    if (!frameFields.every((f) => argType.getProperty(f) !== undefined)) return cs;
+    const entries = frameFields.map((f): readonly [string, CsExpr] => [f, member(cs, f)]);
+    return { kind: "objinit", typeName: carrier, entries } as CsExpr;
+  });
 }
 
 /** simple final-segment name of a normalized type shape. */
