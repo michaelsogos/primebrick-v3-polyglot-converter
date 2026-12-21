@@ -208,8 +208,67 @@ export function constName(name: string): string {
  * The table grows deliberately surface-by-surface; every entry is a ratified
  * §6.4 row or a T2 idiom declared in this file.
  */
+/** anonymous frames — the curated registry, single machine-readable table.
+ *  Shape keys are normalized: whitespace-collapsed, `| undefined` noise
+ *  stripped (megaframe keys), trailing semicolon before brace stripped.
+ *  mapType consumes the exact-text lookup; the structural unification
+ *  machinery (convert-expr) parses the same shapes into field lists —
+ *  never a second registry. */
+export const FRAME_SHAPES: readonly (readonly [string, string])[] = [
+  ["{ tableSchema?: string; tableName?: string }", "EntitySchemaMeta"],
+  ["{ entity?: string; schema?: string; allowed?: string[] }", "SchemaDomainViolationDetails"],
+  ["{ ownerTable: string; parentField: string; kind: \"vocab\" | \"graph\" }", "ReasonCompanionOfFrame"],
+  ["{ sqlName: string; propertyKey: string }", "SqlColumnRef"],
+  ["{ sqlName: string; value: string | null }", "SqlLiteralPair"],
+  ["{ clause: string; visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }", "ReturningClauseFrame"],
+  ["{ as: string; sql: string }", "AsSqlFrame"],
+  ["{ castRightTo?: string; castLeftTo?: string; rightExpr?: string }", "JoinOptionsFrame"],
+  ["{ castRightTo?: string; castLeftTo?: string; rightExpr?: string; alias?: string; display?: { as: string; sql: string }; projections?: { as: string; sql: string }[] }", "JoinOptionsInputFrame"],
+  ["{ visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }", "ReturningRowFrame"],
+  ["{ expectedVersion: bigint; remainingPayload: Record<string, unknown> }", "VersionExtractionFrame"],
+  ["{ dir: SequenceDirective | null; idxs: number[] }", "SeqGroupFrame"],
+  ["{ partition_key: string; in_use: bigint; max_value: bigint | null }", "SeqPartitionFrame"],
+  ["{ from_uuid: string; to_uuid: string; name: string }", "RevivedLinkFrame"],
+  ["{ sqlName: string; literalSql: string }", "EqualityLiteralFrame"],
+  ["{ sqlName: string; ref: string }", "KeyRefFrame"],
+  ["{ name: string; sql: string; keyRefs: { sqlName: string; ref: string }[] }", "ConflictPredicateFrame"],
+  ["{ name: string; sql: string; keys: string[] }", "BulkConflictPredicateFrame"],
+  ["{ tableName?: string }", "TableNameOverrideFrame"],
+  ["{ timeoutMs?: number }", "TimeoutOverrideFrame"],
+  ["{ page?: number; page_size?: number; search?: string }", "AuditActorPageFrame"],
+  ["{ actor: string }", "ActorFrame"],
+  ["{ uuid: string }", "UuidFrame"],
+  ["{ sequence_uuid: string; period_key: string; partition_key: string; count: number; step: bigint; start: bigint; actor: string }", "SeqAllocateSpec"],
+  ["{ seq: { uuid: string }; next: bigint; sez?: string | null; sez2?: string | null; sez3?: string | null; at?: Date; actor: string }", "SeqSetSpec"],
+  ["{ seq: { uuid: string }; table?: string; column?: string; sez?: string | null; sez2?: string | null; sez3?: string | null; at?: Date }", "SeqAnalyzeSpec"],
+  ["{ actor: string; now?: Date; only_uuid?: string }", "SeqReviveSpec"],
+  ["{ uuid: string; version: bigint; every?: string | null; grace?: string | null; expire_at: Date | null; switch_at: Date | null; bumpVersion: boolean; actor: string }", "SeqAxesUpdateSpec"],
+  ["{ restartIdentity?: boolean; cascade?: boolean }", "TruncateOptionsFrame"],
+  ["{ first: bigint; last: bigint }", "SeqAllocationFrame"],
+  ["{ counter_uuid: string; period_key: string; partition_key: string; counter: bigint }", "SeqCounterRowFrame"],
+  ["{ revived: Array<{ from_uuid: string; to_uuid: string; name: string }>; switched: string[] }", "SeqReviveResultFrame"],
+  ["{ items: { value: string; label: string; group: number }[]; total: bigint }", "AuditActorListFrame"],
+  ["{ value: string; label: string; group: number }", "AuditActorItemFrame"],
+  ["{ table: string; column: string; in_use: bigint; max_value: bigint | null; suggested_start: bigint; next_proposed: string | null; next_in_use: boolean; conflicts_above: bigint | null; partitions: { partition_key: string; in_use: bigint; max_value: bigint | null }[]; ambiguous: string[] }", "SeqAnalysisFrame"],
+  [COLUMN_META_SHAPE, "EntityPersistenceColumnMeta"],
+  ["{ sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }", "IndexGroupColFrame"],
+  ["{ cols: { sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }[]; using: IndexMethod; opclass?: string; where?: string; with?: Record<string, string | number> }", "IndexGroupFrame"],
+  ["{ ownerTable: string; parentField: string }", "ReasonVocabularyOfFrame"],
+  ["{ propertyKey: string; sqlName: string; expr: string; pgType?: string; nullable?: boolean }", "CalculatedMetaFrame"],
+  ["{ column: string; interval: string; keepTable: boolean; premake?: number }", "PartitionDeclFrame"],
+  ["{ column: string; duration: string }", "RetentionDeclFrame"],
+  ["{ parentTable: string; parentSchema: string; refColumn: string; parentRefColumn: string }", "PartitionChildOfDeclFrame"],
+  ["{ name: string; columns: string[]; using: IndexMethod; opclass?: string; where?: string; sort?: (\"asc\" | \"desc\")[]; nulls?: (\"first\" | \"last\")[]; with?: Record<string, string | number>; expressions?: string[]; isUnique?: boolean }", "IndexDeclFrame"],
+  ["{ column: string; refSchema: string; refTable: string; refColumn: string; onDelete: ForeignKeyAction; onUpdate: ForeignKeyAction; name: string }", "ForeignKeyDeclFrame"],
+  ["{ name: string; order: number }", "UniqueMembershipFrame"],
+  ["{ duration: string }", "RetentionOptsFrame"],
+];
+const FRAME_MAP: ReadonlyMap<string, string> = new Map(FRAME_SHAPES);
+
 export function mapType(typeText: string): string | null {
   const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
+  const frameHitEarly = FRAME_MAP.get(t);
+  if (frameHitEarly !== undefined) return frameHitEarly;
   switch (t) {
     case "string": return "string";
     case "boolean": return "bool";
@@ -238,55 +297,8 @@ export function mapType(typeText: string): string | null {
     case "Promise<void>": case "Promise<never>": return "global::System.Threading.Tasks.Task";
     case "Map<string, string>": return "global::System.Collections.Generic.Dictionary<string, string>";
     // anonymous frames — curated registry, deterministic-named carriers.
-    case "{ tableSchema?: string; tableName?: string }": return "EntitySchemaMeta";
-    case "{ entity?: string; schema?: string; allowed?: string[] }": return "SchemaDomainViolationDetails";
-    case "{ ownerTable: string; parentField: string; kind: \"vocab\" | \"graph\" }": return "ReasonCompanionOfFrame";
     // repository module frames — internal write-path machinery shapes
     // (curated, one carrier per shape, ledgered conversion decisions).
-    case "{ sqlName: string; propertyKey: string }": return "SqlColumnRef";
-    case "{ sqlName: string; value: string | null }": return "SqlLiteralPair";
-    case "{ clause: string; visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }": return "ReturningClauseFrame";
-    case "{ as: string; sql: string }": return "AsSqlFrame";
-    case "{ castRightTo?: string; castLeftTo?: string; rightExpr?: string }": return "JoinOptionsFrame";
-    case "{ castRightTo?: string; castLeftTo?: string; rightExpr?: string; alias?: string; display?: { as: string; sql: string }; projections?: { as: string; sql: string }[] }": return "JoinOptionsInputFrame";
-    case "{ visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }": return "ReturningRowFrame";
-    case "{ expectedVersion: bigint; remainingPayload: Record<string, unknown> }": return "VersionExtractionFrame";
-    case "{ dir: SequenceDirective | null; idxs: number[] }": return "SeqGroupFrame";
-    case "{ partition_key: string; in_use: bigint; max_value: bigint | null }": return "SeqPartitionFrame";
-    case "{ from_uuid: string; to_uuid: string; name: string }": return "RevivedLinkFrame";
-    case "{ sqlName: string; literalSql: string }": return "EqualityLiteralFrame";
-    case "{ sqlName: string; ref: string }": return "KeyRefFrame";
-    case "{ name: string; sql: string; keyRefs: { sqlName: string; ref: string }[] }": return "ConflictPredicateFrame";
-    case "{ name: string; sql: string; keys: string[] }": return "BulkConflictPredicateFrame";
-    case "{ tableName?: string }": return "TableNameOverrideFrame";
-    case "{ timeoutMs?: number }": return "TimeoutOverrideFrame";
-    case "{ page?: number; page_size?: number; search?: string }": return "AuditActorPageFrame";
-    case "{ actor: string }": return "ActorFrame";
-    case "{ uuid: string }": return "UuidFrame";
-    case "{ sequence_uuid: string; period_key: string; partition_key: string; count: number; step: bigint; start: bigint; actor: string }": return "SeqAllocateSpec";
-    case "{ seq: { uuid: string }; next: bigint; sez?: string | null; sez2?: string | null; sez3?: string | null; at?: Date; actor: string }": return "SeqSetSpec";
-    case "{ seq: { uuid: string }; table?: string; column?: string; sez?: string | null; sez2?: string | null; sez3?: string | null; at?: Date }": return "SeqAnalyzeSpec";
-    case "{ actor: string; now?: Date; only_uuid?: string }": return "SeqReviveSpec";
-    case "{ uuid: string; version: bigint; every?: string | null; grace?: string | null; expire_at: Date | null; switch_at: Date | null; bumpVersion: boolean; actor: string }": return "SeqAxesUpdateSpec";
-    case "{ restartIdentity?: boolean; cascade?: boolean }": return "TruncateOptionsFrame";
-    case "{ first: bigint; last: bigint }": return "SeqAllocationFrame";
-    case "{ counter_uuid: string; period_key: string; partition_key: string; counter: bigint }": return "SeqCounterRowFrame";
-    case "{ revived: Array<{ from_uuid: string; to_uuid: string; name: string }>; switched: string[] }": return "SeqReviveResultFrame";
-    case "{ items: { value: string; label: string; group: number }[]; total: bigint }": return "AuditActorListFrame";
-    case "{ value: string; label: string; group: number }": return "AuditActorItemFrame";
-    case "{ table: string; column: string; in_use: bigint; max_value: bigint | null; suggested_start: bigint; next_proposed: string | null; next_in_use: boolean; conflicts_above: bigint | null; partitions: { partition_key: string; in_use: bigint; max_value: bigint | null }[]; ambiguous: string[] }": return "SeqAnalysisFrame";
-    case COLUMN_META_SHAPE: return "EntityPersistenceColumnMeta";
-    case "{ sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }": return "IndexGroupColFrame";
-    case "{ cols: { sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }[]; using: IndexMethod; opclass?: string; where?: string; with?: Record<string, string | number> }": return "IndexGroupFrame";
-    case "{ ownerTable: string; parentField: string }": return "ReasonVocabularyOfFrame";
-    case "{ propertyKey: string; sqlName: string; expr: string; pgType?: string; nullable?: boolean }": return "CalculatedMetaFrame";
-    case "{ column: string; interval: string; keepTable: boolean; premake?: number }": return "PartitionDeclFrame";
-    case "{ column: string; duration: string }": return "RetentionDeclFrame";
-    case "{ parentTable: string; parentSchema: string; refColumn: string; parentRefColumn: string }": return "PartitionChildOfDeclFrame";
-    case "{ name: string; columns: string[]; using: IndexMethod; opclass?: string; where?: string; sort?: (\"asc\" | \"desc\")[]; nulls?: (\"first\" | \"last\")[]; with?: Record<string, string | number>; expressions?: string[]; isUnique?: boolean }": return "IndexDeclFrame";
-    case "{ column: string; refSchema: string; refTable: string; refColumn: string; onDelete: ForeignKeyAction; onUpdate: ForeignKeyAction; name: string }": return "ForeignKeyDeclFrame";
-    case "{ name: string; order: number }": return "UniqueMembershipFrame";
-    case "{ duration: string }": return "RetentionOptsFrame";
     default:
       // nullable-union — `X | null` over reference types: the nullable
       // reference. multi-unions stay loud, never silently lossy. Function

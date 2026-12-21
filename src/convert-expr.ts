@@ -21,7 +21,7 @@
 import type { Expression, Node } from "ts-morph";
 import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr } from "./csharp-emit.js";
-import { csIdent, mapType } from "./transpile.js";
+import { csIdent, mapType, FRAME_SHAPES } from "./transpile.js";
 import { mapDalMemberType } from "./support-emit.js";
 // circular by design — recursive-descent mutual recursion, deferred use only
 // (neither module touches the partner's exports at initialization time).
@@ -1828,6 +1828,100 @@ export function convertCondition(node: Expression | Node, ctx: ConversionContext
 }
 
 /** object literal conversion — contextual typing decides the target shape. */
+/**
+ * Structural unification — the mega-lambda family. TS object literals with
+ * conditional spreads (`{ fixed, ...(cond ? { f: v } : {}) }`) UNIFY to a
+ * frame shape structurally: the checker resolves the literal type to the
+ * same fields the curated carrier carries. The dynamic Spread.Merge mirror
+ * is a type-lie there — the meta consumption is typed-carrier-typed, the
+ * merge dictionary can never hold an IndexDeclFrame. The exact behavioral
+ * mirror is typed carrier construction: fixed assignments in literal order,
+ * each conditional-spread field as `f = cond ? v : null` — absence and null
+ * are the same absence in the mirror world (the ratified union-flattened
+ * doctrine), and every consumption is member access, never key-existence.
+ *
+ * Boundedness — never approximate: the literal type must unify with ONE
+ * registered frame exactly (no extra literal fields — data the carrier
+ * cannot hold; every frame-required field present), every spread must be
+ * the exact conditional shape `cond ? { fields } : {}`. Anything else
+ * returns null and the dynamic-merge path below owns the conversion.
+ */
+
+/** shape-text field parser — `{ a: T; b?: U }` → ordered field list.
+ *  Depth-aware top-level semicolons; nested braces/angles carry their own. */
+function parseShapeFields(shape: string): readonly { name: string; optional: boolean; typeText: string }[] {
+  const inner = shape.trim().replace(/^\{\s*/, "").replace(/\s*\}$/, "");
+  const fields: { name: string; optional: boolean; typeText: string }[] = [];
+  let depth = 0; let start = 0;
+  const parts: string[] = [];
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i]!;
+    if (ch === "{" || ch === "<" || ch === "(" || ch === "[") depth++;
+    else if (ch === "}" || ch === ">" || ch === ")" || ch === "]") depth--;
+    else if (ch === ";" && depth === 0) { parts.push(inner.slice(start, i)); start = i + 1; }
+  }
+  parts.push(inner.slice(start));
+  for (const part of parts) {
+    const p = part.trim();
+    if (p.length === 0) continue;
+    const m = p.match(/^([A-Za-z_$][\w$]*)(\??)\s*:\s*(.+)$/);
+    if (!m) return []; // unparseable — the shape table is curated, never hit in practice
+    fields.push({ name: m[1]!, optional: m[2] === "?", typeText: m[3]!.trim() });
+  }
+  return fields;
+}
+
+/** type-text normalization for structural comparison — both sides live in
+ *  the same TS type universe: import paths, undefined noise and whitespace
+ *  are print artifacts, never semantics. */
+function normalizeTypePrint(text: string): string {
+  return text
+    .replace(/import\("[^"]*"\)\./g, "")
+    .replace(/\s*\|\s*undefined/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/\s*;\s*\}/g, " }")
+    .trim();
+}
+
+const FRAME_FIELDS_CACHE = new Map<string, readonly { name: string; optional: boolean; typeText: string }[]>();
+function frameFields(shape: string) {
+  let f = FRAME_FIELDS_CACHE.get(shape);
+  if (f === undefined) { f = parseShapeFields(shape); FRAME_FIELDS_CACHE.set(shape, f); }
+  return f;
+}
+
+/** literal-type → frame-name unification, or null. Structural exactness:
+ *  no extra literal fields, every frame-required field present non-optional
+ *  in the literal, field types print-identical after normalization. */
+function unifyLiteralFrame(literalType: import("ts-morph").Type, ol: import("ts-morph").ObjectLiteralExpression): string | null {
+  const litProps = literalType.getProperties();
+  if (litProps.length === 0) return null;
+  const litFields = new Map<string, { optional: boolean; typeText: string }>();
+  for (const sym of litProps) {
+    const optional = (sym.compilerSymbol.flags & ts.SymbolFlags.Optional) !== 0;
+    const pt = sym.getTypeAtLocation(ol);
+    litFields.set(sym.getName(), { optional, typeText: normalizeTypePrint(pt.getText(ol)) });
+  }
+  for (const [shapeText, frameName] of FRAME_SHAPES) {
+    const ff = frameFields(shapeText);
+    if (ff.length === 0) continue;
+    let ok = true;
+    for (const [lname, lf] of litFields) {
+      const tf = ff.find((x) => x.name === lname);
+      if (tf === undefined) { ok = false; break; } // literal data the carrier cannot hold
+      if (normalizeTypePrint(tf.typeText) !== lf.typeText) { ok = false; break; }
+    }
+    if (!ok) continue;
+    for (const tf of ff) {
+      if (tf.optional) continue;
+      const lf = litFields.get(tf.name);
+      if (lf === undefined || lf.optional) { ok = false; break; }
+    }
+    if (ok) return frameName;
+  }
+  return null;
+}
+
 function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ctx: ConversionContext): CsExpr {
   // spread-only literal — `{ ...x }` is a shallow COPY. For Record-shaped
   // operands the exact mirror is the dictionary copy constructor. Mixed
@@ -1836,6 +1930,64 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
   const props = ol.getProperties();
   const hasSpread = props.some((p) => p.getKind() === SyntaxKind.SpreadAssignment);
   if (hasSpread) {
+    // structural unification first — the literal type decides, never the
+    // syntax: when the checker unifies the literal with a curated frame the
+    // mirror is typed carrier construction. See the machinery block above.
+    {
+      const frameName = unifyLiteralFrame(ol.getType(), ol);
+      if (frameName !== null) {
+        const entries: [string, CsExpr][] = [];
+        let shapeExact = true;
+        for (const prop of props) {
+          if (prop.getKind() === SyntaxKind.PropertyAssignment) {
+            const pa = prop as import("ts-morph").PropertyAssignment;
+            entries.push([pa.getName(), convertExpr(pa.getInitializerOrThrow(), ctx)]);
+            continue;
+          }
+          if (prop.getKind() === SyntaxKind.ShorthandPropertyAssignment) {
+            const spa = prop as import("ts-morph").ShorthandPropertyAssignment;
+            entries.push([spa.getName(), convertExpr(spa.getNameNode() as unknown as Expression, ctx)]);
+            continue;
+          }
+          if (prop.getKind() === SyntaxKind.SpreadAssignment) {
+            let operand: import("ts-morph").Expression = (prop as import("ts-morph").SpreadAssignment).getExpression();
+            // source parens never carry semantics — the conditional shape
+            // test looks through them (`...(cond ? {…} : {})` parenthesizes
+            // the ternary in the reference idiom by style, never by meaning).
+            while (operand.getKind() === SyntaxKind.ParenthesizedExpression) {
+              operand = (operand as import("ts-morph").ParenthesizedExpression).getExpression();
+            }
+            // the exact conditional shape: `cond ? { fields } : {}`
+            if (operand.getKind() !== SyntaxKind.ConditionalExpression) { shapeExact = false; break; }
+            const ce = operand as import("ts-morph").ConditionalExpression;
+            const whenTrue = ce.getWhenTrue();
+            const whenFalse = ce.getWhenFalse();
+            if (whenTrue.getKind() !== SyntaxKind.ObjectLiteralExpression || whenFalse.getKind() !== SyntaxKind.ObjectLiteralExpression) { shapeExact = false; break; }
+            const trueProps = (whenTrue as import("ts-morph").ObjectLiteralExpression).getProperties();
+            const falseProps = (whenFalse as import("ts-morph").ObjectLiteralExpression).getProperties();
+            if (falseProps.length !== 0 || trueProps.length === 0) { shapeExact = false; break; }
+            const condCs = convertCondition(ce.getCondition(), ctx);
+            let innerOk = true;
+            const innerEntries: [string, CsExpr][] = [];
+            for (const tp of trueProps) {
+              if (tp.getKind() !== SyntaxKind.PropertyAssignment) { innerOk = false; break; }
+              const tpa = tp as import("ts-morph").PropertyAssignment;
+              innerEntries.push([tpa.getName(), convertExpr(tpa.getInitializerOrThrow(), ctx)]);
+            }
+            if (!innerOk) { shapeExact = false; break; }
+            for (const [fname, fval] of innerEntries) {
+              entries.push([fname, { kind: "ternary", cond: condCs, then: fval, else: raw("null") } as CsExpr]);
+            }
+            continue;
+          }
+          shapeExact = false;
+          break;
+        }
+        if (shapeExact) {
+          return { kind: "objinit", typeName: frameName, entries } as CsExpr;
+        }
+      }
+    }
     // carrier-copy idiom — exactly one spread operand whose type is a named
     // structured carrier plus plain property assignments: the TS shallow-
     // copy-then-override. The exact mirror is the object initializer copying
