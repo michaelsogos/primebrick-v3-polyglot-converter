@@ -73,8 +73,7 @@
         },
         {
           "name": "parseInstantLiteral",
-          "status": "unresolved",
-          "detail": "unsupported construct: new Date(args) — string construction is a conversion decision — epoch-ms and zero-arg are in the table"
+          "status": "converted"
         },
         {
           "name": "wallToInstant",
@@ -276,18 +275,18 @@
         },
         {
           "name": "LABEL_SHAPES",
-          "status": "unresolved",
-          "detail": "const initializer kind 'ArrayLiteralExpression' outside the deterministic-data table"
+          "status": "converted",
+          "detail": "deterministic array of uniform object literals — element frame + typed list emission"
         },
         {
           "name": "sequenceTokenExampleDefaults",
-          "status": "unresolved",
-          "detail": "const initializer kind 'AsExpression' outside the deterministic-data table"
+          "status": "converted",
+          "detail": "deterministic data object — typed static-class emission"
         },
         {
           "name": "TOKEN_EXAMPLE_DEFAULTS",
-          "status": "unresolved",
-          "detail": "const initializer kind 'Identifier' outside the deterministic-data table"
+          "status": "converted",
+          "detail": "identifier alias of a data-object const — forwarding static class"
         }
       ]
     },

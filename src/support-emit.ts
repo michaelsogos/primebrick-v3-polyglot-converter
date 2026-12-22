@@ -651,13 +651,13 @@ public class TypeError : global::System.Exception
 export const SPREAD_TYPE = `/// <summary>JS object-spread merge semantics over record frames — later operands override, insertion positions hold (copy + in-place index assignment).</summary>
 public static class Spread
 {
-    /// <summary>Merge two record frames — the exact {...a, ...b} mirror.</summary>
-    public static global::System.Collections.Generic.Dictionary<string, object?> Merge(
-        global::System.Collections.Generic.Dictionary<string, object?> first,
-        global::System.Collections.Generic.Dictionary<string, object?> second)
+    /// <summary>Merge two record frames — the exact {...a, ...b} mirror. Generic in the value type: statically typed string-dictionaries merge string-valued (the data-object-const partitions family), the tree-domain callers unify object? exactly like before. Null operands mirror the JS spread-of-undefined no-op exactly.</summary>
+    public static global::System.Collections.Generic.Dictionary<string, V> Merge<V>(
+        global::System.Collections.Generic.Dictionary<string, V>? first,
+        global::System.Collections.Generic.Dictionary<string, V>? second)
     {
-        var merged = new global::System.Collections.Generic.Dictionary<string, object?>(first);
-        foreach (var kv in second) merged[kv.Key] = kv.Value;
+        var merged = first is null ? new global::System.Collections.Generic.Dictionary<string, V>() : new global::System.Collections.Generic.Dictionary<string, V>(first);
+        if (second is not null) foreach (var kv in second) merged[kv.Key] = kv.Value;
         return merged;
     }
 

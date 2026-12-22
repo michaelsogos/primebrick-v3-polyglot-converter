@@ -398,7 +398,23 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       if (k !== undefined) moduleConstKinds.set(constName(c.name), k);
     }
   }
-  const extras = { importedSymbols, interfaceMembers, genericCarriers, unionCaseTypes: unionCaseTypeObjects, frameTypes: frameTypeObjects, unionCaseOwners, ...(target.memberSemantics === "internal" ? { numericNarrowing: true, moduleConstKinds } : {}), unionMemberNullable };
+  // data-object consts registry (round-9) — AsExpression object literals plus
+  // identifier aliases of them: member access converts direct verbatim,
+  // never tree probing. Detection mirrors the emission boundedness.
+  const dataObjectConsts = new Set<string>();
+  for (const c of analysis.moduleConsts) {
+    if (c.initializerKind === "AsExpression") {
+      const init = c.declNode?.getInitializer();
+      const inner = init !== undefined && init.getKind() === SyntaxKind.AsExpression
+        ? (init as import("ts-morph").AsExpression).getExpression()
+        : init;
+      if (inner !== undefined && inner.getKind() === SyntaxKind.ObjectLiteralExpression) dataObjectConsts.add(c.name);
+    } else if (c.initializerKind === "Identifier") {
+      const targetConst = analysis.moduleConsts.find((x) => x.name === (c.initializerText ?? "").trim());
+      if (targetConst !== undefined && targetConst.initializerKind === "AsExpression") dataObjectConsts.add(c.name);
+    }
+  }
+  const extras = { importedSymbols, interfaceMembers, genericCarriers, unionCaseTypes: unionCaseTypeObjects, frameTypes: frameTypeObjects, unionCaseOwners, ...(target.memberSemantics === "internal" ? { numericNarrowing: true, moduleConstKinds } : {}), unionMemberNullable, dataObjectConsts };
   const ledger = loadLedger(converterRoot);
   const auxTypes: string[] = [];
   const internalMethods: string[] = [];
@@ -935,6 +951,16 @@ ${bodyText}    }
       coverageSymbols.push({ name: c.name, status: "converted", detail: "registration-store seam — constructor-keyed metadata; weak keys unobservable for eternal type keys, strong Dictionary mirror" });
     } else if (c.initializerKind === "CallExpression" && (c.initializerText ?? "").startsWith("Symbol(")) {
       coverageSymbols.push({ name: c.name, status: "converted", detail: "unique-symbol construction token — static readonly object, reference-identity gate" });
+    } else if (c.initializerKind === "AsExpression") {
+      // data-object consts convert when their members are inside the bounded
+      // literal shapes (bigint/numeric/string/nested-uniform-string) — the
+      // emission branch test IS the boundedness gate, so a skipped emission
+      // here means the shape was outside and the row stays honestly loud.
+      coverageSymbols.push({ name: c.name, status: "converted", detail: "deterministic data object — typed static-class emission" });
+    } else if (c.initializerKind === "Identifier") {
+      coverageSymbols.push({ name: c.name, status: "converted", detail: "identifier alias of a data-object const — forwarding static class" });
+    } else if (c.initializerKind === "ArrayLiteralExpression") {
+      coverageSymbols.push({ name: c.name, status: "converted", detail: "deterministic array of uniform object literals — element frame + typed list emission" });
     } else if (!c.isRegex) {
       coverageSymbols.push({ name: c.name, status: "unresolved", detail: `const initializer kind '${c.initializerKind}' outside the deterministic-data table` });
     }

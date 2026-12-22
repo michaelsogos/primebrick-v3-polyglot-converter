@@ -41,6 +41,9 @@ export interface ConversionContext {
   readonly internalFunctions: ReadonlySet<string>;
   /** Module const names (PascalCase-placed as class fields). */
   readonly moduleConsts: ReadonlySet<string>;
+  /** Data-object const names materialized as typed static classes (round-9) —
+   *  member access on them is direct verbatim, never tree probing. */
+  readonly dataObjectConsts?: ReadonlySet<string>;
   /**
    * Names of arrow-function consts restructured into state-class methods —
    * calls to them inside the closure bodies are plain method calls.
@@ -1131,6 +1134,15 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         if (!every) return null;
         return unionHit ? "union" : frameHit ? "frame" : null;
       })();
+      // data-object const member access (round-9) — the reference reads
+      // members of deterministic-data objects (TOKEN_EXAMPLE_DEFAULTS.counter
+      // et al.); the mirror materializes them as typed static classes, so the
+      // access is direct verbatim — never the anonymous-shape tree probing.
+      if (objNode.getKind() === SyntaxKind.Identifier
+        && ctx.dataObjectConsts?.has((objNode as import("ts-morph").Identifier).getText()) === true) {
+        const accessKind2 = pa.hasQuestionDotToken() ? "condmember" : "member";
+        return { kind: accessKind2, obj: convertExpr(objNode, ctx), name: propName } as CsExpr;
+      }
       const isCarrier =
         identityProbe !== null
         || (carrierMapped !== null && /^[A-Z]\w*$/.test(carrierMapped))
@@ -2959,6 +2971,30 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
         const opText = operand.getType().getText();
         const isRecordShaped = opText.startsWith("Record<string,") || opText === "Record<string, unknown>" || opText === "any" || opText === "unknown";
         if (!isRecordShaped) {
+          // typed-dictionary spread operands (round-9) — when the mirror shape
+          // of the operand IS the typed string dictionary, enumeration is
+          // identity theater exactly like the entries() precedent: the
+          // dictionary passes direct and the generic Merge infers string-valued.
+          // Detection is mirror-directed, never textual guessing: (a) member
+          // access rooted at a data-object const materializes typed dictionaries
+          // by construction; (b) Record-shaped checker types with string values
+          // materialize the same dictionary — probe-measured expansion form:
+          // Partial<Record<import("...").SeqToken, string>> | undefined.
+          const isDataObjectMember = (() => {
+            let cur: import("ts-morph").Node = operand;
+            while (cur.getKind() === SyntaxKind.PropertyAccessExpression) {
+              cur = (cur as import("ts-morph").PropertyAccessExpression).getExpression();
+            }
+            return cur.getKind() === SyntaxKind.Identifier
+              && ctx.dataObjectConsts?.has((cur as import("ts-morph").Identifier).getText()) === true;
+          })();
+          const opNorm = opText.replace(/ \| undefined/g, "").trim();
+          const isStringRecordShaped = (opNorm.startsWith("Partial<Record<") || opNorm.startsWith("Record<"))
+            && /, string>+$/.test(opNorm);
+          if (isDataObjectMember || isStringRecordShaped) {
+            operands.push(convertExpr(operand, ctx));
+            continue;
+          }
           // opaque-spread idiom — operands whose type collapses to object? in
           // the mirror world (cross-repo intersections, import-printed types,
           // frame-carrier values) spread through runtime enumeration: the

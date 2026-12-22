@@ -8,6 +8,7 @@
  */
 import { createHash } from "node:crypto";
 import type { ModuleAnalysis } from "./transpile.js";
+import { SyntaxKind } from "ts-morph";
 import { constName, mapType, pascal } from "./transpile.js";
 import { emitStatements, type CsStmt } from "./csharp-emit.js";
 import { typeNodeToCs } from "./convert-stmt.js";
@@ -205,6 +206,155 @@ export function emitSkeleton(input: SkeletonInput): string {
         // assembly — private would wall it inside the ops class.
         out.push(`    internal static readonly object ${constName(c.name)} = new object();\n`);
         anyConst = true;
+      } else if (c.initializerKind === "AsExpression" || c.initializerKind === "Identifier") {
+        // ── deterministic data-object consts (round-9) — `{ … } as const`
+        // objects and identifier aliases of them. Bounded member shapes:
+        // bigint/numeric/string literals and nested uniform-string objects;
+        // anything outside stays loud exactly like before (the branch test
+        // itself is the boundedness gate — parse failure skips emission).
+        const parseDataMembers = (objNode: import("ts-morph").Node | undefined): { name: string; csType: string; init: string }[] | null => {
+          if (objNode === undefined || objNode.getKind() !== SyntaxKind.ObjectLiteralExpression) return null;
+          const members: { name: string; csType: string; init: string }[] = [];
+          for (const prop of (objNode as import("ts-morph").ObjectLiteralExpression).getProperties()) {
+            if (prop.getKind() !== SyntaxKind.PropertyAssignment) return null;
+            const pa = prop as import("ts-morph").PropertyAssignment;
+            const v = pa.getInitializerOrThrow();
+            const vk = v.getKind();
+            if (vk === SyntaxKind.BigIntLiteral) {
+              const digits = v.getText().replace(/n$/, "");
+              members.push({ name: pa.getName(), csType: "global::System.Numerics.BigInteger", init: `new global::System.Numerics.BigInteger(${digits})` });
+            } else if (vk === SyntaxKind.NumericLiteral) {
+              const t = v.getText();
+              members.push(/^-?\d+$/.test(t)
+                ? { name: pa.getName(), csType: "int", init: t }
+                : { name: pa.getName(), csType: "double", init: t });
+            } else if (vk === SyntaxKind.StringLiteral) {
+              const sv = (v as import("ts-morph").StringLiteral).getLiteralValue().replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+              members.push({ name: pa.getName(), csType: "string", init: `"${sv}"` });
+            } else if (vk === SyntaxKind.ObjectLiteralExpression) {
+              // nested uniform-string object — the exact consumption shape of
+              // the partitions records (Required<SequencePartitions> materializes
+              // Dictionary<string,string> everywhere — measured TokenCtxFrame).
+              const nested: [string, string][] = [];
+              let nestedOk = true;
+              for (const np of (v as import("ts-morph").ObjectLiteralExpression).getProperties()) {
+                if (np.getKind() !== SyntaxKind.PropertyAssignment) { nestedOk = false; break; }
+                const npa = np as import("ts-morph").PropertyAssignment;
+                const nv = npa.getInitializerOrThrow();
+                if (nv.getKind() !== SyntaxKind.StringLiteral) { nestedOk = false; break; }
+                nested.push([npa.getName(), (nv as import("ts-morph").StringLiteral).getLiteralValue()]);
+              }
+              if (!nestedOk) return null;
+              const entries = nested.map(([k2, v2]) => `["${k2.replace(/"/g, '\\"')}"] = "${v2.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`).join(", ");
+              members.push({ name: pa.getName(), csType: "global::System.Collections.Generic.Dictionary<string, string>", init: `new global::System.Collections.Generic.Dictionary<string, string> { ${entries} }` });
+            } else {
+              return null;
+            }
+          }
+          return members.length > 0 ? members : null;
+        };
+        const unwrapAs = (node: import("ts-morph").Node | undefined): import("ts-morph").Node | undefined =>
+          node !== undefined && node.getKind() === SyntaxKind.AsExpression
+            ? (node as import("ts-morph").AsExpression).getExpression()
+            : node;
+        if (c.initializerKind === "AsExpression") {
+          const members = parseDataMembers(unwrapAs(c.declNode?.getInitializer()));
+          if (members !== null) {
+            const cn = constName(c.name);
+            if (c.isExported) out.push(constDoc(c));
+            out.push(`    ${vis(c)} static class ${cn}\n    {\n`);
+            for (const mem of members) {
+              if (c.isExported) out.push(`        /// <summary>Data member ${mem.name} — deterministic reference value.</summary>\n`);
+              out.push(`        public static readonly ${mem.csType} ${mem.name} = ${mem.init};\n`);
+            }
+            out.push(`    }\n`);
+            anyConst = true;
+          }
+        } else {
+          // identifier alias — forwarding static class: two names survive in
+          // the mirror exactly like the reference; inline substitution would
+          // rename structure, forbidden. The target must itself parse as a
+          // data-object const — anything else stays loud.
+          const targetName = (c.initializerText ?? "").trim();
+          const targetConst = input.analysis.moduleConsts.find((x) => x.name === targetName);
+          if (targetConst !== undefined) {
+            const members = parseDataMembers(unwrapAs(targetConst.declNode?.getInitializer()));
+            if (members !== null) {
+              const cn = constName(c.name);
+              const tn = constName(targetName);
+              out.push(`    private static class ${cn}\n    {\n`);
+              for (const mem of members) {
+                out.push(`        public static ${mem.csType} ${mem.name} => ${tn}.${mem.name};\n`);
+              }
+              out.push(`    }\n`);
+              anyConst = true;
+            }
+          }
+        }
+      } else if (c.initializerKind === "ArrayLiteralExpression" && c.arrayLiteralStrings === undefined) {
+        // ── deterministic arrays of uniform object literals (round-9) —
+        // the LABEL_SHAPES shape: element members regex/string/int literals.
+        // The mirror is a typed element frame plus a static readonly typed
+        // list — consumption converts against real member types, never
+        // stringly-typed tree probing. Bounded exactly like the string-array
+        // precedent: non-uniform shapes skip emission and stay loud.
+        const arrNode = c.declNode?.getInitializer();
+        if (arrNode !== undefined && arrNode.getKind() === SyntaxKind.ArrayLiteralExpression) {
+          const elements = (arrNode as import("ts-morph").ArrayLiteralExpression).getElements();
+          type ElMember = { name: string; kind: "regex" | "string" | "int"; value: string };
+          const rows: ElMember[][] = [];
+          let keyset: string[] | null = null;
+          let uniform = elements.length > 0;
+          for (const el of elements) {
+            if (el.getKind() !== SyntaxKind.ObjectLiteralExpression) { uniform = false; break; }
+            const row: ElMember[] = [];
+            for (const prop of (el as import("ts-morph").ObjectLiteralExpression).getProperties()) {
+              if (prop.getKind() !== SyntaxKind.PropertyAssignment) { uniform = false; break; }
+              const pa = prop as import("ts-morph").PropertyAssignment;
+              const v = pa.getInitializerOrThrow();
+              if (v.getKind() === SyntaxKind.RegularExpressionLiteral) {
+                row.push({ name: pa.getName(), kind: "regex", value: v.getText() });
+              } else if (v.getKind() === SyntaxKind.StringLiteral) {
+                row.push({ name: pa.getName(), kind: "string", value: (v as import("ts-morph").StringLiteral).getLiteralValue() });
+              } else if (v.getKind() === SyntaxKind.NumericLiteral && /^-?\d+$/.test(v.getText())) {
+                row.push({ name: pa.getName(), kind: "int", value: v.getText() });
+              } else {
+                uniform = false; break;
+              }
+            }
+            if (!uniform) break;
+            const keys = row.map((m) => m.name);
+            if (keyset === null) keyset = keys;
+            else if (keys.join("|") !== keyset.join("|")) { uniform = false; break; }
+            rows.push(row);
+          }
+          if (uniform && keyset !== null) {
+            const cn = constName(c.name);
+            const frameName = `${cn}Entry`;
+            const fieldType = (k: "regex" | "string" | "int") => k === "regex" ? "global::System.Text.RegularExpressions.Regex" : k === "string" ? "string" : "int";
+            out.push(`    private sealed class ${frameName}\n    {\n`);
+            for (const key of keyset) {
+              const kind = rows[0]!.find((m) => m.name === key)!.kind;
+              const ft = fieldType(kind);
+              out.push(`        public ${ft} ${key}${kind === "int" ? "" : " = null!"};\n`);
+            }
+            out.push(`    }\n`);
+            out.push(`    private static readonly global::System.Collections.Generic.List<${frameName}> ${cn} = new global::System.Collections.Generic.List<${frameName}>\n    {\n`);
+            for (const row of rows) {
+              const entries = row.map((m) => {
+                if (m.kind === "regex") {
+                  const pattern = m.value.replace(/^\/(.*)\/[a-z]*$/, "$1").replace(/\\d/g, "[0-9]").replace(/"/g, '""');
+                  return `${m.name} = new global::System.Text.RegularExpressions.Regex(@"${pattern}", global::System.Text.RegularExpressions.RegexOptions.Compiled)`;
+                }
+                if (m.kind === "string") return `${m.name} = "${m.value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+                return `${m.name} = ${m.value}`;
+              }).join(", ");
+              out.push(`        new ${frameName} { ${entries} },\n`);
+            }
+            out.push(`    };\n`);
+            anyConst = true;
+          }
+        }
       }
     }
     if (anyConst) out.push("\n");
