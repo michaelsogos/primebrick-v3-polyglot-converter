@@ -329,6 +329,14 @@ export function registerStringUnionAliases(names: readonly string[]): void {
 }
 
 /** Is the exact uppercase-led type name a registered string-literal union alias? */
+// the canonical type-shape normalization — ONE function, consumed by the
+// type tables, the frame-carrier prescan, and the contextual-type lookup
+// alike: keys and lookups converge by construction, never by parallel
+// reimplementation.
+export function normalizeTypeText(typeText: string): string {
+  return typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
+}
+
 export function isStringUnionAlias(name: string): boolean {
   return stringUnionAliases.has(name);
 }
@@ -339,6 +347,35 @@ export function isStringUnionAlias(name: string): boolean {
 // fully resolves through the generalized table, the alias name in type
 // positions resolves to the same mirror — the alias itself emits nothing,
 // exactly like the union aliases. generate-core populates per-target.
+// anonymous-shape frame carrier registry — type literals in signature
+// positions materialize as carriers (round-4 ratified machinery). Keyed by
+// the whitespace/comment-normalized shape text exactly as the type tables
+// normalize it. Registration is failure-driven BY CONSTRUCTION: shapes the
+// tables already map (the hardcoded curated carriers et al.) never register,
+// so already-converting modules emit zero new carriers — zero regression
+// surface. Dedup is structural: the same shape in two positions (the
+// parseReviveInterval/reviveAdvanceSpec shared return) materializes exactly
+// one carrier — required for correctness, never just elegance: distinct
+// carrier types for the same shape would fail cross-assignments inside the
+// converted bodies.
+export interface FrameShapeMember {
+  readonly name: string;
+  readonly typeText: string;
+  readonly optional: boolean;
+}
+export interface FrameShapeEntry {
+  readonly carrierName: string;
+  readonly members: readonly FrameShapeMember[];
+}
+const frameShapeCarriers = new Map<string, FrameShapeEntry>();
+export function registerFrameShapeCarriers(entries: readonly (readonly [string, FrameShapeEntry])[]): void {
+  frameShapeCarriers.clear();
+  for (const [k, v] of entries) frameShapeCarriers.set(k, v);
+}
+export function frameShapeCarrier(shapeText: string): FrameShapeEntry | undefined {
+  return frameShapeCarriers.get(shapeText);
+}
+
 const aliasedTypeMirrors = new Map<string, string>();
 
 /** Reset and populate the transparent-alias mirrors for the target about to convert. */
@@ -356,6 +393,12 @@ export function mapType(typeText: string): string | null {
   const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
   const frameHitEarly = FRAME_MAP.get(t);
   if (frameHitEarly !== undefined) return frameHitEarly;
+  // anonymous-shape frame carriers — the round-4 registry. One oracle for
+  // every table, the doctrine the member-access machinery already declares:
+  // "never two tables" — the same hit drives signature positions, exported
+  // return positions (the §6.4 path), and carrier member-access detection.
+  const anonFrameHit = frameShapeCarrier(t);
+  if (anonFrameHit !== undefined) return anonFrameHit.carrierName;
   // string-literal union aliases — type positions are string (batch-6
   // ratified). Must precede every uppercase-led verbatim passthrough: the
   // alias never emits a type, so verbatim is always wrong.
@@ -506,7 +549,7 @@ export function mapType(typeText: string): string | null {
       // paths (structural print) produce the evaluated shape instead.
       const carrierGapp = t.match(/^([A-Z]\w*)<(.+)>$/);
       if (carrierGapp && !t.startsWith("Array<") && !t.startsWith("Record<") && !t.startsWith("Promise<") && !t.startsWith("ReadonlyArray<") && !t.startsWith("Map<") && !t.startsWith("Set<")
-        && !["NonNullable", "Partial", "Required", "Pick", "Omit", "Readonly"].includes(carrierGapp[1]!)) {
+        && !["NonNullable", "Partial", "Required", "Pick", "Omit", "Readonly", "ReturnType", "Parameters", "ConstructorParameters", "InstanceType", "Awaited", "ThisType", "OmitThisParameter", "ThisParameterType", "Exclude", "Extract"].includes(carrierGapp[1]!)) {
         const head = carrierGapp[1];
         const args = (carrierGapp[2] ?? "").split(",").map((a) => {
           const inner = a.trim();

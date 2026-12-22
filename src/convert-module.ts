@@ -122,6 +122,12 @@ export function restructureClosures(
           // under the declared idiom; anything else is loud.
           const initType = decl.getType().getText();
           if (initType === "number") csType = "int";
+          else if (initType === "Intl.DateTimeFormatPart[]") {
+            // the civil-extraction parts list — the Intl idiom materializes
+            // the native-support mirror; the field type is exact by the same
+            // token the initializer conversion is (one shape, one mirror).
+            csType = "global::System.Collections.Generic.List<global::PrimeBrick.Core.IntlPart>";
+          }
           else throw new ConversionUnsupported(`field inference of '${decl.getName()}: ${initType}'`, "no annotation and no declared inference rule");
         }
         fieldDecls.push({ name: decl.getName(), csType, decl });
@@ -241,6 +247,19 @@ function annotationToCs(typeNode: import("ts-morph").TypeNode | undefined): stri
       } catch (e2) {
         if (!(e2 instanceof ConversionUnsupported)) throw e2;
       }
+    }
+    // computed type-reference evaluation — ReturnType<typeof f> et al.: the
+    // checker evaluates the computation fully (probe-verified: the print is
+    // the canonical structural shape, byte-identical to the frame-registry
+    // key after the shared normalization). This tier MUST precede the
+    // structural print: that one reassembles the reference textually and the
+    // uppercase-verbatim rule then leaks `ReturnType<object?>` — the silent
+    // type lie the Sequence.cs census measured.
+    try {
+      const evaluated = typeNode.getType().getText();
+      if (evaluated !== text) return typeNodeToCs(evaluated);
+    } catch (e3) {
+      if (!(e3 instanceof ConversionUnsupported)) throw e3;
     }
     // indexed-access / type-computation shapes — the compiler evaluates the
     // computation; the structural print re-enters the ordinary pipeline.

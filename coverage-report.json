@@ -57,8 +57,7 @@
       "symbols": [
         {
           "name": "dateParts",
-          "status": "unresolved",
-          "detail": "unsupported construct: field inference of 'parts: Intl.DateTimeFormatPart[]' — no annotation and no declared inference rule"
+          "status": "converted"
         },
         {
           "name": "renderDateToken",
@@ -89,8 +88,7 @@
         },
         {
           "name": "tokenCtx",
-          "status": "unresolved",
-          "detail": "unsupported construct: type annotation '{ counter: bigint; at: Date; tz?: string; partitions: Required<Partial<Record<SequenceSezToken, string>>> }' — not in the internal type table"
+          "status": "converted"
         },
         {
           "name": "parseSequencePattern",
@@ -110,8 +108,7 @@
         },
         {
           "name": "parseReviveInterval",
-          "status": "unresolved",
-          "detail": "return type '{ count: number; unit: SequenceReviveUnit } | null' has no §6.4 mapping"
+          "status": "converted"
         },
         {
           "name": "parseReviveSpec",
@@ -123,8 +120,7 @@
         },
         {
           "name": "reviveAdvanceSpec",
-          "status": "unresolved",
-          "detail": "return type '{ count: number; unit: SequenceReviveUnit } | null' has no §6.4 mapping"
+          "status": "converted"
         },
         {
           "name": "reviveAddInterval",
@@ -143,18 +139,16 @@
         },
         {
           "name": "renderSequenceValue",
-          "status": "unresolved",
-          "detail": "parameter 'opts' type '{ tz?: string; partitions?: SequencePartitions }' has no §6.4 mapping"
+          "status": "converted"
         },
         {
           "name": "renderSequenceRange",
           "status": "unresolved",
-          "detail": "parameter 'opts' type '{ tz?: string; partitions?: SequencePartitions }' has no §6.4 mapping"
+          "detail": "unsupported construct: new Array(...) — no target type in the constructor table — no fragment ledger entry for structural hash bc5dc28dfff7591c"
         },
         {
           "name": "sequencePreview",
-          "status": "unresolved",
-          "detail": "parameter 'opts' type '{ tz?: string; partitions?: SequencePartitions }' has no §6.4 mapping"
+          "status": "converted"
         },
         {
           "name": "sequenceTokenCatalog",
@@ -484,8 +478,7 @@
         },
         {
           "name": "entityUpdatedAt",
-          "status": "unresolved",
-          "detail": "unsupported construct: type annotation '{ columns: Record<string, { auditableType?: unknown; sqlName: string }> }' — not in the internal type table"
+          "status": "converted"
         },
         {
           "name": "identityWhere",
@@ -547,7 +540,7 @@
         {
           "name": "Repository",
           "status": "unresolved",
-          "detail": "instance-class emitted with 38 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent: unsupported construct: parameter 'evt' of emitEntityEvent; bulkBegin: unsupported construct: return type of bulkBegin; obliviateRows: unsupported construct: parameter 'targets' of obliviateRows; fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findById: unsupported construct: parameter 'id'"
+          "detail": "instance-class emitted with 39 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent: unsupported construct: parameter 'evt' of emitEntityEvent; bulkBegin: unsupported construct: return type of bulkBegin; obliviateRows: unsupported construct: parameter 'targets' of obliviateRows; fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findById: unsupported construct: parameter 'id'"
         },
         {
           "name": "Queryable",

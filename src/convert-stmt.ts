@@ -12,7 +12,8 @@ import type { Node, Statement, VariableDeclaration } from "ts-morph";
 import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr, CsStmt } from "./csharp-emit.js";
 import { convertExpr, convertCondition, ConversionUnsupported, pushScope, popScope, resolveIdent, type ConversionContext } from "./convert-expr.js";
-import { csIdent, mapType, resolveStructuralText, isStringUnionAlias } from "./transpile.js";
+import { csIdent, mapType, resolveStructuralText, isStringUnionAlias, frameShapeCarrier, normalizeTypeText } from "./transpile.js";
+export { normalizeTypeText } from "./transpile.js";
 
 const exprStmt = (expr: CsExpr): CsStmt => ({ kind: "expr", expr });
 
@@ -22,7 +23,12 @@ export function typeNodeToCs(typeText: string, typeParamsInScope: ReadonlySet<st
   // (`{\n  sqlName: string;\n}`) and the table keys are single-line:
   // without collapsing, multiline annotations never match. Same rule as
   // the public table, never a second normalization regime.
-  const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
+  const t = normalizeTypeText(typeText);
+  // anonymous-shape frame carriers — registered failure-driven by the module
+  // prescan (round-4 machinery); a hit means the shape materializes as a
+  // carrier type in this module's emission.
+  const frameHit = frameShapeCarrier(t);
+  if (frameHit) return frameHit.carrierName;
   if (t === "string") return "string";
   if (t === "number") return "int"; // T2-numeric-narrowing — internal machinery
   if (t === "boolean") return "bool";

@@ -21,7 +21,7 @@
 import type { Expression, Node } from "ts-morph";
 import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr } from "./csharp-emit.js";
-import { csIdent, mapType, FRAME_SHAPES } from "./transpile.js";
+import { csIdent, mapType, FRAME_SHAPES, frameShapeCarrier, normalizeTypeText } from "./transpile.js";
 import { mapDalMemberType } from "./support-emit.js";
 // circular by design — recursive-descent mutual recursion, deferred use only
 // (neither module touches the partner's exports at initialization time).
@@ -1284,6 +1284,55 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       const methodName = pa.getName();
       const recvNode = pa.getExpression();
 
+      // Intl.DateTimeFormat(...).formatToParts(x) — the civil-extraction
+      // platform primitive (round-4 ratified design): JS-platform primitives
+      // mirror as native support, same family as OrderedSet/Spread. Bounded
+      // strict to the reference shape — inline construction, literal locale
+      // "en-CA", the six numeric/2-digit components plus hourCycle h23; the
+      // timeZone option expression converts through the standard machinery
+      // (tz ?? "UTC" is the coalesce idiom). Any deviation stays loud —
+      // the civil-time semantics are the highest-stakes mirror of the batch.
+      if (methodName === "formatToParts" && recvNode.getKind() === SyntaxKind.NewExpression) {
+        const ne = recvNode as import("ts-morph").NewExpression;
+        if (ne.getExpression().getText() === "Intl.DateTimeFormat") {
+          const ctorArgs = ne.getArguments();
+          if (ctorArgs.length !== 2
+            || ctorArgs[0]!.getKind() !== SyntaxKind.StringLiteral
+            || (ctorArgs[0] as import("ts-morph").StringLiteral).getLiteralValue() !== "en-CA") {
+            throw new ConversionUnsupported("Intl.DateTimeFormat construction outside the bounded shape", "the idiom covers the literal en-CA two-argument construction only");
+          }
+          if (ctorArgs[1]!.getKind() !== SyntaxKind.ObjectLiteralExpression) {
+            throw new ConversionUnsupported("Intl.DateTimeFormat options not an object literal", "the bounded shape carries the literal options object");
+          }
+          const EXPECTED: Readonly<Record<string, string>> = {
+            year: "numeric", month: "2-digit", day: "2-digit",
+            hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+          };
+          let tzInit: Expression | undefined;
+          for (const prop of (ctorArgs[1] as import("ts-morph").ObjectLiteralExpression).getProperties()) {
+            if (prop.getKind() !== SyntaxKind.PropertyAssignment) {
+              throw new ConversionUnsupported("Intl.DateTimeFormat options carry non-property members", "the bounded shape is plain assignments only");
+            }
+            const pass = prop as import("ts-morph").PropertyAssignment;
+            const pname = pass.getName();
+            if (pname === "timeZone") { tzInit = pass.getInitializerOrThrow() as Expression; continue; }
+            const expect = EXPECTED[pname];
+            const initKind = pass.getInitializerOrThrow().getKind();
+            if (expect === undefined || initKind !== SyntaxKind.StringLiteral
+              || (pass.getInitializerOrThrow() as import("ts-morph").StringLiteral).getLiteralValue() !== expect) {
+              throw new ConversionUnsupported(`Intl.DateTimeFormat option '${pname}' outside the bounded shape`, `the idiom covers exactly ${Object.keys(EXPECTED).join("/")} plus timeZone`);
+            }
+          }
+          if (tzInit === undefined) {
+            throw new ConversionUnsupported("Intl.DateTimeFormat without timeZone", "the reference shape always declares the zone — ambient-zone conversion would be a semantic lie");
+          }
+          return call(
+            member(ident("global::PrimeBrick.Core.IntlDateTime"), "FormatToParts"),
+            [convertExpr(args[0]!, ctx), convertExpr(tzInit, ctx)],
+          );
+        }
+      }
+
       // Object.getPrototypeOf — the constructor-chain walk. Constructor
       // values are System.Type in the mirror; the exact parent-constructor
       // mirror is BaseType (null at the chain end, exactly like the JS
@@ -2225,6 +2274,42 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
   // level mirror — loud, a conversion decision.
   const props = ol.getProperties();
   const hasSpread = props.some((p) => p.getKind() === SyntaxKind.SpreadAssignment);
+  // contextual-type target-typing FIRST — the declared expectation is the
+  // truth, never structural inference: in return/assignment/argument
+  // positions the contextual type IS the annotation the reference author
+  // wrote, while structural unification can only guess among compatible
+  // carriers (the measured hazard: the tokenCtx return literal structurally
+  // matches SequenceTokenContext but the declared return shape is the
+  // anonymous type literal — different carrier, different semantics).
+  // Registered frame shapes only; anything else falls through to the
+  // existing machinery unchanged.
+  {
+    const cxType = ol.getContextualType();
+    if (cxType !== undefined) {
+      const hit = frameShapeCarrier(normalizeTypeText(cxType.getText(ol)));
+      if (hit !== undefined) {
+        const cxEntries: [string, CsExpr][] = [];
+        let cxOk = !hasSpread;
+        if (cxOk) {
+          for (const prop of props) {
+            if (prop.getKind() === SyntaxKind.PropertyAssignment) {
+              const pa = prop as import("ts-morph").PropertyAssignment;
+              cxEntries.push([pa.getName(), convertExpr(pa.getInitializerOrThrow(), ctx)]);
+              continue;
+            }
+            if (prop.getKind() === SyntaxKind.ShorthandPropertyAssignment) {
+              const spa = prop as import("ts-morph").ShorthandPropertyAssignment;
+              cxEntries.push([spa.getName(), convertExpr(spa.getNameNode() as unknown as Expression, ctx)]);
+              continue;
+            }
+            cxOk = false;
+            break;
+          }
+        }
+        if (cxOk) return { kind: "objinit", typeName: hit.carrierName, entries: cxEntries } as CsExpr;
+      }
+    }
+  }
   // structural unification, plain literal — same frame decision as the
   // spread-conditional path below: when the checker type of the literal
   // unifies exactly with a curated frame, the mirror is typed carrier
