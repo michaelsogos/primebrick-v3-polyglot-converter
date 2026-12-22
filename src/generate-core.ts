@@ -126,6 +126,14 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   // and bodies resolves through it; reset per target — conversion is
   // strictly sequential.
   const frameCarrierEntries: (readonly [string, FrameShapeEntry])[] = [];
+  // round-5 identity registries — compiler type objects captured alongside
+  // the text keys: the annotation prints drift (alias expansion, import
+  // qualification) where the interned type object is the same reference at
+  // every use position (probe-verified). Identity is the precise oracle —
+  // never two tables, one registry consulted two ways.
+  const frameTypeObjects: object[] = [];
+  const unionCaseTypeObjects: object[] = [];
+  const unionCaseOwners = new Map<object, string>();
   {
     const unionNames: string[] = [];
     for (const alias of analysis.typeAliases) {
@@ -137,6 +145,25 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       }
     }
     registerStringUnionAliases(unionNames);
+
+    // round-5 union-case identity registry — the discriminated object-literal
+    // unions (the flattened-carrier family, same detection as the emission):
+    // every constituent compiler type object registers for the member-access
+    // identity probe. Narrowing never creates new object types — it filters
+    // the same interned references, so the identity hit is exact.
+    for (const alias of analysis.typeAliases) {
+      const node = alias.getTypeNode();
+      if (node?.getKind() !== SyntaxKind.UnionType) continue;
+      const parts = (node as import("ts-morph").UnionTypeNode).getTypeNodes();
+      const allObjectCases = parts.length > 0 && parts.every((pt) => pt.getKind() === SyntaxKind.TypeLiteral || pt.getKind() === SyntaxKind.TypeReference);
+      if (!allObjectCases) continue;
+      const aliasType = alias.getType() as import("ts-morph").Type;
+      if (!aliasType.isUnion()) continue;
+      for (const constituent of aliasType.getUnionTypes()) {
+        unionCaseTypeObjects.push(constituent.compilerType as object);
+        unionCaseOwners.set(constituent.compilerType as object, alias.getName());
+      }
+    }
 
     // transparent type-alias mirrors — aliases that are neither unions nor
     // object-literal carriers (those families emit types through their own
@@ -200,6 +227,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
           }
           if (!dataShape) continue;
           frameEntries.push([normalized, { carrierName: contextName, members }]);
+          frameTypeObjects.push((lit.getType() as import("ts-morph").Type).compilerType as object);
         }
       };
       for (const fn of [...analysis.internalFunctions, ...analysis.exportedFunctions]) {
@@ -320,7 +348,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     if (arity > 0) genericCarriers.set(iface.getName(), arity);
   }
   const ifaceNamesWithAliases = new Set([...ifaceNames, ...analysis.typeAliases.map((ta) => ta.getName())]);
-  const extras = { importedSymbols, interfaceMembers, genericCarriers };
+  const extras = { importedSymbols, interfaceMembers, genericCarriers, unionCaseTypes: unionCaseTypeObjects, frameTypes: frameTypeObjects, unionCaseOwners };
   const ledger = loadLedger(converterRoot);
   const auxTypes: string[] = [];
   const internalMethods: string[] = [];

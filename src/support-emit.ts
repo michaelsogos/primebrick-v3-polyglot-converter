@@ -7,7 +7,7 @@
  */
 import type { InterfaceDeclaration } from "ts-morph";
 import { SyntaxKind } from "ts-morph";
-import { csIdent, mapType } from "./transpile.js";
+import { csIdent, mapType, isStringUnionAlias } from "./transpile.js";
 import { COLUMN_META_SHAPE } from "./megaframe-keys.js";
 
 /** the ordered object node — the ratified value-model type (public API). */
@@ -1636,9 +1636,11 @@ export function convertUnionFlattenedCarrier(
     if (distinctTypes.length === 1) {
       const tt = distinctTypes[0]!;
       mapped = /^".*"$/.test(tt) ? "string" : memberMapper(tt, true).replace(/\?$/, "");
-    } else if (distinctTypes.every((tt) => /^".*"$/.test(tt))) {
-      // differing string literals across cases (the kind discriminator) — the
-      // tag is a string at runtime in every case: widen, never flatten to object.
+    } else if (distinctTypes.every((tt) => /^".*"$/.test(tt) || isStringUnionAlias(tt))) {
+      // differing string literals across cases (the kind discriminator) — or
+      // distinct string-literal-union ALIASES whose members are all strings at
+      // runtime (the date-token/time-token family — round-5 M4): the value is
+      // a string in every case either way — widen, never flatten to object.
       mapped = "string";
     } else {
       mapped = "object?";

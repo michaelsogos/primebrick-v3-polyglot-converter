@@ -85,6 +85,26 @@ export interface ConversionContext {
    *  consistent with consumer positions (C# generic invariance admits no
    *  other uniformly-assignable fill). */
   readonly genericCarriers?: ReadonlyMap<string, number>;
+  /**
+   * Union-carrier constituent type objects (compiler types) — the round-5
+   * identity registry. Control-flow narrowing reuses the SAME type objects
+   * the alias declares (probe-verified): a member-access receiver whose
+   * flow type is one of these objects — or a union of them — IS the
+   * flattened carrier at runtime whatever the narrowed print says. Type
+   * identity is the precise oracle: the checker print drifts textually
+   * (alias expansion, import qualification) where the object never lies.
+   */
+  readonly unionCaseTypes?: readonly object[];
+  /**
+   * Frame-carrier type objects (compiler types) — same identity doctrine:
+   * the object-literal type of every registered frame annotation. The flow
+   * type at use positions is the interned same object — annotation prints
+   * drift (compact vs expanded), identity never does.
+   */
+  readonly frameTypes?: readonly object[];
+  /** union-case constituent type object → owning alias name — the carrier
+   *  name resolution for spread-into-carrier construction (round-5 M2). */
+  readonly unionCaseOwners?: ReadonlyMap<object, string>;
 }
 
 export interface ScopeFrame {
@@ -915,8 +935,40 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       const unifiedFrame = !frameExactHit && normalized.startsWith("{")
         ? unifyLiteralFrame(objNode.getType(), objNode)
         : null;
+      // round-5 identity probe — the precise oracle. Control-flow narrowing
+      // never creates new object types: it filters the SAME interned
+      // constituent objects the union alias declares (probe-verified), so a
+      // receiver narrowed to one case — or to a union of cases — is still
+      // the flattened carrier at runtime. The checker print drifts
+      // textually at use positions (alias expansion, import qualification —
+      // the measured defeat of every textual/structural lookup) where the
+      // type object is the identical reference. Absence constituents
+      // (undefined/null of optional positions) strip before the probe.
+      const identityProbe = ((): "union" | "frame" | null => {
+        const caseTypes = ctx.unionCaseTypes;
+        const frameTypeObjs = ctx.frameTypes;
+        if ((!caseTypes || caseTypes.length === 0) && (!frameTypeObjs || frameTypeObjs.length === 0)) return null;
+        const recvType = objNode.getType();
+        const parts = recvType.isUnion()
+          ? recvType.getUnionTypes().filter((u) => !u.isUndefined() && !u.isNull())
+          : [recvType];
+        if (parts.length === 0) return null;
+        let unionHit = false;
+        let frameHit = false;
+        const every = parts.every((p) => {
+          const ct = p.compilerType as object;
+          const u = caseTypes?.some((c) => c === ct) ?? false;
+          const f = frameTypeObjs?.some((c) => c === ct) ?? false;
+          unionHit = unionHit || u;
+          frameHit = frameHit || f;
+          return u || f;
+        });
+        if (!every) return null;
+        return unionHit ? "union" : frameHit ? "frame" : null;
+      })();
       const isCarrier =
-        (carrierMapped !== null && /^[A-Z]\w*$/.test(carrierMapped))
+        identityProbe !== null
+        || (carrierMapped !== null && /^[A-Z]\w*$/.test(carrierMapped))
         || frameExactHit
         || unifiedFrame !== null
         || ctx.interfaceNames.has(normalized) || ctx.interfaceNames.has(simple);
@@ -925,7 +977,25 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         // carrier fields: conversion never renames structure. (Methods keep
         // the ratified PascalCase idiomatic surface; data members never.)
         const accessKind = pa.hasQuestionDotToken() ? "condmember" : "member";
-        return { kind: accessKind, obj: convertExpr(objNode, ctx), name: propName } as CsExpr;
+        const access = { kind: accessKind, obj: convertExpr(objNode, ctx), name: propName } as CsExpr;
+        // union-case value-field consumption (round-5 M3) — the flattened
+        // carrier carries case fields nullable; the reference reads them
+        // total INSIDE the discriminator guard (constructor-enforced
+        // presence — TS static typing rejects the incomplete construction,
+        // so the absence path is unreachable by construction). The exact
+        // mirror of the total read is .Value — throws only on the
+        // unreachable path where the reference would compute garbage
+        // silently; GetValueOrDefault is the worse lie (a silent zero).
+        // Null-conditional positions already type nullable — never extract.
+        if (identityProbe === "union" && accessKind === "member") {
+          const memberSym = objNode.getType().getProperty(propName);
+          const mt = memberSym?.getTypeAtLocation(objNode).getText() ?? "";
+          const base = mt.replace(/ \| undefined/g, "").replace(/^import\("[^"]*"\)\./, "").trim();
+          if (base === "number" || base === "boolean" || base === "Date" || base === "bigint") {
+            return { kind: "member", obj: access, name: "Value" } as CsExpr;
+          }
+        }
+        return access;
       }
     }
 
@@ -2488,6 +2558,84 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
         }
         if (shapeExact) {
           return { kind: "objinit", typeName: frameName, entries } as CsExpr;
+        }
+      }
+    }
+    // round-5 M2 — spread-into-union-carrier construction. `{ kind: "x",
+    // ...frame }` in a position whose contextual type is a converted union
+    // carrier: the reference spreads a typed frame INTO a union case — the
+    // runtime object is the case shape, never a tree-merge. The mirror is
+    // the carrier object-initializer: explicit assignments verbatim, plus
+    // the memberwise copy of every spread-source field the carrier can
+    // hold (the intersection — checker-driven both sides). Bounded: exactly
+    // one spread, plain assignments otherwise, every union constituent
+    // identity-registered, no explicit/spread overlap after the spread
+    // position (JS later-wins would invert) — anything else falls through
+    // to the existing machinery unchanged.
+    {
+      const spreads2 = props.filter((pp) => pp.getKind() === SyntaxKind.SpreadAssignment);
+      const nonSpreads2 = props.filter((pp) => pp.getKind() !== SyntaxKind.SpreadAssignment);
+      const allPlain2 = nonSpreads2.every((pp) => pp.getKind() === SyntaxKind.PropertyAssignment || pp.getKind() === SyntaxKind.ShorthandPropertyAssignment);
+      if (spreads2.length === 1 && allPlain2 && ctx.unionCaseTypes !== undefined && ctx.unionCaseOwners !== undefined) {
+        const cxType = ol.getContextualType();
+        if (cxType !== undefined) {
+          const cxParts = (cxType.isUnion() ? cxType.getUnionTypes() : [cxType]).filter((u) => !u.isUndefined() && !u.isNull());
+          // the carrier union itself may be the single surviving part —
+          // unwrap one level: its constituents are the case objects.
+          const caseTypes = cxParts.length === 1 && cxParts[0]!.isUnion()
+            ? cxParts[0]!.getUnionTypes()
+            : cxParts;
+          const everyRegistered = caseTypes.length > 0 && caseTypes.every((ct) => ctx.unionCaseTypes!.some((c) => c === (ct.compilerType as object)));
+          if (everyRegistered) {
+            const ownerName = ctx.unionCaseOwners.get(caseTypes[0]!.compilerType as object);
+            const spreadNode = (spreads2[0] as import("ts-morph").SpreadAssignment).getExpression();
+            const spreadType = spreadNode.getType();
+            const spreadProps = spreadType.getProperties();
+            // carrier member universe — every property of every case.
+            const carrierMembers = new Set<string>();
+            for (const ct of caseTypes) for (const sym of ct.getProperties()) carrierMembers.add(sym.getName());
+            const overrideKeys = new Set(nonSpreads2.map((pp) => pp.getKind() === SyntaxKind.PropertyAssignment
+              ? (pp as import("ts-morph").PropertyAssignment).getName()
+              : (pp as import("ts-morph").ShorthandPropertyAssignment).getName()));
+            const spreadIndex = props.indexOf(spreads2[0]!);
+            const spreadPropNames = new Set(spreadProps.map((sym) => sym.getName()));
+            const preSpreadExplicit = new Set<string>();
+            for (let pi = 0; pi < spreadIndex; pi++) {
+              const pp = props[pi]!;
+              if (pp.getKind() === SyntaxKind.PropertyAssignment) preSpreadExplicit.add((pp as import("ts-morph").PropertyAssignment).getName());
+              else if (pp.getKind() === SyntaxKind.ShorthandPropertyAssignment) preSpreadExplicit.add((pp as import("ts-morph").ShorthandPropertyAssignment).getName());
+            }
+            // overlap BEFORE the spread inverts JS later-wins (the spread
+            // would override the explicit write) — outside the measured
+            // family, stay loud and fall through.
+            const overlapAfter = [...preSpreadExplicit].some((n) => spreadPropNames.has(n));
+            if (ownerName !== undefined && spreadProps.length > 0 && !overlapAfter) {
+              const spreadExpr = convertExpr(spreadNode, ctx);
+              const entries: [string, CsExpr][] = [];
+              // literal order: explicit assignments before the spread position
+              // emit first; the memberwise copies land at the spread position;
+              // explicit assignments after it emit last (JS override order —
+              // no overlap after the spread by the boundedness test above).
+              for (const pp of props) {
+                if (pp.getKind() === SyntaxKind.SpreadAssignment) {
+                  for (const sym of spreadProps) {
+                    const fname = sym.getName();
+                    if (!carrierMembers.has(fname) || overrideKeys.has(fname)) continue;
+                    entries.push([fname, member(spreadExpr, fname)]);
+                  }
+                  continue;
+                }
+                if (pp.getKind() === SyntaxKind.PropertyAssignment) {
+                  const pa = pp as import("ts-morph").PropertyAssignment;
+                  entries.push([pa.getName(), convertExpr(pa.getInitializerOrThrow(), ctx)]);
+                } else {
+                  const spa = pp as import("ts-morph").ShorthandPropertyAssignment;
+                  entries.push([spa.getName(), convertExpr(spa.getNameNode() as unknown as Expression, ctx)]);
+                }
+              }
+              return { kind: "objinit", typeName: ownerName, entries } as CsExpr;
+            }
+          }
         }
       }
     }

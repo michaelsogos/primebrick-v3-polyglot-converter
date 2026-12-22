@@ -40,10 +40,14 @@ export interface ConversionExtras {
   readonly importedSymbols?: ReadonlyMap<string, string>;
   readonly interfaceMembers?: ReadonlyMap<string, readonly string[]>;
   readonly genericCarriers?: ReadonlyMap<string, number>;
+  /** round-5 identity registries — see ConversionContext docs. */
+  readonly unionCaseTypes?: readonly object[];
+  readonly frameTypes?: readonly object[];
+  readonly unionCaseOwners?: ReadonlyMap<object, string>;
 }
 
 export function buildCtx(allInternal: ReadonlySet<string>, moduleConsts: ReadonlySet<string>, closureMethods: ReadonlySet<string>, interfaceNames: ReadonlySet<string> = new Set(), extras: ConversionExtras = {}): ConversionContext {
-  return { internalFunctions: allInternal, moduleConsts, closureMethods, interfaceNames, scopes: [], renameCounters: new Map(), ...(extras.importedSymbols ? { importedSymbols: extras.importedSymbols } : {}), ...(extras.interfaceMembers ? { interfaceMembers: extras.interfaceMembers } : {}), ...(extras.genericCarriers ? { genericCarriers: extras.genericCarriers } : {}) };
+  return { internalFunctions: allInternal, moduleConsts, closureMethods, interfaceNames, scopes: [], renameCounters: new Map(), ...(extras.importedSymbols ? { importedSymbols: extras.importedSymbols } : {}), ...(extras.interfaceMembers ? { interfaceMembers: extras.interfaceMembers } : {}), ...(extras.genericCarriers ? { genericCarriers: extras.genericCarriers } : {}), ...(extras.unionCaseTypes ? { unionCaseTypes: extras.unionCaseTypes } : {}), ...(extras.frameTypes ? { frameTypes: extras.frameTypes } : {}), ...(extras.unionCaseOwners ? { unionCaseOwners: extras.unionCaseOwners } : {}) };
 }
 
 // ── T2-closures restructuring ───────────────────────────────────────────────
