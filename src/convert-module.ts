@@ -18,7 +18,7 @@ import { SyntaxKind } from "ts-morph";
 import type { CsStmt } from "./csharp-emit.js";
 import { emitStatements } from "./csharp-emit.js";
 import { convertStatements } from "./convert-stmt.js";
-import { ConversionUnsupported, convertExpr, type ConversionContext } from "./convert-expr.js";
+import { ConversionUnsupported, convertExpr, type ConversionContext, registerParamNumKinds } from "./convert-expr.js";
 import { emitExpr } from "./csharp-emit.js";
 import { typeNodeToCs } from "./convert-stmt.js";
 import { pascal, csIdent, resolveTypeViaChecker, resolveStructuralText } from "./transpile.js";
@@ -43,6 +43,7 @@ export interface ConversionExtras {
   /** round-5 identity registries — see ConversionContext docs. */
   readonly unionCaseTypes?: readonly object[];
   readonly frameTypes?: readonly object[];
+  readonly frameTypeNames?: ReadonlyMap<object, string>;
   readonly unionCaseOwners?: ReadonlyMap<object, string>;
   /** round-6 numeric narrowing — see ConversionContext docs. */
   readonly numericNarrowing?: boolean;
@@ -54,7 +55,7 @@ export interface ConversionExtras {
 }
 
 export function buildCtx(allInternal: ReadonlySet<string>, moduleConsts: ReadonlySet<string>, closureMethods: ReadonlySet<string>, interfaceNames: ReadonlySet<string> = new Set(), extras: ConversionExtras = {}): ConversionContext {
-  return { internalFunctions: allInternal, moduleConsts, closureMethods, interfaceNames, scopes: [], renameCounters: new Map(), ...(extras.importedSymbols ? { importedSymbols: extras.importedSymbols } : {}), ...(extras.interfaceMembers ? { interfaceMembers: extras.interfaceMembers } : {}), ...(extras.genericCarriers ? { genericCarriers: extras.genericCarriers } : {}), ...(extras.unionCaseTypes ? { unionCaseTypes: extras.unionCaseTypes } : {}), ...(extras.frameTypes ? { frameTypes: extras.frameTypes } : {}), ...(extras.unionCaseOwners ? { unionCaseOwners: extras.unionCaseOwners } : {}), ...(extras.numericNarrowing ? { numericNarrowing: extras.numericNarrowing } : {}), ...(extras.moduleConstKinds ? { moduleConstKinds: extras.moduleConstKinds } : {}), ...(extras.unionMemberNullable ? { unionMemberNullable: extras.unionMemberNullable } : {}), ...(extras.dataObjectConsts ? { dataObjectConsts: extras.dataObjectConsts } : {}) };
+  return { internalFunctions: allInternal, moduleConsts, closureMethods, interfaceNames, scopes: [], renameCounters: new Map(), ...(extras.importedSymbols ? { importedSymbols: extras.importedSymbols } : {}), ...(extras.interfaceMembers ? { interfaceMembers: extras.interfaceMembers } : {}), ...(extras.genericCarriers ? { genericCarriers: extras.genericCarriers } : {}), ...(extras.unionCaseTypes ? { unionCaseTypes: extras.unionCaseTypes } : {}), ...(extras.frameTypes ? { frameTypes: extras.frameTypes } : {}), ...(extras.frameTypeNames ? { frameTypeNames: extras.frameTypeNames } : {}), ...(extras.unionCaseOwners ? { unionCaseOwners: extras.unionCaseOwners } : {}), ...(extras.numericNarrowing ? { numericNarrowing: extras.numericNarrowing } : {}), ...(extras.moduleConstKinds ? { moduleConstKinds: extras.moduleConstKinds } : {}), ...(extras.unionMemberNullable ? { unionMemberNullable: extras.unionMemberNullable } : {}), ...(extras.dataObjectConsts ? { dataObjectConsts: extras.dataObjectConsts } : {}) };
 }
 
 // ── T2-closures restructuring ───────────────────────────────────────────────
@@ -223,6 +224,7 @@ export function convertFunctionBody(
   const body = fn.getBodyOrThrow() as import("ts-morph").Block;
   const { pushScope, popScope } = requireScopes();
   pushScope(ctx, fn.getParameters().map((p) => p.getName()));
+  registerParamNumKinds(ctx, fn.getParameters());
   const converted = [...convertStatements(body.getStatements(), ctx)];
   popScope(ctx);
   // union-exhaustive falloff assertion (round-10) — a non-void function whose

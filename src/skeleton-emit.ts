@@ -355,6 +355,35 @@ export function emitSkeleton(input: SkeletonInput): string {
             anyConst = true;
           }
         }
+      } else if (c.initializerKind === "ObjectLiteralExpression") {
+        // typed-annotation integer records (round-11) — `const X: Record<K,
+        // number> = { k: 0, … }` with every value an int literal: deterministic
+        // compile-time data exactly like the round-9 as-const family. The
+        // mirror is a typed integer dictionary — the index consumption
+        // (`X[key]` in arithmetic/comparison) types its reads int, never a
+        // tree probe. Bounded strict: every value a plain int literal —
+        // anything richer skips emission and stays loud in coverage.
+        const objNode = c.declNode?.getInitializer();
+        const annotText = c.declNode?.getTypeNode()?.getText() ?? "";
+        if (objNode !== undefined && objNode.getKind() === SyntaxKind.ObjectLiteralExpression
+          && /^Record<[^,]+,\s*number>$/.test(annotText)) {
+          const entries: [string, string][] = [];
+          let allInt = true;
+          for (const prop of (objNode as import("ts-morph").ObjectLiteralExpression).getProperties()) {
+            if (prop.getKind() !== SyntaxKind.PropertyAssignment) { allInt = false; break; }
+            const pa = prop as import("ts-morph").PropertyAssignment;
+            if (pa.getNameNode().getKind() === SyntaxKind.ComputedPropertyName) { allInt = false; break; }
+            const v = pa.getInitializerOrThrow();
+            if (v.getKind() !== SyntaxKind.NumericLiteral || !/^-?\d+$/.test(v.getText())) { allInt = false; break; }
+            entries.push([pa.getName(), v.getText()]);
+          }
+          if (allInt && entries.length > 0) {
+            const cn = constName(c.name);
+            const body = entries.map(([k, v]) => `[${JSON.stringify(k)}] = ${v}`).join(", ");
+            out.push(`    private static readonly global::System.Collections.Generic.Dictionary<string, int> ${cn} = new global::System.Collections.Generic.Dictionary<string, int> { ${body} };\n`);
+            anyConst = true;
+          }
+        }
       }
     }
     if (anyConst) out.push("\n");

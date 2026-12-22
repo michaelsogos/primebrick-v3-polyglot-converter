@@ -414,7 +414,23 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       if (targetConst !== undefined && targetConst.initializerKind === "AsExpression") dataObjectConsts.add(c.name);
     }
   }
-  const extras = { importedSymbols, interfaceMembers, genericCarriers, unionCaseTypes: unionCaseTypeObjects, frameTypes: frameTypeObjects, unionCaseOwners, ...(target.memberSemantics === "internal" ? { numericNarrowing: true, moduleConstKinds } : {}), unionMemberNullable, dataObjectConsts };
+  // round-11 M-A — the array-of-objects element frames enter the identity
+  // registry exactly like the return-position frames: the checker resolves
+  // the lambda/scan element accesses to the SAME type object the array
+  // declaration carries (probe-verified identity oracle doctrine — textual
+  // or structural matching drifts, identity never does). The parallel name
+  // map carries the emitted frame class name for construction positions.
+  const frameTypeNames = new Map<object, string>();
+  for (const c of analysis.moduleConsts) {
+    if (c.initializerKind !== "ArrayLiteralExpression" || c.arrayLiteralStrings !== undefined) continue;
+    const arrType = c.declNode?.getType();
+    const elType = arrType && arrType.isArray() ? arrType.getArrayElementType() : undefined;
+    if (elType !== undefined && elType.getText().trimStart().startsWith("{")) {
+      frameTypeObjects.push(elType.compilerType as object);
+      frameTypeNames.set(elType.compilerType as object, `${constName(c.name)}Entry`);
+    }
+  }
+  const extras = { importedSymbols, interfaceMembers, genericCarriers, unionCaseTypes: unionCaseTypeObjects, frameTypes: frameTypeObjects, unionCaseOwners, ...(target.memberSemantics === "internal" ? { numericNarrowing: true, moduleConstKinds } : {}), unionMemberNullable, dataObjectConsts, frameTypeNames };
   const ledger = loadLedger(converterRoot);
   const auxTypes: string[] = [];
   const internalMethods: string[] = [];
@@ -961,6 +977,8 @@ ${bodyText}    }
       coverageSymbols.push({ name: c.name, status: "converted", detail: "identifier alias of a data-object const — forwarding static class" });
     } else if (c.initializerKind === "ArrayLiteralExpression") {
       coverageSymbols.push({ name: c.name, status: "converted", detail: "deterministic array of uniform object literals — element frame + typed list emission" });
+    } else if (c.initializerKind === "ObjectLiteralExpression" && /^Record<[^,]+,\s*number>$/.test(c.declNode?.getTypeNode()?.getText() ?? "")) {
+      coverageSymbols.push({ name: c.name, status: "converted", detail: "deterministic integer record — typed int-dictionary emission" });
     } else if (!c.isRegex) {
       coverageSymbols.push({ name: c.name, status: "unresolved", detail: `const initializer kind '${c.initializerKind}' outside the deterministic-data table` });
     }

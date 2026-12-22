@@ -11,7 +11,7 @@
 import type { Expression, Node, Statement, VariableDeclaration } from "ts-morph";
 import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr, CsStmt } from "./csharp-emit.js";
-import { convertExpr, convertCondition, ConversionUnsupported, pushScope, popScope, resolveIdent, recordNumKind, mirrorNumKind, type ConversionContext } from "./convert-expr.js";
+import { convertExpr, convertCondition, ConversionUnsupported, pushScope, popScope, resolveIdent, recordNumKind, mirrorNumKind, registerParamNumKinds, narrowIntArg, type ConversionContext } from "./convert-expr.js";
 import { csIdent, mapType, resolveStructuralText, isStringUnionAlias, frameShapeCarrier, normalizeTypeText } from "./transpile.js";
 export { normalizeTypeText } from "./transpile.js";
 
@@ -233,6 +233,18 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
         const indexed: CsExpr = { kind: "index", obj: { kind: "ident", name: tmpName }, index: { kind: "raw", text: String(idx) } };
         out.push({ kind: "decl", typeName: "var", name: emittedName, init: indexed });
         recordNumKind(ctx, emittedName, indexed);
+        // round-11 M-D — numeric destructuring extractions: the checker element
+        // type `number` over a parse/mapping pipeline materializes double in the
+        // mirror (double.Parse emission); the lattice records the mirror truth
+        // so call-boundary narrowing fires downstream. Bounded: element text
+        // exactly number, numericNarrowing modules only.
+        if (ctx.numericNarrowing && ctx.scopes[ctx.scopes.length - 1]!.numKinds.get(emittedName) === undefined) {
+          const srcInit = decl.getInitializerOrThrow();
+          const initTypeText = srcInit.getType().getText();
+          const elemM = /^(?:ReadonlyArray<(.+)>|(.+)\[\])$/.exec(initTypeText);
+          const elemText = elemM ? (elemM[1] ?? elemM[2] ?? "").trim() : "";
+          if (elemText === "number") ctx.scopes[ctx.scopes.length - 1]!.numKinds.set(emittedName, "double");
+        }
       });
       continue;
     }
@@ -261,10 +273,19 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
         const propNode = binding.getPropertyNameNode();
         const propName = propNode ? propNode.getText() : localName;
         const emittedName = csIdent(resolveIdent(ctx, localName));
+        const memberInit: import("./csharp-emit.js").CsExpr = { kind: "member", obj: csInit, name: propName };
         out.push({
           kind: "decl", typeName: "var", name: emittedName,
-          init: { kind: "member", obj: csInit, name: propName },
+          init: memberInit,
         });
+        recordNumKind(ctx, emittedName, memberInit);
+        // round-11 M-D — numeric member extractions in integer-domain modules:
+        // carrier fields annotated `number` mirror int by the internal type
+        // table, so the destructured local IS int — the checker type is the
+        // author's annotation, never a guess.
+        if (ctx.numericNarrowing && binding.getType().getText() === "number") {
+          ctx.scopes[ctx.scopes.length - 1]!.numKinds.set(emittedName, "int");
+        }
       }
       continue;
     }
@@ -313,6 +334,7 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
         const returnType = typeNodeToCs(rtn.getText(), new Set(tpNames));
         const paramNames = arrowInit.getParameters().map((pp) => pp.getName());
         pushScope(ctx, paramNames);
+        registerParamNumKinds(ctx, arrowInit.getParameters());
         // unconstrained-generic absence — `return undefined` mirrors to
         // `default` inside the local function body (CS0403: null never
         // converts to a bare type parameter). Restored on every exit path:
@@ -400,6 +422,12 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
     // emitted name: downstream boundary narrowing resolves identifier usages
     // through this chain (alpha-rename-safe by construction).
     recordNumKind(ctx, emittedName, csInit);
+    // round-11 M-D — typed dictionaries carry their value kind in the lattice:
+    // the declared annotation is the author's type, so extractions through
+    // MapGetOrNull answer the mirror truth downstream.
+    if (effType === "global::System.Collections.Generic.Dictionary<string, int>") {
+      ctx.scopes[ctx.scopes.length - 1]!.dictKinds.set(emittedName, "int");
+    }
     out.push({ kind: "decl", typeName: effType, name: emittedName, init: csInit });
   }
   return out;
@@ -537,7 +565,7 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
             value: {
               kind: "call",
               target: { kind: "member", obj: { kind: "ident", name: "global::PrimeBrick.Core.JsDate" }, name: helper },
-              args: [{ kind: "ident", name: varName }, convertExpr(ce.getArguments()[0] as Expression, ctx)],
+              args: [{ kind: "ident", name: varName }, narrowIntArg(convertExpr(ce.getArguments()[0] as Expression, ctx), ctx)],
             },
           } as CsExpr)];
         }

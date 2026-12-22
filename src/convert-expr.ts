@@ -105,6 +105,7 @@ export interface ConversionContext {
    * drift (compact vs expanded), identity never does.
    */
   readonly frameTypes?: readonly object[];
+  readonly frameTypeNames?: ReadonlyMap<object, string>;
   /** union-case constituent type object → owning alias name — the carrier
    *  name resolution for spread-into-carrier construction (round-5 M2). */
   readonly unionCaseOwners?: ReadonlyMap<object, string>;
@@ -201,6 +202,16 @@ export function mirrorNumKind(e: CsExpr, ctx: ConversionContext): NumKind | unde
           if (t.name === "WithUtcDay" || t.name === "WithUtcMonth" || t.name === "WithUtcYear") return undefined; // DateTimeOffset, not numeric
           return "long";
         }
+        // round-11 M-D — typed-dictionary extraction: MapGetOrNull over a
+        // receiver whose declared mirror type is Dictionary<string, int>
+        // yields int? — the kind is the declaration's own annotation,
+        // recorded at decl conversion; never a guess about the contents.
+        if (t.name === "MapGetOrNull" && t.obj.kind === "ident") {
+          for (let i = ctx.scopes.length - 1; i >= 0; i--) {
+            const dk = ctx.scopes[i]!.dictKinds.get(t.obj.name);
+            if (dk !== undefined) return dk;
+          }
+        }
       }
       return undefined;
     }
@@ -210,8 +221,17 @@ export function mirrorNumKind(e: CsExpr, ctx: ConversionContext): NumKind | unde
       // numeric-kind one). Anything deeper needs receiver types the tree
       // does not carry — undefined, conservative.
       if (e.name === "Value") return mirrorNumKind(e.obj, ctx);
+      // converter-known BCL int members (round-11 M-D) — PascalCase, so the
+      // wire-named frame members (D-CS5 lowercase) can never collide. Day/
+      // Year/Month et al. on DateTimeOffset and Count/Length on every BCL
+      // collection are int by the platform contract — self-knowledge of the
+      // mirror surface, never a guess about the reference.
+      if (["Day", "Year", "Month", "Hour", "Minute", "Second", "Millisecond", "Count", "Length"].includes(e.name)) return "int";
       return undefined;
     }
+    case "nullforgive":
+      // the suppression never changes the numeric type — the operand carries
+      return mirrorNumKind(e.operand, ctx);
     default:
       return undefined;
   }
@@ -255,6 +275,7 @@ export function narrowNumericEntries(carrierName: string, entries: readonly (rea
 }
 
 export interface ScopeFrame {
+  readonly dictKinds: Map<string, NumKind>;
   readonly declared: ReadonlySet<string>;
   readonly renames: Map<string, string>;
   /** mirror numeric kinds of the frame's locals, keyed by emitted name —
@@ -276,7 +297,7 @@ export function pushScope(ctx: ConversionContext, declaredNames: readonly string
       renames.set(name, `${name}__${next}`);
     }
   }
-  ctx.scopes.push({ declared: frameDeclared, renames, numKinds: new Map() });
+  ctx.scopes.push({ declared: frameDeclared, renames, numKinds: new Map(), dictKinds: new Map() });
 }
 
 export function popScope(ctx: ConversionContext): void {
@@ -1736,7 +1757,9 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // magnitude; long arithmetic is exact and faster than the float64
       // emulation). Rollover semantics live inside the support primitive.
       if (methodName === "UTC" && recvNode.getText() === "Date") {
-        return call(member(ident("global::PrimeBrick.Core.JsDate"), "UtcMs"), args.map((a) => convertExpr(a, ctx)));
+        // UtcMs params are converter-known int (the support contract) — the
+        // civil components narrow at the boundary exactly like internal calls.
+        return call(member(ident("global::PrimeBrick.Core.JsDate"), "UtcMs"), args.map((a) => narrowIntArg(convertExpr(a, ctx), ctx)));
       }
 
       // Object.getPrototypeOf — the constructor-chain walk. Constructor
@@ -2521,6 +2544,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // pattern — convert-stmt imports this module symmetrically; both use the
     // partner's exports strictly inside function bodies, never at init).
     pushScope(ctx, params);
+    registerParamNumKinds(ctx, arrow.getParameters());
     const stmts = convertStatements((arrowBody as import("ts-morph").Block).getStatements(), ctx);
     popScope(ctx);
     return { kind: "lambda", parameters: params.map((p) => csIdent(p)), bodyStmts: stmts };
@@ -2785,6 +2809,38 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
       if (plainOk) return { kind: "objinit", typeName: frameName, entries: narrowNumericEntries(frameName, entries, ctx) } as CsExpr;
     }
   }
+  // frame construction (round-11 M-B) — an object literal whose CONTEXTUAL
+  // type object identity-hits a registered element frame constructs the
+  // frame memberwise (`new LabelShapesEntry { re = … }`), never a tree
+  // node: the checker contextual type is the exact oracle (assignment
+  // positions carry it — the YY-disambiguation reconstruction measured).
+  // Bounded strict: every literal member a plain property assignment
+  // naming a frame field — anything richer falls through to the general
+  // path rather than lie.
+  if (ctx.frameTypeNames !== undefined && ctx.frameTypeNames.size > 0) {
+      const contextual = ol.getContextualType();
+      if (contextual !== undefined) {
+        const parts = contextual.isUnion()
+          ? contextual.getUnionTypes().filter((u) => !u.isUndefined() && !u.isNull())
+          : [contextual];
+        const frameHit = parts.length === 1 ? ctx.frameTypeNames.get(parts[0]!.compilerType as object) : undefined;
+        if (frameHit !== undefined) {
+          const frameProps = ol.getProperties();
+          const entries: (readonly [string, CsExpr])[] = [];
+          let constructible = frameProps.length > 0;
+          for (const prop of frameProps) {
+            if (prop.getKind() !== SyntaxKind.PropertyAssignment) { constructible = false; break; }
+            const pa2 = prop as import("ts-morph").PropertyAssignment;
+            if (pa2.getNameNode().getKind() === SyntaxKind.ComputedPropertyName) { constructible = false; break; }
+            entries.push([pa2.getName(), convertExpr(pa2.getInitializerOrThrow(), ctx)] as const);
+          }
+          if (constructible) {
+            return { kind: "objinit", typeName: frameHit, entries };
+          }
+        }
+      }
+    }
+
   if (hasSpread) {
     // structural unification first — the literal type decides, never the
     // syntax: when the checker unifies the literal with a curated frame the
@@ -3265,6 +3321,33 @@ function normalizeTypeShape(text: string): string {
  * behavioral mirror is the projection construction — the callee reads only
  * those fields either way. Bounded: identifier-position arguments only,
  * never object literals (their construction is already contextual). */
+// round-11 M-D — call-boundary numeric narrowing. Module-owned params
+// annotated `number` mirror to int by the internal type table (typeNodeToCs);
+// a double-lattice argument narrows with the explicit conversion — the same
+// honesty contract as the assignment-boundary narrowing (round-6): the module
+// is ratified integer-domain, so the truncation is identity on every value
+// that can actually flow. lib-dominated declarations (Math.min et al.) are
+// excluded by source-file kind — their mirror keeps the double contract.
+export function narrowIntArg(cs: CsExpr, ctx: ConversionContext): CsExpr {
+  if (!ctx.numericNarrowing) return cs;
+  if (mirrorNumKind(cs, ctx) !== "double") return cs;
+  return { kind: "cast", typeName: "int", expr: cs } as CsExpr;
+}
+
+/** round-11 M-D — record the mirror numeric kinds of annotated parameters:
+ *  a param annotated exactly `number` IS int in the mirror (the internal
+ *  type table), so downstream lattice lookups on the identifier answer int
+ *  — never a guess, the annotation is the author's declaration. */
+export function registerParamNumKinds(ctx: ConversionContext, params: readonly import("ts-morph").ParameterDeclaration[]): void {
+  if (!ctx.numericNarrowing) return;
+  const scope = ctx.scopes[ctx.scopes.length - 1];
+  if (scope === undefined) return;
+  for (const prm of params) {
+    const tn = prm.getTypeNode();
+    if (tn !== undefined && tn.getText() === "number") scope.numKinds.set(csIdent(prm.getName()), "int");
+  }
+}
+
 function projectStructurally(
   ce: import("ts-morph").CallExpression,
   args: readonly Expression[],
@@ -3285,6 +3368,10 @@ function projectStructurally(
     if (pdecl === undefined) return cs;
     const ptype = (pdecl as import("ts-morph").ParameterDeclaration).getType?.() ?? (pdecl as Node).getType();
     const ptText = normalizeTypeShape(ptype.getText());
+    if (ptText === "number" && ctx.numericNarrowing && !pdecl.getSourceFile().isDeclarationFile()) {
+      const narrowed = narrowIntArg(cs, ctx);
+      if (narrowed !== cs) return narrowed;
+    }
     if (!ptText.startsWith("{")) return cs;
     let carrier: string;
     try {
