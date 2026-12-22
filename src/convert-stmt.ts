@@ -11,7 +11,7 @@
 import type { Expression, Node, Statement, VariableDeclaration } from "ts-morph";
 import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr, CsStmt } from "./csharp-emit.js";
-import { convertExpr, convertCondition, ConversionUnsupported, pushScope, popScope, resolveIdent, recordNumKind, type ConversionContext } from "./convert-expr.js";
+import { convertExpr, convertCondition, ConversionUnsupported, pushScope, popScope, resolveIdent, recordNumKind, mirrorNumKind, type ConversionContext } from "./convert-expr.js";
 import { csIdent, mapType, resolveStructuralText, isStringUnionAlias, frameShapeCarrier, normalizeTypeText } from "./transpile.js";
 export { normalizeTypeText } from "./transpile.js";
 
@@ -197,6 +197,45 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
     // bindings convert; defaults (undefined-triggered, type-directed
     // nullability) and rest elements (remainder-object construction is
     // type-directed spread machinery) stay loud rather than leak verbatim.
+    // array destructuring — `var [y, m] = list`: no C# mirror syntax; the
+    // exact behavioral mirror is element extraction by ordinal position.
+    // The initializer evaluates ONCE into a temp (evaluating per-binding
+    // would duplicate side effects — a semantic lie), then one decl per
+    // binding. Bounded strict: plain identifier elements only — holes,
+    // defaults, rest elements and nested patterns stay loud, never verbatim.
+    if (nameNode.getKind() === SyntaxKind.ArrayBindingPattern) {
+      const init = decl.getInitializer();
+      if (!init) throw new ConversionUnsupported("array destructuring without initializer", "cannot extract elements from nothing");
+      const elements = (nameNode as import("ts-morph").ArrayBindingPattern).getElements();
+      for (const el of elements) {
+        if (el.getKind() !== SyntaxKind.BindingElement) {
+          throw new ConversionUnsupported("array destructuring hole", "positional skipping is control-flow data — loud, never verbatim");
+        }
+        const binding = el as import("ts-morph").BindingElement;
+        if (binding.getDotDotDotToken()) {
+          throw new ConversionUnsupported("array destructuring rest element", "the remainder-slice construction is type-directed machinery — loud, never verbatim");
+        }
+        if (binding.getInitializer()) {
+          throw new ConversionUnsupported("array destructuring default value", "undefined-triggered defaults are type-directed nullability machinery — loud, never verbatim");
+        }
+        if (binding.getNameNode().getKind() !== SyntaxKind.Identifier) {
+          throw new ConversionUnsupported("nested binding pattern", "nested destructuring is composition machinery — loud, never verbatim");
+        }
+      }
+      const csInit = convertExpr(init, ctx);
+      const tmpCount = (ctx.renameCounters.get("destructureTmp") ?? 0) + 1;
+      ctx.renameCounters.set("destructureTmp", tmpCount);
+      const tmpName = "destructureSrc" + String(tmpCount);
+      out.push({ kind: "decl", typeName: "var", name: tmpName, init: csInit });
+      elements.forEach((el, idx) => {
+        const binding = el as import("ts-morph").BindingElement;
+        const emittedName = csIdent(resolveIdent(ctx, binding.getName()));
+        const indexed: CsExpr = { kind: "index", obj: { kind: "ident", name: tmpName }, index: { kind: "raw", text: String(idx) } };
+        out.push({ kind: "decl", typeName: "var", name: emittedName, init: indexed });
+        recordNumKind(ctx, emittedName, indexed);
+      });
+      continue;
+    }
     if (nameNode.getKind() === SyntaxKind.ObjectBindingPattern) {
       const init = decl.getInitializer();
       if (!init) throw new ConversionUnsupported("object destructuring without initializer", "cannot extract members from nothing");
@@ -312,8 +351,10 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
     // on the catalog TIME_KEYS local). Bounded strict: homogeneous string-
     // literal values, plain keys, no spread/computed — anything richer
     // stays on the general path rather than lie.
-    if (typeName === "global::System.Collections.Generic.Dictionary<string, string>"
+    if ((typeName === "global::System.Collections.Generic.Dictionary<string, string>"
+      || typeName === "global::System.Collections.Generic.Dictionary<string, int>")
       && init.getKind() === SyntaxKind.ObjectLiteralExpression) {
+      const intValued = typeName.endsWith(", int>");
       const entries: (readonly [string, CsExpr])[] = [];
       let homogeneous = true;
       for (const prop of (init as import("ts-morph").ObjectLiteralExpression).getProperties()) {
@@ -321,10 +362,19 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
         const pa = prop as import("ts-morph").PropertyAssignment;
         if (pa.getNameNode().getKind() === SyntaxKind.ComputedPropertyName) { homogeneous = false; break; }
         const valNode = pa.getInitializerOrThrow();
-        if (valNode.getKind() !== SyntaxKind.StringLiteral) { homogeneous = false; break; }
-        entries.push([pa.getName(), convertExpr(valNode, ctx)] as const);
+        if (!intValued && valNode.getKind() !== SyntaxKind.StringLiteral) { homogeneous = false; break; }
+        const convertedVal = convertExpr(valNode, ctx);
+        // int-valued dictionaries (round-10) — the lattice decides per value:
+        // integer-domain mirror kinds only (numeric int literals, int-typed
+        // carrier extractions, int arithmetic). A double-domain value never
+        // enters an int dictionary silently — bounded strict, never a lie.
+        if (intValued) {
+          const vk = mirrorNumKind(convertedVal, ctx);
+          if (vk !== "int") { homogeneous = false; break; }
+        }
+        entries.push([pa.getName(), convertedVal] as const);
       }
-      if (homogeneous) csInit = { kind: "dictinit", entries, valueType: "string" };
+      if (homogeneous) csInit = { kind: "dictinit", entries, valueType: intValued ? "int" : "string" };
     }
     // alpha-renamed when the declaration space demanded it — decl and usage
     // resolve through the same chain, so they can never diverge.
@@ -407,10 +457,22 @@ export function arrowTypeTextToCsDelegate(typeText: string): string | null {
  *  empty clauses fall through legally in BOTH languages; non-empty ones
  *  must end in a terminal statement. Anything else is TS fallthrough
  *  semantics — loud, never re-plumbed silently. */
+function isTerminalStmt(stmt: CsStmt): boolean {
+  if (stmt.kind === "return" || stmt.kind === "throw" || stmt.kind === "break" || stmt.kind === "continue") return true;
+  // terminal-in-block recursion (round-10) — the reference's uniform case
+  // shape is `case "x": { …; break; }`: the clause's last top-level statement
+  // is the BLOCK, and the shallow check false-flagged it as fallthrough.
+  // Control reaching the end of a trailing block reaches the end of the
+  // clause — the recursion is semantic identity, never a relaxation: a
+  // block whose own tail is not terminal still throws, and statements after
+  // the block were never the last element either way.
+  if (stmt.kind === "block" && stmt.body.length > 0) return isTerminalStmt(stmt.body[stmt.body.length - 1]!);
+  return false;
+}
+
 function assertTerminalSwitchBody(body: readonly CsStmt[], label: string): void {
   if (body.length === 0) return; // empty clause — legal shared fallthrough
-  const last = body[body.length - 1]!;
-  if (last.kind === "return" || last.kind === "throw" || last.kind === "break" || last.kind === "continue") return;
+  if (isTerminalStmt(body[body.length - 1]!)) return;
   throw new ConversionUnsupported(
     `switch ${label}-clause without terminal statement`,
     "TS case fallthrough is control-flow semantics with no C# mirror — the bounded conversion covers terminal clauses only, never re-plumbed flow",

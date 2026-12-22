@@ -223,8 +223,30 @@ export function convertFunctionBody(
   const body = fn.getBodyOrThrow() as import("ts-morph").Block;
   const { pushScope, popScope } = requireScopes();
   pushScope(ctx, fn.getParameters().map((p) => p.getName()));
-  const converted = convertStatements(body.getStatements(), ctx);
+  const converted = [...convertStatements(body.getStatements(), ctx)];
   popScope(ctx);
+  // union-exhaustive falloff assertion (round-10) — a non-void function whose
+  // terminal statement is a default-less switch falls off the end in C#
+  // (string switches carry no exhaustiveness proof), while the reference
+  // compiling IS the compile-time proof the falloff path is impossible
+  // (TS2366 rejects a non-void function that can complete without returning).
+  // The mirror asserts what the checker proved — same doctrine family as the
+  // null-forgiving extraction, never a fabricated value. Bounded: default-
+  // carrying switches are a different flow shape (end-of-switch genuinely
+  // reachable analysis), and void functions need nothing — both untouched.
+  const retText = fn.getReturnTypeNode()?.getText() ?? "";
+  const isVoidish = retText === "" || retText === "void" || retText.includes("undefined") || retText.includes("Promise<void>");
+  const last = converted[converted.length - 1];
+  if (!isVoidish && last?.kind === "switch" && !last.cases.some((c) => c.test === null)) {
+    converted.push({
+      kind: "throw",
+      expr: {
+        kind: "new",
+        typeName: "global::System.InvalidOperationException",
+        args: [{ kind: "str", value: "unreachable — the switch coverage is compile-time exhaustive in the reference (TS2366); control can never fall out" }],
+      },
+    });
+  }
   return converted;
 }
 

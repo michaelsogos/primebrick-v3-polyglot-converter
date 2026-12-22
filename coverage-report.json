@@ -125,13 +125,11 @@
         },
         {
           "name": "reviveExpireAt",
-          "status": "unresolved",
-          "detail": "unsupported construct: switch case-clause without terminal statement — TS case fallthrough is control-flow semantics with no C# mirror — the bounded conversion covers terminal clauses only, never re-plumbed flow — no fragment ledger entry for structural hash 0338117a918fa1ed"
+          "status": "converted"
         },
         {
           "name": "derivePeriodLabel",
-          "status": "unresolved",
-          "detail": "unsupported construct: switch case-clause without terminal statement — TS case fallthrough is control-flow semantics with no C# mirror — the bounded conversion covers terminal clauses only, never re-plumbed flow — no fragment ledger entry for structural hash d6cd412147c0b305"
+          "status": "converted"
         },
         {
           "name": "renderSequenceValue",

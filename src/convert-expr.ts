@@ -1592,6 +1592,15 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // positive operand (the measured domain — week-number arithmetic, the
     // dividend is provably non-negative). Negative non-exact divisions are
     // the divergence edge — loud in review, never silent.
+    // Math.min/max — the BCL mirror is exact and total: same IEEE double
+    // semantics over the same operands, static invocation (the mirror never
+    // emits usings — the established pattern).
+    if (exprText === "Math.min" || exprText === "Math.max") {
+      const csName = exprText === "Math.min" ? "Min" : "Max";
+      if (args.length !== 2) throw new ConversionUnsupported(`${exprText}() arity ${args.length}`, "the bounded mirror covers the two-operand shape");
+      return call(member(ident("global::System.Math"), csName), args.map((a) => convertExpr(a, ctx)));
+    }
+
     if (exprText === "Math.floor") {
       const arg = args[0];
       if (!arg) throw new ConversionUnsupported("Math.floor() empty", "arity violation in reference");
@@ -1897,7 +1906,17 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       }
       if (methodName === "map" && isArrayTyped(recvNode)) {
         const recv = convertExpr(scanRecvNode, ctx);
-        const mapped = call(member(ident("global::System.Linq.Enumerable"), "Select"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
+        // Number-as-reference — `.map(Number)` passes the parse function
+        // itself, never a callback. The mirror is the explicit invariant-
+        // parse lambda — a verbatim `Number` leak is not a function value
+        // in the mirror world (measured on the period-label split positions).
+        const mappedArgs = args.map((a) => {
+          if (a.getKind() === SyntaxKind.Identifier && (a as import("ts-morph").Identifier).getText() === "Number") {
+            return { kind: "raw", text: "s => global::System.Double.Parse(s, global::System.Globalization.CultureInfo.InvariantCulture)" } as CsExpr;
+          }
+          return convertExpr(a, ctx);
+        });
+        const mapped = call(member(ident("global::System.Linq.Enumerable"), "Select"), [recv, ...mappedArgs]);
         return call(member(ident("global::System.Linq.Enumerable"), "ToList"), [mapped]);
       }
       if (methodName === "indexOf" && isArrayTyped(recvNode)) {
