@@ -47,10 +47,13 @@ export interface ConversionExtras {
   /** round-6 numeric narrowing — see ConversionContext docs. */
   readonly numericNarrowing?: boolean;
   readonly moduleConstKinds?: ReadonlyMap<string, import("./convert-expr.js").NumKind>;
+  /** round-7 — union-carrier member nullability facts, keyed owner.member —
+   *  the SAME merge the carrier emission consumes, never a second table. */
+  readonly unionMemberNullable?: ReadonlyMap<string, boolean>;
 }
 
 export function buildCtx(allInternal: ReadonlySet<string>, moduleConsts: ReadonlySet<string>, closureMethods: ReadonlySet<string>, interfaceNames: ReadonlySet<string> = new Set(), extras: ConversionExtras = {}): ConversionContext {
-  return { internalFunctions: allInternal, moduleConsts, closureMethods, interfaceNames, scopes: [], renameCounters: new Map(), ...(extras.importedSymbols ? { importedSymbols: extras.importedSymbols } : {}), ...(extras.interfaceMembers ? { interfaceMembers: extras.interfaceMembers } : {}), ...(extras.genericCarriers ? { genericCarriers: extras.genericCarriers } : {}), ...(extras.unionCaseTypes ? { unionCaseTypes: extras.unionCaseTypes } : {}), ...(extras.frameTypes ? { frameTypes: extras.frameTypes } : {}), ...(extras.unionCaseOwners ? { unionCaseOwners: extras.unionCaseOwners } : {}), ...(extras.numericNarrowing ? { numericNarrowing: extras.numericNarrowing } : {}), ...(extras.moduleConstKinds ? { moduleConstKinds: extras.moduleConstKinds } : {}) };
+  return { internalFunctions: allInternal, moduleConsts, closureMethods, interfaceNames, scopes: [], renameCounters: new Map(), ...(extras.importedSymbols ? { importedSymbols: extras.importedSymbols } : {}), ...(extras.interfaceMembers ? { interfaceMembers: extras.interfaceMembers } : {}), ...(extras.genericCarriers ? { genericCarriers: extras.genericCarriers } : {}), ...(extras.unionCaseTypes ? { unionCaseTypes: extras.unionCaseTypes } : {}), ...(extras.frameTypes ? { frameTypes: extras.frameTypes } : {}), ...(extras.unionCaseOwners ? { unionCaseOwners: extras.unionCaseOwners } : {}), ...(extras.numericNarrowing ? { numericNarrowing: extras.numericNarrowing } : {}), ...(extras.moduleConstKinds ? { moduleConstKinds: extras.moduleConstKinds } : {}), ...(extras.unionMemberNullable ? { unionMemberNullable: extras.unionMemberNullable } : {}) };
 }
 
 // ── T2-closures restructuring ───────────────────────────────────────────────
@@ -225,8 +228,18 @@ export function convertFunctionBody(
 }
 
 /** internal function signature emission — the narrowing type table applies. */
+/** parameter type + question-token nullability — the optional marker lives on
+ *  the parameter declaration, never on the type node (round-7 measured root
+ *  cause): an optional parameter IS nullable in the mirror exactly like the
+ *  reference — callers may pass undefined and the body reads null-safely. */
+function paramTypeCs(p: import("ts-morph").ParameterDeclaration): string {
+  const cs = annotationToCs(p.getTypeNode());
+  if (p.hasQuestionToken() && !cs.endsWith("?")) return `${cs}?`;
+  return cs;
+}
+
 export function internalSignature(fn: FunctionDeclaration): string {
-  const parms = fn.getParameters().map((p) => `${annotationToCs(p.getTypeNode())} ${csIdent(p.getName())}`).join(", ");
+  const parms = fn.getParameters().map((p) => `${paramTypeCs(p)} ${csIdent(p.getName())}`).join(", ");
   const retNode = fn.getReturnTypeNode();
   const ret = retNode === undefined ? "void" : annotationToCs(retNode);
   const asyncModifier = fn.isAsync() ? "async " : "";
@@ -288,7 +301,8 @@ export function arrowConstSignature(name: string, arrow: import("ts-morph").Arro
     if (!ann) {
       throw new ConversionUnsupported(`arrow const '${name}' param '${p.getName()}' unannotated`, "parameter inference over arrow-const methods is outside the bounded shape");
     }
-    return `${annotationToCs(ann)} ${csIdent(p.getName())}`;
+    const cs = annotationToCs(ann);
+    return `${p.hasQuestionToken() && !cs.endsWith("?") ? `${cs}?` : cs} ${csIdent(p.getName())}`;
   }).join(", ");
   const retText = arrow.getReturnType().getText();
   let ret: string;

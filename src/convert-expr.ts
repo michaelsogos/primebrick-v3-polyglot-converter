@@ -118,6 +118,11 @@ export interface ConversionContext {
   /** module-const numeric mirror kinds, keyed by EMISSION name (PascalCase) —
    *  the kind chain across const-referencing initializers (`let x = CONST`). */
   readonly moduleConstKinds?: ReadonlyMap<string, NumKind>;
+  /** round-7 — union-carrier member nullability facts, keyed owner.member.
+   *  The presence-extraction consults this registry so the null-forgiving
+   *  lands ONLY on members nullable in the flattened carrier — never on
+   *  common-case members like kind (the anti-blanket precision probe). */
+  readonly unionMemberNullable?: ReadonlyMap<string, boolean>;
 }
 
 /** the mirror-side numeric kind lattice — int ⊂ long ⊂ double. */
@@ -289,6 +294,12 @@ const call = (target: CsExpr, args: readonly CsExpr[]): CsExpr => ({ kind: "call
 const raw = (text: string): CsExpr => ({ kind: "raw", text });
 const str = (value: string): CsExpr => ({ kind: "str", value });
 const bin = (op: string, left: CsExpr, right: CsExpr): CsExpr => ({ kind: "bin", op, left, right });
+
+/** null-forgiving construction is idempotent — wrapping an already-forgiven
+ *  expression again emits `!!` which is invalid C# (CS8715 measured at the
+ *  keyed-access cast positions, where the member-access extraction and the
+ *  cast-position forgiveness legitimately compose). */
+const forgiveOnce = (e: CsExpr): CsExpr => (e.kind === "nullforgive" ? e : ({ kind: "nullforgive", operand: e } as CsExpr));
 
 function pascal(name: string): string {
   return name[0]!.toUpperCase() + name.slice(1);
@@ -1145,7 +1156,30 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           const mt = memberSym?.getTypeAtLocation(objNode).getText() ?? "";
           const base = mt.replace(/ \| undefined/g, "").replace(/^import\("[^"]*"\)\./, "").trim();
           if (base === "number" || base === "boolean" || base === "Date" || base === "bigint") {
-            return { kind: "member", obj: access, name: "Value" } as CsExpr;
+            // round-7 — the null-forgiving precedes .Value: bare .Value warns
+            // CS8629 under strict nullability (warnings-as-errors gate), while
+            // x!.Value compiles clean AND preserves the throw-on-impossible
+            // semantics exactly (probe-verified in the pinned container).
+            const forgiven: CsExpr = { kind: "nullforgive", operand: access };
+            return { kind: "member", obj: forgiven, name: "Value" } as CsExpr;
+          }
+          // round-7 M2 — reference-member presence extraction. Case-specific
+          // reference members are nullable in the flattened carrier, but the
+          // reference reads them inside the discriminator guard where presence
+          // is constructor-enforced (TS static typing rejects the incomplete
+          // construction AND the un-narrowed access — every surviving access
+          // IS a presence-proven position). The null-forgiving IS the mirror:
+          // it fabricates no value — the impossible absence propagates as the
+          // null it is, exactly like the reference's undefined. Registry-
+          // directed precision: the nullability fact comes from the SAME
+          // merge the carrier emission consumes — common-case members (kind)
+          // never carry the forgiveness, the anti-blanket guarantee.
+          const flowType = objNode.getType();
+          const ownerObj = flowType.isUnion()
+            ? undefined
+            : ctx.unionCaseOwners?.get(flowType.compilerType as object);
+          if (ownerObj !== undefined && ctx.unionMemberNullable?.get(`${ownerObj}.${propName}`) === true) {
+            return forgiveOnce(access);
           }
         }
         return access;
@@ -1177,6 +1211,14 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       return getCall;
     }
 
+    // general fallback — the question-dot is load-bearing semantics, never
+    // decoration: `a?.b` is null-conditional in every conversion path, the
+    // fallback included (measured at the find-idiom chain `.find(p)?.value`
+    // where the FirstOrDefault result is null exactly when the reference's
+    // is undefined — condmember is the exact mirror).
+    if (pa.hasQuestionDotToken()) {
+      return { kind: "condmember", obj: convertExpr(objNode, ctx), name: propName } as CsExpr;
+    }
     return member(convertExpr(objNode, ctx), propName);
   }
 
@@ -1253,7 +1295,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           if (!isWriteTarget) {
             const idxTypeText = idxNode.getType().getText();
             const idxIsStringExact = idxTypeText === "string";
-            const keyExpr = idxIsStringExact ? idx : ({ kind: "cast", typeName: "string", expr: { kind: "nullforgive", operand: idx } } as CsExpr);
+            const keyExpr = idxIsStringExact ? idx : ({ kind: "cast", typeName: "string", expr: forgiveOnce(idx) } as CsExpr);
             const accessCall = call(member(recv, "MapGetOrNull"), [keyExpr]);
             // TS-static-nullability mirror — `columns[k]` types NON-nullable
             // in the reference (no noUncheckedIndexedAccess): TS's own static

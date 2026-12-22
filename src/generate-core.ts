@@ -14,7 +14,7 @@ import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton
 import { convertFunctionBody, restructureClosures, internalSignature, arrowConstSignature, convertArrowConstBody } from "./convert-module.js";
 import { convertInstanceClass } from "./convert-class.js";
 import { ConversionUnsupported, type NumKind } from "./convert-expr.js";
-import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertUnionFlattenedCarrier, convertStringEnum, convertPortInterface, mapDalMemberType, mapPublicMemberType, isReferenceMapped, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
+import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertUnionFlattenedCarrier, analyzeUnionMembers, convertStringEnum, convertPortInterface, mapDalMemberType, mapPublicMemberType, isReferenceMapped, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
   SPREAD_TYPE, FRAME_CARRIERS, MAP_ACCESS_TYPE, TYPE_ERROR_TYPE, LIST_CHAIN_TYPE, INTL_PART_TYPE, JS_DATE_TYPE, escapeCarrierDocXml } from "./support-emit.js";
 import { emitStatements } from "./csharp-emit.js";
 import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
@@ -134,6 +134,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   const frameTypeObjects: object[] = [];
   const unionCaseTypeObjects: object[] = [];
   const unionCaseOwners = new Map<object, string>();
+  const unionMemberNullable = new Map<string, boolean>();
   {
     const unionNames: string[] = [];
     for (const alias of analysis.typeAliases) {
@@ -162,6 +163,25 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       for (const constituent of aliasType.getUnionTypes()) {
         unionCaseTypeObjects.push(constituent.compilerType as object);
         unionCaseOwners.set(constituent.compilerType as object, alias.getName());
+      }
+      // round-7 — the nullability facts of the SAME merge the emission
+      // consumes: a member present in every case and never optional is
+      // non-nullable in the flattened carrier; anything else nullable.
+      // The extraction machinery consults exactly this registry, never a
+      // recomputation — never two tables.
+      // bounded to the flattened-carrier emission family: unions whose cases
+      // reference utility types (Pick et al. — the Queryable family) never
+      // flatten, so no carrier nullability facts can exist for them. The skip
+      // is consistent-by-construction: convertUnionFlattenedCarrier consumes
+      // the SAME analysis and would fail the same way at emission — anything
+      // that flattens registers, anything that does not is never consulted.
+      try {
+        const ua = analyzeUnionMembers(alias);
+        for (const [memberName, info] of ua.merged) {
+          unionMemberNullable.set(`${alias.getName()}.${memberName}`, info.question || info.inCases < ua.caseCount);
+        }
+      } catch {
+        // non-carrier family — no facts to register
       }
     }
 
@@ -378,7 +398,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       if (k !== undefined) moduleConstKinds.set(constName(c.name), k);
     }
   }
-  const extras = { importedSymbols, interfaceMembers, genericCarriers, unionCaseTypes: unionCaseTypeObjects, frameTypes: frameTypeObjects, unionCaseOwners, ...(target.memberSemantics === "internal" ? { numericNarrowing: true, moduleConstKinds } : {}) };
+  const extras = { importedSymbols, interfaceMembers, genericCarriers, unionCaseTypes: unionCaseTypeObjects, frameTypes: frameTypeObjects, unionCaseOwners, ...(target.memberSemantics === "internal" ? { numericNarrowing: true, moduleConstKinds } : {}), unionMemberNullable };
   const ledger = loadLedger(converterRoot);
   const auxTypes: string[] = [];
   const internalMethods: string[] = [];

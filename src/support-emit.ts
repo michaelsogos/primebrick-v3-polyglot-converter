@@ -495,9 +495,9 @@ export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): str
 export const MAP_ACCESS_TYPE = `/// <summary>Missing-key-tolerant dictionary access — the JS Map.get/undefined collapse mirror.</summary>
 public static class MapAccess
 {
-    /// <summary>Get the value or null/default when the key is absent — the exact Map.get mirror.</summary>
-    public static V? MapGetOrNull<K, V>(this global::System.Collections.Generic.Dictionary<K, V> map, K key) where K : notnull
-        => map.TryGetValue(key, out var v) ? v : default;
+    /// <summary>Get the value or null/default when the key is absent — the exact Map.get mirror. The receiver itself is null-tolerant: a null map mirrors the undefined receiver of the reference's ?. chains — absence propagates as absence, never a throw.</summary>
+    public static V? MapGetOrNull<K, V>(this global::System.Collections.Generic.Dictionary<K, V>? map, K key) where K : notnull
+        => map is not null && map.TryGetValue(key, out var v) ? v : default;
     /// <summary>Set and return the map — the exact JS Map.set chain mirror (set returns the map for chaining; the C# indexer assignment yields the value, never the receiver).</summary>
     public static global::System.Collections.Generic.Dictionary<K, V> MapSetChain<K, V>(this global::System.Collections.Generic.Dictionary<K, V> map, K key, V value) where K : notnull
     {
@@ -1543,18 +1543,24 @@ export function convertTypeAliasCarrier(
  * target is itself an object-literal alias (members inlined, generic args
  * stripped — GroupByOperand's FieldRef case). Anything else loud.
  */
-export function convertUnionFlattenedCarrier(
-  alias: import("ts-morph").TypeAliasDeclaration,
-  memberMapper: (typeText: string, optional: boolean) => string = mapPublicMemberType,
-): string {
+export interface UnionMemberMerge { types: Set<string>; inCases: number; question: boolean }
+export interface UnionAnalysis {
+  readonly merged: Map<string, UnionMemberMerge>;
+  readonly order: readonly string[];
+  readonly caseCount: number;
+}
+
+/** the union-case member merge — the single analysis feeding BOTH the carrier
+ *  emission AND the round-7 nullability registry (never two tables: the same
+ *  merge decides what the carrier carries and what the extraction asserts). */
+export function analyzeUnionMembers(alias: import("ts-morph").TypeAliasDeclaration): UnionAnalysis {
   const name = alias.getName();
   const typeNode = alias.getTypeNode();
   if (!typeNode || typeNode.getKind() !== SyntaxKind.UnionType) {
     throw new Error(`union carrier ${name} is not a union type`);
   }
   const cases = (typeNode as import("ts-morph").UnionTypeNode).getTypeNodes();
-  interface Merged { types: Set<string>; inCases: number; question: boolean }
-  const merged = new Map<string, Merged>();
+  const merged = new Map<string, UnionMemberMerge>();
   const order: string[] = [];
   let caseCount = 0;
   for (const c of cases) {
@@ -1611,6 +1617,15 @@ export function convertUnionFlattenedCarrier(
       }
     }
   }
+  return { merged, order, caseCount };
+}
+
+export function convertUnionFlattenedCarrier(
+  alias: import("ts-morph").TypeAliasDeclaration,
+  memberMapper: (typeText: string, optional: boolean) => string = mapPublicMemberType,
+): string {
+  const name = alias.getName();
+  const { merged, order, caseCount } = analyzeUnionMembers(alias);
   const lines: string[] = [];
   const jsdoc = alias.getJsDocs()[0]?.getDescription().trim();
   if (jsdoc) {
