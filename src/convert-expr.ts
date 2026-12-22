@@ -233,6 +233,7 @@ export function recordNumKind(ctx: ConversionContext, emittedName: string, init:
  * provenance / validation — the exhaustive evidence is ledgered).
  */
 export function narrowNumericEntries(carrierName: string, entries: readonly (readonly [string, CsExpr])[], ctx: ConversionContext): [string, CsExpr][] {
+
   if (!ctx.numericNarrowing) return entries.map(([k, v]) => [k, v] as [string, CsExpr]);
   let frame: { readonly members: readonly { readonly name: string; readonly typeText: string }[] } | undefined;
   for (const entry of registeredFrameShapes()) {
@@ -1396,6 +1397,43 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       return call(member(ident("global::System.Double"), "IsInteger"), [convertExpr(arg, ctx)]);
     }
 
+    // Number.isNaN(x.getTime()) — the invalid-date-check idiom: getTime of a
+    // VALID date is never NaN, so the check means exactly "is this date
+    // invalid". In the mirror world the invalid state is null (the
+    // ParseOrNull construction is the only producer — value types cannot
+    // represent it otherwise), so `x is null` is the exact semantic
+    // correspondence. Bounded: fires only when x is a local initialized by
+    // the nullable-parse construction; every other shape stays loud, never
+    // an open pattern.
+    if (exprText === "Number.isNaN") {
+      const arg = args[0];
+      if (!arg) throw new ConversionUnsupported("Number.isNaN() empty", "arity violation in reference");
+      const inner = arg as Expression;
+      if (inner.getKind() === SyntaxKind.CallExpression) {
+        const innerCall = inner as import("ts-morph").CallExpression;
+        const innerCallee = innerCall.getExpression();
+        if (innerCallee.getKind() === SyntaxKind.PropertyAccessExpression
+          && (innerCallee as import("ts-morph").PropertyAccessExpression).getName() === "getTime") {
+          const recv = (innerCallee as import("ts-morph").PropertyAccessExpression).getExpression();
+          if (recv.getKind() === SyntaxKind.Identifier) {
+            const decl = (recv as import("ts-morph").Identifier).getSymbol()?.getDeclarations()?.[0];
+            if (decl !== undefined && decl.getKind() === SyntaxKind.VariableDeclaration) {
+              const init = (decl as import("ts-morph").VariableDeclaration).getInitializer();
+              if (init !== undefined && init.getKind() === SyntaxKind.NewExpression) {
+                const neInit = init as import("ts-morph").NewExpression;
+                const neArgs = neInit.getArguments();
+                if (neInit.getType().getText() === "Date" && neArgs.length === 1
+                  && (neArgs[0] as Expression).getType().getText() === "string") {
+                  return { kind: "is", expr: convertExpr(recv, ctx), pattern: "null" } as CsExpr;
+                }
+              }
+            }
+          }
+        }
+      }
+      throw new ConversionUnsupported("Number.isNaN(operand)", "outside the invalid-date-check idiom — NaN semantics beyond date validity are a conversion decision");
+    }
+
     // parseInt(x, radix) — bounded to explicit-radix usage over hex-clean
     // input (the hash-nibble parse sites): Convert.ToInt32 is exact there.
     // JS lenient parsing (junk tolerance) has no .NET mirror — divergence
@@ -1738,6 +1776,15 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       }
       if (methodName === "test") {
         return call(member(convertExpr(recvNode, ctx), "IsMatch"), args.map((a) => convertExpr(a, ctx)));
+      }
+      // regex.exec(text) — null on no-match in JS; Regex.Match NEVER returns
+      // null (unsuccessful Match object instead) — the direct map would flow
+      // a truthy object through the reference's null checks, inverting every
+      // no-match path silently. The scan-gated Exec extension is the exact
+      // null-honest mirror; consumption (null checks, Groups[N] access)
+      // already converts unchanged.
+      if (methodName === "exec") {
+        return call(member(convertExpr(recvNode, ctx), "Exec"), args.map((a) => convertExpr(a, ctx)));
       }
       // Map/Set collection idioms — type-directed: the receiver's checker
       // type decides the mirror, never the bare method name (`.has` means
@@ -2315,8 +2362,18 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           // of its own (the RFC3339 validity dance needs the nullable shape).
           return call(member(ident("global::System.DateTimeOffset"), "FromUnixTimeMilliseconds"), [args[0]!]);
         }
+        if (argType === "string") {
+          // RFC3339 string construction — JS never throws: impossible input
+          // yields an invalid-date object whose epoch reads are NaN, and the
+          // reference's validators depend on the null-collapse downstream.
+          // DateTimeOffset cannot represent invalid dates and Parse THROWS
+          // (probe-verified) — the honest mirror is TryParse-or-null, the
+          // mirror type nullable because the invalid state is otherwise
+          // unrepresentable. Type-directed: string-typed arguments only.
+          return call(member(ident("global::PrimeBrick.Core.JsDate"), "ParseOrNull"), [args[0]!]);
+        }
       }
-      throw new ConversionUnsupported("new Date(args)", "string construction is a conversion decision — epoch-ms and zero-arg are in the table");
+      throw new ConversionUnsupported("new Date(args)", "construction shapes beyond epoch-ms/string are conversion decisions — zero-arg/epoch/string are in the table");
     }
     // bare Error — the reference's internal invariant violations (never
     // contract errors, never wire-visible). The honest mirror is the base
@@ -3025,14 +3082,14 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
       const carrierName = mapped !== null && !mapped.includes("?") && /^[A-Z]\w*$/.test(mapped) ? mapped
         : /^[A-Z]\w*$/.test(ctxText) ? ctxText : null;
       if (carrierName !== null && carrierName !== "Object" && carrierName !== "ExtJsonObject") {
-        return { kind: "objinit", typeName: filled(carrierName), entries };
+        return { kind: "objinit", typeName: filled(carrierName), entries: narrowNumericEntries(carrierName, entries, ctx) };
       }
       // generic applications on converted carriers — the head resolves, the
       // args evaporate (the checker text arrives import-qualified or
       // type-parameterized; either way the runtime shape is the carrier).
       const ghead = ctxText.match(/^([A-Z]\w*)</)?.[1];
       if (ghead && ctx.interfaceMembers?.has(ghead)) {
-        return { kind: "objinit", typeName: filled(ghead), entries };
+        return { kind: "objinit", typeName: filled(ghead), entries: narrowNumericEntries(ghead, entries, ctx) };
       }
     }
   }

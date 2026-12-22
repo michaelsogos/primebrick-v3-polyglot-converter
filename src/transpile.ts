@@ -420,6 +420,7 @@ export function mapType(typeText: string): string | null {
     case "string[]": return "global::System.Collections.Generic.List<string>";
     case "bigint": return "global::System.Numerics.BigInteger";
     case "Date": return "global::System.DateTimeOffset"; // the ratified instant mirror (type-mapping shell precedent — always UTC)
+    case "RegExp": return "global::System.Text.RegularExpressions.Regex"; // the compiled-pattern mirror — regex literals already materialize as Regex fields (round-4 machinery)
     case "Buffer": return "byte[]";
     case "Uint8Array": return "byte[]"; // Web Crypto byte buffer — same byte[] mirror as Buffer (R.26 node-purge era)
     case "Function": return "global::System.Type"; // class constructors as values — the EntityClass mirror (System.Type design, batch-6 ledgered)

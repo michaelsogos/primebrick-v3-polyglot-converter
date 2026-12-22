@@ -539,6 +539,10 @@ public static class JsDate
             + ms;
     }
 
+    /// <summary>new Date(string) mirror — parse an RFC3339 instant or yield null on impossible input. The JS constructor never throws: invalid input yields an invalid-date object whose every epoch read is NaN; DateTimeOffset cannot represent invalid dates, so null IS the honest mirror of the invalid state — the reference's validators depend on it (they turn null into descriptive construction errors; a throwing mirror would escape as an unhandled FormatException, the worst kind of inversion). Probe-verified in the pinned container: invariant TryParse recognizes every RFC3339 shape (Z, explicit offsets, fractional seconds, omitted seconds) and rejects exactly the impossible dates JS rejects (Feb 30, month 99). Lenient outside the RFC3339 envelope — the reference gates input through RFC3339_RE before construction, so leniency is unobservable in practice.</summary>
+    public static global::System.DateTimeOffset? ParseOrNull(string s)
+        => global::System.DateTimeOffset.TryParse(s, global::System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.None, out var v) ? v : null;
+
     /// <summary>setUTCDate mirror — replace the UTC day component with rollover normalization and return the new instant (the mirror is immutable-valued: the caller reassigns, exactly what the mutation meant).</summary>
     public static global::System.DateTimeOffset WithUtcDay(global::System.DateTimeOffset instant, int day)
         => global::System.DateTimeOffset.FromUnixTimeMilliseconds(UtcMs(instant.Year, instant.Month - 1, day, instant.Hour, instant.Minute, instant.Second, instant.Millisecond));
@@ -1971,3 +1975,19 @@ export function convertPortInterface(iface: import("ts-morph").InterfaceDeclarat
   lines.push("}\n");
   return lines.join("\n");
 }
+
+/** Regex exec mirror — scan-gated support: JS re.exec(text) returns null on
+ *  no-match; Regex.Match NEVER returns null (it returns an unsuccessful
+ *  Match), so the direct map would invert the no-match semantics silently.
+ *  Emitted scan-driven, dead support impossible by construction. */
+export const REGEX_EXEC_TYPE = `/// <summary>Regex exec mirror — JS exec semantics: null on no-match, never an unsuccessful-Match object (the unsuccessful Match would flow through the reference's null checks as a truthy value, silently inverting every no-match path).</summary>
+public static class RegexExec
+{
+    /// <summary>exec mirror — the match on success, null on no-match exactly like JavaScript.</summary>
+    public static global::System.Text.RegularExpressions.Match? Exec(this global::System.Text.RegularExpressions.Regex re, string input)
+    {
+        var m = re.Match(input);
+        return m.Success ? m : null;
+    }
+}
+`;
