@@ -8,12 +8,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { Project, SyntaxKind } from "ts-morph";
 import type { ConversionManifest, ConversionTarget } from "./manifest.js";
-import { analyzeModule, mapType, resolveTypeViaChecker, resolveStructuralText, csIdent, pascal, registerStringUnionAliases, registerAliasedTypeMirrors, aliasedTypeMirror, registerFrameShapeCarriers, type FrameShapeEntry, type FrameShapeMember } from "./transpile.js";
+import { analyzeModule, mapType, constName, resolveTypeViaChecker, resolveStructuralText, csIdent, pascal, registerStringUnionAliases, registerAliasedTypeMirrors, aliasedTypeMirror, registerFrameShapeCarriers, type FrameShapeEntry, type FrameShapeMember } from "./transpile.js";
 import { normalizeTypeText, typeNodeToCs } from "./convert-stmt.js";
 import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature, arrowConstSignature, convertArrowConstBody } from "./convert-module.js";
 import { convertInstanceClass } from "./convert-class.js";
-import { ConversionUnsupported } from "./convert-expr.js";
+import { ConversionUnsupported, type NumKind } from "./convert-expr.js";
 import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertUnionFlattenedCarrier, convertStringEnum, convertPortInterface, mapDalMemberType, mapPublicMemberType, isReferenceMapped, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
   SPREAD_TYPE, FRAME_CARRIERS, MAP_ACCESS_TYPE, TYPE_ERROR_TYPE, LIST_CHAIN_TYPE, INTL_PART_TYPE, JS_DATE_TYPE, escapeCarrierDocXml } from "./support-emit.js";
 import { emitStatements } from "./csharp-emit.js";
@@ -348,7 +348,37 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     if (arity > 0) genericCarriers.set(iface.getName(), arity);
   }
   const ifaceNamesWithAliases = new Set([...ifaceNames, ...analysis.typeAliases.map((ta) => ta.getName())]);
-  const extras = { importedSymbols, interfaceMembers, genericCarriers, unionCaseTypes: unionCaseTypeObjects, frameTypes: frameTypeObjects, unionCaseOwners };
+  // round-6 module-const numeric kinds — keyed by emission name (constName),
+  // the chain across const-referencing initializers (`let x = CONST`). TS-side
+  // and conservative: integer literals are int (exactly the skeleton const
+  // emission); const references resolve transitively; anything else is unknown
+  // and never narrows (a missed narrowing is a measured census error, a wrong
+  // one is a silent behavioral inversion — the worst kind).
+  const moduleConstKinds = new Map<string, NumKind>();
+  if (target.memberSemantics === "internal") {
+    const constByName = new Map(analysis.moduleConsts.map((c) => [c.name, c] as const));
+    const constKindOf = (cname: string, seen: ReadonlySet<string>): NumKind | undefined => {
+      if (seen.has(cname)) return undefined;
+      const c = constByName.get(cname);
+      if (c === undefined) return undefined;
+      const init = c.declNode.getInitializer();
+      if (init === undefined) return undefined;
+      if (init.getKind() === SyntaxKind.NumericLiteral) {
+        return /^-?\d[\d_]*$/.test(init.getText()) ? "int" : undefined;
+      }
+      if (init.getKind() === SyntaxKind.Identifier) {
+        const next = new Set(seen);
+        next.add(cname);
+        return constKindOf(init.getText(), next);
+      }
+      return undefined;
+    };
+    for (const c of analysis.moduleConsts) {
+      const k = constKindOf(c.name, new Set<string>());
+      if (k !== undefined) moduleConstKinds.set(constName(c.name), k);
+    }
+  }
+  const extras = { importedSymbols, interfaceMembers, genericCarriers, unionCaseTypes: unionCaseTypeObjects, frameTypes: frameTypeObjects, unionCaseOwners, ...(target.memberSemantics === "internal" ? { numericNarrowing: true, moduleConstKinds } : {}) };
   const ledger = loadLedger(converterRoot);
   const auxTypes: string[] = [];
   const internalMethods: string[] = [];

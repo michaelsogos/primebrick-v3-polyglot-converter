@@ -44,10 +44,13 @@ export interface ConversionExtras {
   readonly unionCaseTypes?: readonly object[];
   readonly frameTypes?: readonly object[];
   readonly unionCaseOwners?: ReadonlyMap<object, string>;
+  /** round-6 numeric narrowing — see ConversionContext docs. */
+  readonly numericNarrowing?: boolean;
+  readonly moduleConstKinds?: ReadonlyMap<string, import("./convert-expr.js").NumKind>;
 }
 
 export function buildCtx(allInternal: ReadonlySet<string>, moduleConsts: ReadonlySet<string>, closureMethods: ReadonlySet<string>, interfaceNames: ReadonlySet<string> = new Set(), extras: ConversionExtras = {}): ConversionContext {
-  return { internalFunctions: allInternal, moduleConsts, closureMethods, interfaceNames, scopes: [], renameCounters: new Map(), ...(extras.importedSymbols ? { importedSymbols: extras.importedSymbols } : {}), ...(extras.interfaceMembers ? { interfaceMembers: extras.interfaceMembers } : {}), ...(extras.genericCarriers ? { genericCarriers: extras.genericCarriers } : {}), ...(extras.unionCaseTypes ? { unionCaseTypes: extras.unionCaseTypes } : {}), ...(extras.frameTypes ? { frameTypes: extras.frameTypes } : {}), ...(extras.unionCaseOwners ? { unionCaseOwners: extras.unionCaseOwners } : {}) };
+  return { internalFunctions: allInternal, moduleConsts, closureMethods, interfaceNames, scopes: [], renameCounters: new Map(), ...(extras.importedSymbols ? { importedSymbols: extras.importedSymbols } : {}), ...(extras.interfaceMembers ? { interfaceMembers: extras.interfaceMembers } : {}), ...(extras.genericCarriers ? { genericCarriers: extras.genericCarriers } : {}), ...(extras.unionCaseTypes ? { unionCaseTypes: extras.unionCaseTypes } : {}), ...(extras.frameTypes ? { frameTypes: extras.frameTypes } : {}), ...(extras.unionCaseOwners ? { unionCaseOwners: extras.unionCaseOwners } : {}), ...(extras.numericNarrowing ? { numericNarrowing: extras.numericNarrowing } : {}), ...(extras.moduleConstKinds ? { moduleConstKinds: extras.moduleConstKinds } : {}) };
 }
 
 // ── T2-closures restructuring ───────────────────────────────────────────────

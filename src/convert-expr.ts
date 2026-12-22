@@ -21,7 +21,7 @@
 import type { Expression, Node } from "ts-morph";
 import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr } from "./csharp-emit.js";
-import { csIdent, mapType, FRAME_SHAPES, frameShapeCarrier, normalizeTypeText } from "./transpile.js";
+import { csIdent, mapType, FRAME_SHAPES, frameShapeCarrier, normalizeTypeText, registeredFrameShapes } from "./transpile.js";
 import { mapDalMemberType } from "./support-emit.js";
 // circular by design — recursive-descent mutual recursion, deferred use only
 // (neither module touches the partner's exports at initialization time).
@@ -105,11 +105,152 @@ export interface ConversionContext {
   /** union-case constituent type object → owning alias name — the carrier
    *  name resolution for spread-into-carrier construction (round-5 M2). */
   readonly unionCaseOwners?: ReadonlyMap<object, string>;
+  /**
+   * Round-6 numeric narrowing — enabled for internal-machinery targets
+   * (memberSemantics: internal). The integer domain of the module's numerics
+   * is construction-enforced (digit-provenance parses, explicit validation,
+   * small-count arithmetic — the plan ledger enumerates the evidence
+   * exhaustively); the narrowing is type-directed at value-flow boundaries,
+   * never blanket: double/long-typed expressions narrow with an explicit
+   * (int) cast exactly where an int-typed mirror position consumes them.
+   */
+  readonly numericNarrowing?: boolean;
+  /** module-const numeric mirror kinds, keyed by EMISSION name (PascalCase) —
+   *  the kind chain across const-referencing initializers (`let x = CONST`). */
+  readonly moduleConstKinds?: ReadonlyMap<string, NumKind>;
+}
+
+/** the mirror-side numeric kind lattice — int ⊂ long ⊂ double. */
+export type NumKind = "int" | "long" | "double";
+
+function joinNumKind(a: NumKind | undefined, b: NumKind | undefined): NumKind | undefined {
+  if (a === undefined || b === undefined) return undefined;
+  if (a === "double" || b === "double") return "double";
+  if (a === "long" || b === "long") return "long";
+  return "int";
+}
+
+/**
+ * Bottom-up mirror numeric kind of an emitted expression — the type the C#
+ * compiler will infer for it, restricted to the numeric lattice. undefined
+ * means unknown/non-numeric: callers NEVER narrow on undefined (the
+ * conservative direction — a missed cast is a measured census error, a
+ * wrong cast is a silent behavioral inversion, the worst kind).
+ *
+ * Detection is structural over the emission tree, never text matching:
+ * int literals by literal shape, Parse calls by the exact target shape the
+ * Number()/parseInt idioms emit, arithmetic by lattice join, identifiers by
+ * the scope-tracked declaration kinds (alpha-rename-safe: the tree carries
+ * emitted names, the scope keys emitted names).
+ */
+export function mirrorNumKind(e: CsExpr, ctx: ConversionContext): NumKind | undefined {
+  switch (e.kind) {
+    case "raw": {
+      // numeric literals emit verbatim (convert-expr literal conversion) —
+      // integer shape is int; a decimal point/exponent is double. Any other
+      // raw text (verbatim idioms, BCL references) is not a literal.
+      const t = e.text;
+      if (/^-?\d[\d_]*$/.test(t)) return "int";
+      if (/^-?\d[\d_]*(\.\d[\d_]*)?([eE][+-]?\d+)?$/.test(t) && /[.eE]/.test(t)) return "double";
+      return undefined;
+    }
+    case "ident": {
+      for (let i = ctx.scopes.length - 1; i >= 0; i--) {
+        const k = ctx.scopes[i]!.numKinds.get(e.name);
+        if (k !== undefined) return k;
+      }
+      return ctx.moduleConstKinds?.get(e.name);
+    }
+    case "cast": {
+      if (e.typeName === "int") return "int";
+      if (e.typeName === "long") return "long";
+      if (e.typeName === "double") return "double";
+      return undefined;
+    }
+    case "bin": {
+      if (!["+", "-", "*", "/", "%"].includes(e.op)) return undefined;
+      return joinNumKind(mirrorNumKind(e.left, ctx), mirrorNumKind(e.right, ctx));
+    }
+    case "un": {
+      if (e.op === "-" || e.op === "+") return mirrorNumKind(e.operand, ctx);
+      return undefined;
+    }
+    case "ternary":
+      return joinNumKind(mirrorNumKind(e.then, ctx), mirrorNumKind(e.else, ctx));
+    case "call": {
+      // the exact emission shapes of the numeric idioms — the converter owns
+      // them, so shape detection here is self-knowledge, never guessing:
+      //   double.Parse(...) / int.Parse(...)     — the Number()/parseInt idioms
+      //   JsDate.EpochMs/UtcMs/WithUtc*(...)     — the round-4 support helpers,
+      //   epoch-millisecond arithmetic is long-domain by design (ledgered).
+      const t = e.target;
+      if (t.kind === "member") {
+        if (t.name === "Parse" && t.obj.kind === "ident") {
+          if (t.obj.name === "double") return "double";
+          if (t.obj.name === "int") return "int";
+        }
+        if (["EpochMs", "UtcMs", "WithUtcDay", "WithUtcMonth", "WithUtcYear"].includes(t.name)) {
+          if (t.name === "WithUtcDay" || t.name === "WithUtcMonth" || t.name === "WithUtcYear") return undefined; // DateTimeOffset, not numeric
+          return "long";
+        }
+      }
+      return undefined;
+    }
+    case "member": {
+      // .Value unwrapping a nullable numeric — the underlying kind carries
+      // through (the nullability is a separate concern — CS8629 — never a
+      // numeric-kind one). Anything deeper needs receiver types the tree
+      // does not carry — undefined, conservative.
+      if (e.name === "Value") return mirrorNumKind(e.obj, ctx);
+      return undefined;
+    }
+    default:
+      return undefined;
+  }
+}
+
+/** record the mirror numeric kind of a just-declared local — keyed by the
+ *  EMITTED name, matching how usages resolve after alpha-renaming. */
+export function recordNumKind(ctx: ConversionContext, emittedName: string, init: CsExpr): void {
+  if (ctx.scopes.length === 0) return;
+  const kind = mirrorNumKind(init, ctx);
+  if (kind !== undefined) ctx.scopes[ctx.scopes.length - 1]!.numKinds.set(emittedName, kind);
+}
+
+/**
+ * Round-6 boundary narrowing for carrier objinit entries: entries feeding
+ * int-typed frame members narrow with an explicit (int) cast when the
+ * initializer is double/long-typed in the mirror. The frame member types
+ * come from the shape registry — the SAME registry that drives emission,
+ * never a second table. number members of internal carriers are int by the
+ * ratified narrowing doctrine; the cast is exact on every reachable path
+ * because the fractional domain is unreachable by construction (digit
+ * provenance / validation — the exhaustive evidence is ledgered).
+ */
+export function narrowNumericEntries(carrierName: string, entries: readonly (readonly [string, CsExpr])[], ctx: ConversionContext): [string, CsExpr][] {
+  if (!ctx.numericNarrowing) return entries.map(([k, v]) => [k, v] as [string, CsExpr]);
+  let frame: { readonly members: readonly { readonly name: string; readonly typeText: string }[] } | undefined;
+  for (const entry of registeredFrameShapes()) {
+    if (entry.carrierName === carrierName) { frame = entry; break; }
+  }
+  if (frame === undefined) return entries.map(([k, v]) => [k, v] as [string, CsExpr]);
+  return entries.map(([k, v]) => {
+    const mem = frame!.members.find((m) => m.name === k);
+    if (mem === undefined || mem.typeText !== "number") return [k, v] as [string, CsExpr];
+    const kind = mirrorNumKind(v, ctx);
+    if (kind === "double" || kind === "long") {
+      return [k, { kind: "cast", typeName: "int", expr: v } as CsExpr] as [string, CsExpr];
+    }
+    return [k, v] as [string, CsExpr];
+  });
 }
 
 export interface ScopeFrame {
   readonly declared: ReadonlySet<string>;
   readonly renames: Map<string, string>;
+  /** mirror numeric kinds of the frame's locals, keyed by emitted name —
+   *  populated at declaration conversion (round-6), consumed by mirrorNumKind. */
+  readonly numKinds: Map<string, NumKind>;
 }
 
 /** push a frame for a block, pre-assigning renames for colliding declarations. */
@@ -126,7 +267,7 @@ export function pushScope(ctx: ConversionContext, declaredNames: readonly string
       renames.set(name, `${name}__${next}`);
     }
   }
-  ctx.scopes.push({ declared: frameDeclared, renames });
+  ctx.scopes.push({ declared: frameDeclared, renames, numKinds: new Map() });
 }
 
 export function popScope(ctx: ConversionContext): void {
@@ -750,6 +891,18 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       }
       const left = convertExpr(leftNode, ctx);
       const right = convertExpr(rightNode, ctx);
+      // round-6 boundary narrowing at plain assignments — the validated-
+      // assignment family (`counter_width = w`): the int-typed local receives
+      // a double/long-typed value exactly where the reference proved the
+      // integer domain upstream (the IsInteger enforcement). Type-directed
+      // both sides through the mirror lattice — never a blanket cast.
+      if (ctx.numericNarrowing && op === "=" && left.kind === "ident") {
+        const tk = mirrorNumKind(left, ctx);
+        const vk = mirrorNumKind(right, ctx);
+        if (tk === "int" && (vk === "double" || vk === "long")) {
+          return { kind: "assign", op, target: left, value: { kind: "cast", typeName: "int", expr: right } as CsExpr };
+        }
+      }
       return { kind: "assign", op, target: left, value: right };
     }
     // ?? empty-record materialization — `partitions ?? {}` where the left
@@ -2468,7 +2621,7 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
             break;
           }
         }
-        if (cxOk) return { kind: "objinit", typeName: hit.carrierName, entries: cxEntries } as CsExpr;
+        if (cxOk) return { kind: "objinit", typeName: hit.carrierName, entries: narrowNumericEntries(hit.carrierName, cxEntries, ctx) } as CsExpr;
       }
     }
   }
@@ -2499,7 +2652,7 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
         plainOk = false;
         break;
       }
-      if (plainOk) return { kind: "objinit", typeName: frameName, entries } as CsExpr;
+      if (plainOk) return { kind: "objinit", typeName: frameName, entries: narrowNumericEntries(frameName, entries, ctx) } as CsExpr;
     }
   }
   if (hasSpread) {
@@ -2557,7 +2710,7 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
           break;
         }
         if (shapeExact) {
-          return { kind: "objinit", typeName: frameName, entries } as CsExpr;
+          return { kind: "objinit", typeName: frameName, entries: narrowNumericEntries(frameName, entries, ctx) } as CsExpr;
         }
       }
     }

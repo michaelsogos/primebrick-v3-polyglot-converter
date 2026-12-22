@@ -375,6 +375,12 @@ export function registerFrameShapeCarriers(entries: readonly (readonly [string, 
 export function frameShapeCarrier(shapeText: string): FrameShapeEntry | undefined {
   return frameShapeCarriers.get(shapeText);
 }
+/** enumeration over the registered frame shapes — the round-6 narrowing
+ *  resolves carrier-name → members through the SAME registry, never a
+ *  second table. */
+export function registeredFrameShapes(): readonly FrameShapeEntry[] {
+  return [...frameShapeCarriers.values()];
+}
 
 const aliasedTypeMirrors = new Map<string, string>();
 

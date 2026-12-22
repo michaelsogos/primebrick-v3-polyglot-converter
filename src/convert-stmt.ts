@@ -11,7 +11,7 @@
 import type { Expression, Node, Statement, VariableDeclaration } from "ts-morph";
 import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr, CsStmt } from "./csharp-emit.js";
-import { convertExpr, convertCondition, ConversionUnsupported, pushScope, popScope, resolveIdent, type ConversionContext } from "./convert-expr.js";
+import { convertExpr, convertCondition, ConversionUnsupported, pushScope, popScope, resolveIdent, recordNumKind, type ConversionContext } from "./convert-expr.js";
 import { csIdent, mapType, resolveStructuralText, isStringUnionAlias, frameShapeCarrier, normalizeTypeText } from "./transpile.js";
 export { normalizeTypeText } from "./transpile.js";
 
@@ -346,6 +346,10 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
         : null;
       if (mapped) effType = `global::System.Collections.Generic.List<${mapped}>`;
     }
+    // round-6 — record the mirror numeric kind of the initializer against the
+    // emitted name: downstream boundary narrowing resolves identifier usages
+    // through this chain (alpha-rename-safe by construction).
+    recordNumKind(ctx, emittedName, csInit);
     out.push({ kind: "decl", typeName: effType, name: emittedName, init: csInit });
   }
   return out;

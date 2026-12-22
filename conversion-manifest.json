@@ -42,6 +42,7 @@
       "frameExclusions": [
         "SequenceDecl"
       ],
+      "memberSemantics": "internal",
       "assemblySupportOwner": true
     },
     {
