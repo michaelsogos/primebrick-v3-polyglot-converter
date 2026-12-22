@@ -1161,6 +1161,14 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       if (!arg) throw new ConversionUnsupported("Number() empty", "arity violation in reference");
       const acs = convertExpr(arg, ctx);
       if (isStringTyped(arg)) {
+        // double.Parse is the semantically exact mirror — JS Number() IS
+        // float semantics: fractional literals parse (the ext-json numeric
+        // tree proves the domain is genuinely fractional-capable — int.Parse
+        // there THROWS on valid input, a behavioral inversion measured in
+        // the drift review). The integer-domain narrowing of the internal
+        // machinery is a TYPE problem at the consumption boundary, never a
+        // parse-semantics problem — it belongs to the dedicated numeric-
+        // narrowing round (ledgered), not to this conversion.
         return call(member(ident("double"), "Parse"),
           [acs, member(ident("global::System.Globalization.CultureInfo"), "InvariantCulture")]);
       }
@@ -1263,6 +1271,46 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       return call(member(ident("global::System.Math"), "Truncate"), [convertExpr(arg, ctx)]);
     }
 
+    // Math.floor(x) — the int-narrowing identity doctrine exactly like trunc:
+    // the mirror's integer division already truncates, and floor-over-
+    // truncated-division coincides with floor-over-float-division for every
+    // positive operand (the measured domain — week-number arithmetic, the
+    // dividend is provably non-negative). Negative non-exact divisions are
+    // the divergence edge — loud in review, never silent.
+    if (exprText === "Math.floor") {
+      const arg = args[0];
+      if (!arg) throw new ConversionUnsupported("Math.floor() empty", "arity violation in reference");
+      if (isNumberTyped(arg)) return convertExpr(arg, ctx);
+      return call(member(ident("global::System.Math"), "Floor"), [convertExpr(arg, ctx)]);
+    }
+
+    // Math.ceil(a / b) over integer-semantic operands — NEVER the identity:
+    // the reference divides in float and ceils the fraction (ceil(4/3)=2),
+    // the mirror's integer division would lose the fraction first. The exact
+    // integer mirror is ceiling division (a + b - 1) / b — byte-exact for
+    // the positive domain (calendar arithmetic — quarters et al.). Bounded
+    // strict to the direct-division shape; anything else keeps the double
+    // mirror and the compile gate measures the mismatch.
+    if (exprText === "Math.ceil") {
+      const arg = args[0];
+      if (!arg) throw new ConversionUnsupported("Math.ceil() empty", "arity violation in reference");
+      if (isNumberTyped(arg) && arg.getKind() === SyntaxKind.BinaryExpression) {
+        const bin = arg as import("ts-morph").BinaryExpression;
+        if (bin.getOperatorToken().getKind() === SyntaxKind.SlashToken) {
+          const num = convertExpr(bin.getLeft(), ctx);
+          const den = convertExpr(bin.getRight(), ctx);
+          const one: CsExpr = { kind: "raw", text: "1" };
+          return {
+            kind: "bin", op: "/",
+            left: { kind: "bin", op: "-", left: { kind: "bin", op: "+", left: num, right: den }, right: one },
+            right: den,
+          } as CsExpr;
+        }
+      }
+      if (isNumberTyped(arg)) return convertExpr(arg, ctx);
+      return call(member(ident("global::System.Math"), "Ceiling"), [convertExpr(arg, ctx)]);
+    }
+
     // Array.isArray(v) — arrays are List<object?> in the dynamic tree.
     // STATICALLY array-typed receivers fold to the `true` literal: the C#
     // signature already carries the List type — the runtime test is vacuous
@@ -1331,6 +1379,40 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
             [convertExpr(args[0]!, ctx), convertExpr(tzInit, ctx)],
           );
         }
+      }
+
+      // JS Date UTC extraction family — type-directed on Date receivers.
+      // Mirror doctrine (round-4 TIC ratified): instants are UTC-aware
+      // DateTimeOffset end-to-end (offset always zero), so UTC getters map
+      // to the components directly; the month/weekday indexes preserve the
+      // JavaScript zero-based VALUES exactly — every downstream arithmetic
+      // stays byte-exact, compensation sites included.
+      {
+        const recvTypeText = recvNode.getType().getText();
+        if (recvTypeText === "Date" || recvTypeText === "Date | null") {
+          if (methodName === "getTime") {
+            return call(member(ident("global::PrimeBrick.Core.JsDate"), "EpochMs"), [convertExpr(recvNode, ctx)]);
+          }
+          if (methodName === "getUTCFullYear") return member(convertExpr(recvNode, ctx), "Year");
+          if (methodName === "getUTCMonth") {
+            return call(member(ident("global::PrimeBrick.Core.JsDate"), "UtcMonthZeroBased"), [convertExpr(recvNode, ctx)]);
+          }
+          if (methodName === "getUTCDate") return member(convertExpr(recvNode, ctx), "Day");
+          if (methodName === "getUTCHours") return member(convertExpr(recvNode, ctx), "Hour");
+          if (methodName === "getUTCMinutes") return member(convertExpr(recvNode, ctx), "Minute");
+          if (methodName === "getUTCSeconds") return member(convertExpr(recvNode, ctx), "Second");
+          if (methodName === "getUTCDay") {
+            return call(member(ident("global::PrimeBrick.Core.JsDate"), "UtcDayOfWeek"), [convertExpr(recvNode, ctx)]);
+          }
+        }
+      }
+      // Date.UTC(y, mo, d, h, mi, s) — the static civil construction,
+      // returns epoch MILLISECONDS (a number in the reference, long in the
+      // mirror — the epoch-ms magnitude overflows int32 by orders of
+      // magnitude; long arithmetic is exact and faster than the float64
+      // emulation). Rollover semantics live inside the support primitive.
+      if (methodName === "UTC" && recvNode.getText() === "Date") {
+        return call(member(ident("global::PrimeBrick.Core.JsDate"), "UtcMs"), args.map((a) => convertExpr(a, ctx)));
       }
 
       // Object.getPrototypeOf — the constructor-chain walk. Constructor
@@ -1959,7 +2041,17 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // Arguments (epoch-ms / string parsing) are conversion decisions — loud.
     if (typeText2 === "Date") {
       if (args.length === 0) return raw("global::System.DateTimeOffset.UtcNow");
-      throw new ConversionUnsupported("new Date(args)", "epoch/string construction is a conversion decision — zero-arg (now) only in the table");
+      const rawArgs = ne.getArguments() ?? [];
+      if (args.length === 1 && rawArgs.length === 1) {
+        const argType = (rawArgs[0] as Expression).getType().getText();
+        if (argType === "number" || (rawArgs[0]!.getKind() === SyntaxKind.NumericLiteral)) {
+          // epoch-ms construction — the BCL mirror is exact: milliseconds
+          // since the unix epoch, UTC-aware. String parsing stays a decision
+          // of its own (the RFC3339 validity dance needs the nullable shape).
+          return call(member(ident("global::System.DateTimeOffset"), "FromUnixTimeMilliseconds"), [args[0]!]);
+        }
+      }
+      throw new ConversionUnsupported("new Date(args)", "string construction is a conversion decision — epoch-ms and zero-arg are in the table");
     }
     // bare Error — the reference's internal invariant violations (never
     // contract errors, never wire-visible). The honest mirror is the base

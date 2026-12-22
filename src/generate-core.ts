@@ -15,7 +15,7 @@ import { convertFunctionBody, restructureClosures, internalSignature, arrowConst
 import { convertInstanceClass } from "./convert-class.js";
 import { ConversionUnsupported } from "./convert-expr.js";
 import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertUnionFlattenedCarrier, convertStringEnum, convertPortInterface, mapDalMemberType, mapPublicMemberType, isReferenceMapped, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
-  SPREAD_TYPE, FRAME_CARRIERS, MAP_ACCESS_TYPE, TYPE_ERROR_TYPE, LIST_CHAIN_TYPE, INTL_PART_TYPE, escapeCarrierDocXml } from "./support-emit.js";
+  SPREAD_TYPE, FRAME_CARRIERS, MAP_ACCESS_TYPE, TYPE_ERROR_TYPE, LIST_CHAIN_TYPE, INTL_PART_TYPE, JS_DATE_TYPE, escapeCarrierDocXml } from "./support-emit.js";
 import { emitStatements } from "./csharp-emit.js";
 import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
 import { generateTargetRs } from "./rs-emit.js";
@@ -896,7 +896,14 @@ ${bodyText}    }
   const frameCarrierTypes: string[] = [];
   for (const [, entry] of frameCarrierEntries) {
     if (!preScanText.includes(entry.carrierName)) continue;
-    const fmapper = target.memberSemantics === "internal" ? mapDalMemberType : mapPublicMemberType;
+    // the member mapper is ALWAYS the internal-narrowing one: frame-carrier
+    // fields are machinery data — positions, counters, calendar parts —
+    // integer-semantic in every measured shape (the dateParts components,
+    // the revive counts). The §6.4 floating-contract default belongs to the
+    // genuine fractional positions of the public wire surface; these shapes
+    // never carry one — and the compile gate (CS1503/CS0266 double→int) is
+    // the measurement that proves which domain a shape lives in.
+    const fmapper = mapDalMemberType;
     const lines: string[] = [];
     lines.push(`/// <summary>Carrier materialized from the reference anonymous object shape — the frame-carrier idiom (round-4): type literals in signature positions mirror as flat field carriers, verbatim member names (D-CS5).</summary>`);
     lines.push(`public sealed class ${entry.carrierName}\n{\n`);
@@ -943,6 +950,7 @@ ${bodyText}    }
   // the same assembly forces the ownership design through the compile gate
   // — loud by construction, same doctrine as the assembly-support family.
   if (scanText.includes("IntlDateTime")) supportTypes.push(INTL_PART_TYPE);
+  if (scanText.includes("JsDate.")) supportTypes.push(JS_DATE_TYPE);
   // assembly-local support ownership — the second consumer arrived in
   // CS-W03 batch-12 (EntityDecorators joins Repository inside dal-cs, both
   // scan Spread/MapAccess): per-target scan-driven emission duplicates the

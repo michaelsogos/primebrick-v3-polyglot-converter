@@ -8,7 +8,7 @@
  * registry and the oracle owns behavioral verification. Exported API
  * signatures follow the §6.4 table instead (number → double).
  */
-import type { Node, Statement, VariableDeclaration } from "ts-morph";
+import type { Expression, Node, Statement, VariableDeclaration } from "ts-morph";
 import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr, CsStmt } from "./csharp-emit.js";
 import { convertExpr, convertCondition, ConversionUnsupported, pushScope, popScope, resolveIdent, type ConversionContext } from "./convert-expr.js";
@@ -455,6 +455,26 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
       const target = ce.getExpression();
       if (target.getKind() === SyntaxKind.PropertyAccessExpression) {
         const pa = target as import("ts-morph").PropertyAccessExpression;
+        // JS Date mutation setters in statement position — setUTCDate et al.
+        // mutate in place in the reference; the mirror is immutable-valued,
+        // so the exact conversion is reassignment through the rollover-exact
+        // primitive (round-4 TIC ratified). Bounded: plain-identifier Date-
+        // typed receivers — anything else stays loud, never assumed.
+        if ((pa.getName() === "setUTCDate" || pa.getName() === "setUTCMonth" || pa.getName() === "setUTCFullYear")
+          && pa.getExpression().getKind() === SyntaxKind.Identifier
+          && pa.getExpression().getType().getText() === "Date") {
+          const helper = pa.getName() === "setUTCDate" ? "WithUtcDay" : pa.getName() === "setUTCMonth" ? "WithUtcMonth" : "WithUtcYear";
+          const varName = csIdent(pa.getExpression().getText());
+          return [exprStmt({
+            kind: "assign", op: "=",
+            target: { kind: "ident", name: varName },
+            value: {
+              kind: "call",
+              target: { kind: "member", obj: { kind: "ident", name: "global::PrimeBrick.Core.JsDate" }, name: helper },
+              args: [{ kind: "ident", name: varName }, convertExpr(ce.getArguments()[0] as Expression, ctx)],
+            },
+          } as CsExpr)];
+        }
         if (pa.getName() === "pop") {
           const recv = convertExpr(pa.getExpression(), ctx);
           return [exprStmt({

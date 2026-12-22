@@ -519,6 +519,49 @@ public static class ListChain
 }
 `;
 
+export const JS_DATE_TYPE = `/// <summary>JS Date arithmetic primitives — the mutation/rollover semantics TypeScript dates carry and DateTimeOffset deliberately does not. Every function mirrors the exact ECMAScript spec behavior inside the representable envelope: rollover normalization (Jan 31 + 1 month overflows into March — NEVER the .NET AddMonths clamp), month indexing 0-based, year 0-99 mapping to 19xx. Pure integer arithmetic in long — no float anywhere, so no precision drift at epoch-ms magnitudes.</summary>
+public static class JsDate
+{
+    /// <summary>Date.UTC mirror — epoch milliseconds from civil components with the full JS rollover semantics: out-of-range months/days/times carry into their neighbors exactly like the reference runtime. Month is zero-based exactly like JavaScript.</summary>
+    public static long UtcMs(int y, int mo, int d = 1, int h = 0, int mi = 0, int s = 0, int ms = 0)
+    {
+        if (y >= 0 && y <= 99) y += 1900; // the JS legacy year rule — Date.UTC(99,…) is 1999, never year 99
+        long totalMonths = (long)y * 12 + mo;
+        long nm = totalMonths % 12;
+        long ny = totalMonths / 12;
+        if (nm < 0) { nm += 12; ny -= 1; } // floor-consistent carry — negative months borrow exactly like JS
+        var dayOne = new global::System.DateTimeOffset((int)ny, (int)nm + 1, 1, 0, 0, 0, global::System.TimeSpan.Zero);
+        return dayOne.ToUnixTimeMilliseconds()
+            + (long)(d - 1) * 86400000L
+            + (long)h * 3600000L
+            + (long)mi * 60000L
+            + (long)s * 1000L
+            + ms;
+    }
+
+    /// <summary>setUTCDate mirror — replace the UTC day component with rollover normalization and return the new instant (the mirror is immutable-valued: the caller reassigns, exactly what the mutation meant).</summary>
+    public static global::System.DateTimeOffset WithUtcDay(global::System.DateTimeOffset instant, int day)
+        => global::System.DateTimeOffset.FromUnixTimeMilliseconds(UtcMs(instant.Year, instant.Month - 1, day, instant.Hour, instant.Minute, instant.Second, instant.Millisecond));
+
+    /// <summary>setUTCMonth mirror — replace the UTC month component (zero-based exactly like JavaScript) with rollover normalization: Jan 31 plus one month overflows into early March, the reference semantics the revive machine depends on.</summary>
+    public static global::System.DateTimeOffset WithUtcMonth(global::System.DateTimeOffset instant, int monthZeroBased)
+        => global::System.DateTimeOffset.FromUnixTimeMilliseconds(UtcMs(instant.Year, monthZeroBased, instant.Day, instant.Hour, instant.Minute, instant.Second, instant.Millisecond));
+
+    /// <summary>setUTCFullYear mirror — replace the UTC year component with rollover normalization (Feb 29 onto a non-leap year overflows into Mar 1, exactly like the reference runtime).</summary>
+    public static global::System.DateTimeOffset WithUtcYear(global::System.DateTimeOffset instant, int year)
+        => global::System.DateTimeOffset.FromUnixTimeMilliseconds(UtcMs(year, instant.Month - 1, instant.Day, instant.Hour, instant.Minute, instant.Second, instant.Millisecond));
+
+    /// <summary>getTime mirror — epoch milliseconds. Instants are UTC-aware end-to-end, so the offset is always zero and the extraction is exact.</summary>
+    public static long EpochMs(global::System.DateTimeOffset instant) => instant.ToUnixTimeMilliseconds();
+
+    /// <summary>getUTCMonth mirror — the zero-based month index exactly like JavaScript (January is 0). The reference compensates with +1 at every feeding site; preserving the zero-based value keeps every downstream arithmetic byte-exact.</summary>
+    public static int UtcMonthZeroBased(global::System.DateTimeOffset instant) => instant.Month - 1;
+
+    /// <summary>getUTCDay mirror — the zero-based weekday index exactly like JavaScript (Sunday is 0) — DayOfWeek's numeric values coincide exactly.</summary>
+    public static int UtcDayOfWeek(global::System.DateTimeOffset instant) => (int)instant.DayOfWeek;
+}
+`;
+
 export const INTL_PART_TYPE = `/// <summary>One typed fragment of a civil-time extraction — the Intl.DateTimeFormatPart mirror: type/value string pair exactly like the platform shape (the reference consumption is stringly-typed by construction).</summary>
 public sealed class IntlPart
 {
@@ -1687,6 +1730,17 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
     if (elem.startsWith("(") && elem.endsWith(")") && elem.includes(" | ")) {
       return opt("global::System.Collections.Generic.List<object?>");
     }
+  }
+  // the generalized oracle precedes the verbatim passthrough — union
+  // aliases, transparent type mirrors, Required/Partial compositions all
+  // resolve through the SAME registry chain the generalized table consults
+  // (never two tables): a member typed SequenceReviveUnit is a string, one
+  // typed by a transparent alias carries the expansion mirror — verbatim
+  // emission of those names is a type that does not exist (the round-4
+  // frame-carrier census family).
+  {
+    const generalizedHit = mapType(t);
+    if (generalizedHit !== null && generalizedHit !== t) return opt(generalizedHit);
   }
   if (/^[A-Z]\w*$/.test(importStripped)) return opt(importStripped);
   // Omit<X, keys> — compile-time-only field subtraction with zero runtime

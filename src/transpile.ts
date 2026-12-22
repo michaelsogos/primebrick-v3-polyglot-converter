@@ -501,6 +501,17 @@ export function mapType(typeText: string): string | null {
         const pcInner = t.slice("Partial<".length, -1).trim();
         if (/^[A-Z]\w*$/.test(pcInner) && !["Record", "Map", "Set", "Array", "Promise"].includes(pcInner)) return pcInner;
       }
+      // Required<aliased-composition> — the utility strips member
+      // optionality, pure compile-time theater over the runtime shape: a
+      // fully-populated record IS the same dictionary, a fully-populated
+      // carrier IS the same carrier. Bounded exactly to transparent-alias
+      // inners (the Required<Partial<Record>> chain — the tokenCtx
+      // partitions member); anything else stays loud.
+      if (t.startsWith("Required<") && t.endsWith(">")) {
+        const reqInner = t.slice("Required<".length, -1).trim();
+        const reqAliased = aliasedTypeMirrors.get(reqInner);
+        if (reqAliased !== undefined) return reqAliased;
+      }
       // Record<K, V> recursion — the batch-12 indexed-access family
       // (EntityPersistenceMeta["columns"] → Record<string, {meta shape}>):
       // verbatim re-emission is a type that does not exist in the mirror

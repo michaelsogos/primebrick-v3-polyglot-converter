@@ -74,17 +74,15 @@
         {
           "name": "parseInstantLiteral",
           "status": "unresolved",
-          "detail": "unsupported construct: new Date(args) — epoch/string construction is a conversion decision — zero-arg (now) only in the table"
+          "detail": "unsupported construct: new Date(args) — string construction is a conversion decision — epoch-ms and zero-arg are in the table"
         },
         {
           "name": "wallToInstant",
-          "status": "unresolved",
-          "detail": "unsupported construct: new Date(args) — epoch/string construction is a conversion decision — zero-arg (now) only in the table"
+          "status": "converted"
         },
         {
           "name": "isoWeekParts",
-          "status": "unresolved",
-          "detail": "unsupported construct: new Date(args) — epoch/string construction is a conversion decision — zero-arg (now) only in the table"
+          "status": "converted"
         },
         {
           "name": "tokenCtx",
@@ -124,18 +122,17 @@
         },
         {
           "name": "reviveAddInterval",
-          "status": "unresolved",
-          "detail": "unsupported construct: new Date(args) — epoch/string construction is a conversion decision — zero-arg (now) only in the table — no fragment ledger entry for structural hash 47b40b0c02c45016"
+          "status": "converted"
         },
         {
           "name": "reviveExpireAt",
           "status": "unresolved",
-          "detail": "unsupported construct: new Date(args) — epoch/string construction is a conversion decision — zero-arg (now) only in the table — no fragment ledger entry for structural hash 0338117a918fa1ed"
+          "detail": "unsupported construct: switch case-clause without terminal statement — TS case fallthrough is control-flow semantics with no C# mirror — the bounded conversion covers terminal clauses only, never re-plumbed flow — no fragment ledger entry for structural hash 0338117a918fa1ed"
         },
         {
           "name": "derivePeriodLabel",
           "status": "unresolved",
-          "detail": "unsupported construct: new Date(args) — epoch/string construction is a conversion decision — zero-arg (now) only in the table — no fragment ledger entry for structural hash d6cd412147c0b305"
+          "detail": "unsupported construct: switch case-clause without terminal statement — TS case fallthrough is control-flow semantics with no C# mirror — the bounded conversion covers terminal clauses only, never re-plumbed flow — no fragment ledger entry for structural hash d6cd412147c0b305"
         },
         {
           "name": "renderSequenceValue",
