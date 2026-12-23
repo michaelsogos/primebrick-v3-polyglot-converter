@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Project, SyntaxKind } from "ts-morph";
 import type { ConversionManifest, ConversionTarget } from "./manifest.js";
-import { analyzeModule, mapType, constName, resolveTypeViaChecker, resolveStructuralText, csIdent, pascal, registerStringUnionAliases, isStringUnionAlias, registerAliasedTypeMirrors, aliasedTypeMirror, registerFrameShapeCarriers, resetFrameShapeCarriers, frameShapeCarrier, frameCarrierNameInUse, type FrameShapeEntry, type FrameShapeMember } from "./transpile.js";
+import { analyzeModule, mapType, constName, resolveTypeViaChecker, resolveStructuralText, csIdent, pascal, registerStringUnionAliases, isStringUnionAlias, registerAliasedTypeMirrors, aliasedTypeMirror, registerFrameShapeCarriers, resetFrameShapeCarriers, registerGenericCarrierStringParams, resetGenericCarrierStringParams, frameShapeCarrier, frameCarrierNameInUse, type FrameShapeEntry, type FrameShapeMember } from "./transpile.js";
 import { normalizeTypeText, typeNodeToCs } from "./convert-stmt.js";
 import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature, arrowConstSignature, convertArrowConstBody } from "./convert-module.js";
@@ -135,6 +135,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   const unionCaseTypeObjects: object[] = [];
   const unionCaseOwners = new Map<object, string>();
   const unionMemberNullable = new Map<string, boolean>();
+  const unionMemberCollapsed = new Map<string, boolean>();
   {
     const unionNames: string[] = [];
     for (const alias of analysis.typeAliases) {
@@ -193,6 +194,14 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
         const ua = analyzeUnionMembers(alias);
         for (const [memberName, info] of ua.merged) {
           unionMemberNullable.set(`${alias.getName()}.${memberName}`, info.question || info.inCases < ua.caseCount);
+          // round-15 W-F — the collapse registry, the exact reproduction of
+          // the carrier emission oracle (convertUnionFlattenedCarrier): the
+          // member flattens to object? iff the distinct constituent types
+          // diverge AND are not all string-ish. The cast restoration consults
+          // this — casts land only where the carrier truly collapsed, never
+          // on uniform members (the round-7 anti-blanket precision doctrine).
+          const distinct = [...info.types];
+          unionMemberCollapsed.set(`${alias.getName()}.${memberName}`, distinct.length > 1 && !distinct.every((tt) => /^".*"$/.test(tt) || isStringUnionAlias(tt)));
         }
       } catch {
         // non-carrier family — no facts to register
@@ -293,6 +302,14 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
                   for (const [memberName, info] of ua.merged) {
                     const key = `${uOwner}.${memberName}`;
                     if (!unionMemberNullable.has(key)) unionMemberNullable.set(key, info.question || info.inCases < ua.caseCount);
+                    // round-15 W-F — the collapse facts travel the same
+                    // cross-module channel (never two tables): the consuming
+                    // module gates the cast restoration on the exact oracle
+                    // the owner module's carrier emission consumes.
+                    if (!unionMemberCollapsed.has(key)) {
+                      const xdistinct = [...info.types];
+                      unionMemberCollapsed.set(key, xdistinct.length > 1 && !xdistinct.every((tt) => /^".*"$/.test(tt) || isStringUnionAlias(tt)));
+                    }
                   }
                 } catch {
                   // non-carrier union — no nullability facts to register
@@ -553,13 +570,57 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     if (allMembers.size > 0) interfaceMembers.set(alias.getName(), [...allMembers]);
   }
   const genericCarriers = new Map<string, number>();
+  // round-15 W-F — string-constraint positions per generic carrier, registered
+  // assembly-scoped: the constraint oracle is the checker type object, never
+  // the print — `K extends keyof TEntity & string` is an intersection whose
+  // members include the string intrinsic, and keys are always strings at
+  // runtime in this codebase (the ratified PropertyKey collapse).
+  const stringishConstraint = (c: import("ts-morph").Type | undefined): boolean => {
+    if (c === undefined) return false;
+    if (c.isString()) return true;
+    if (c.isIntersection()) return c.getIntersectionTypes().some((m) => m.isString());
+    return false;
+  };
+  const stringParamEntries: (readonly [string, readonly boolean[]])[] = [];
   for (const alias of analysis.typeAliases) {
-    const arity = alias.getTypeParameters().length;
-    if (arity > 0) genericCarriers.set(alias.getName(), arity);
+    const tps = alias.getTypeParameters();
+    if (tps.length > 0) {
+      genericCarriers.set(alias.getName(), tps.length);
+      stringParamEntries.push([alias.getName(), tps.map((tp) => stringishConstraint(tp.getType().getConstraint()))] as const);
+    }
   }
   for (const iface of analysis.interfaces) {
-    const arity = iface.getTypeParameters().length;
-    if (arity > 0) genericCarriers.set(iface.getName(), arity);
+    const tps = iface.getTypeParameters();
+    if (tps.length > 0) {
+      genericCarriers.set(iface.getName(), tps.length);
+      stringParamEntries.push([iface.getName(), tps.map((tp) => stringishConstraint(tp.getType().getConstraint()))] as const);
+    }
+  }
+  registerGenericCarrierStringParams(stringParamEntries);
+  // round-15 W-F — import-reachable constraint registration. The constraint
+  // facts are a static property of the DECLARATION, but conversion order is
+  // not declaration order (types.ts consumes FieldRef yet converts before
+  // dsl.ts — the measured manifest arrangement): a consuming module must not
+  // emit evaporated positions blind. ts-morph import resolution has already
+  // pulled every imported source file into the project, so the declarations
+  // are reachable here — one import level suffices because every declaring
+  // module re-registers on its own conversion turn anyway (first-wins,
+  // idempotent, same facts).
+  {
+    const importEntries: (readonly [string, readonly boolean[]])[] = [];
+    for (const importDecl of sf.getImportDeclarations()) {
+      const modSf = importDecl.getModuleSpecifierSourceFile();
+      if (modSf === undefined) continue;
+      for (const alias of modSf.getTypeAliases()) {
+        const tps = alias.getTypeParameters();
+        if (tps.length > 0) importEntries.push([alias.getName(), tps.map((tp) => stringishConstraint(tp.getType().getConstraint()))] as const);
+      }
+      for (const iface of modSf.getInterfaces()) {
+        const tps = iface.getTypeParameters();
+        if (tps.length > 0) importEntries.push([iface.getName(), tps.map((tp) => stringishConstraint(tp.getType().getConstraint()))] as const);
+      }
+    }
+    registerGenericCarrierStringParams(importEntries);
   }
   const ifaceNamesWithAliases = new Set([...ifaceNames, ...analysis.typeAliases.map((ta) => ta.getName())]);
   // round-6 module-const numeric kinds — keyed by emission name (constName),
@@ -638,7 +699,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       frameTypeNames.set(elType.compilerType as object, `${constName(c.name)}Entry`);
     }
   }
-  const extras = { importedSymbols, interfaceMembers, genericCarriers, unionCaseTypes: unionCaseTypeObjects, frameTypes: frameTypeObjects, unionCaseOwners, ...(target.memberSemantics === "internal" ? { numericNarrowing: true, moduleConstKinds } : {}), unionMemberNullable, dataObjectConsts, frameTypeNames };
+  const extras = { importedSymbols, interfaceMembers, genericCarriers, unionCaseTypes: unionCaseTypeObjects, frameTypes: frameTypeObjects, unionCaseOwners, ...(target.memberSemantics === "internal" ? { numericNarrowing: true, moduleConstKinds } : {}), unionMemberNullable, unionMemberCollapsed, dataObjectConsts, frameTypeNames };
   const ledger = loadLedger(converterRoot);
   const auxTypes: string[] = [];
   const internalMethods: string[] = [];
@@ -734,12 +795,23 @@ ${bodyText}    }
     // theater-drop is the same outcome (T→object? ≡ unknown→object?); the
     // structural generics (field<TEntity, K> — the params flow into the
     // carrier application) evaporate consistently instead of failing to
-    // resolve. C# generic invariance makes object? the unique consistent fill.
-    const fnTypeParams = fn.getTypeParameters().map((tp) => tp.getName());
+    // resolve. C# generic invariance makes object? the unique consistent fill —
+    // EXCEPT the string-constrained positions (round-15 W-F): a type parameter
+    // constrained string-ish (`K extends keyof TEntity & string` — constraint
+    // intersection carrying the string intrinsic, checker-proven) evaporates
+    // to string exactly, because keys are always strings at runtime in this
+    // codebase (the ratified PropertyKey collapse). object? there is not
+    // consistency, it is a lie that cascades invariance mismatches against
+    // every correctly-filled position (the Dsl.Field construction measured).
+    const fnTypeParamFills = fn.getTypeParameters().map((tp) => {
+      const c = tp.getType().getConstraint();
+      const stringish = c !== undefined && (c.isString() || (c.isIntersection() && c.getIntersectionTypes().some((m) => m.isString())));
+      return { name: tp.getName(), fill: stringish ? "string" : "unknown" };
+    });
     const evaporateTypeParams = (text: string): string => {
       let out = text;
-      for (const tpName of fnTypeParams) {
-        out = out.replace(new RegExp(`\\b${tpName}\\b`, "g"), "unknown");
+      for (const tp of fnTypeParamFills) {
+        out = out.replace(new RegExp(`\\b${tp.name}\\b`, "g"), tp.fill);
       }
       return out;
     };
@@ -1578,6 +1650,7 @@ export function generateAll(converterRoot: string, manifest: ConversionManifest)
   // accumulates across every target of the run (first-registrar owns), so
   // the reset is exactly once per run, never per module.
   resetFrameShapeCarriers();
+  resetGenericCarrierStringParams();
   // §6.5 resolution — TS exported symbol → qualified C# placement, across
   // every manifest target. Surfaces compose by reference, exactly like the
   // reference modules do (envelope consumes the already-converted ext-json).

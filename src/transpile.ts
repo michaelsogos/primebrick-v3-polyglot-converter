@@ -410,6 +410,32 @@ export function registeredFrameShapes(): readonly FrameShapeEntry[] {
   return [...frameShapeCarriers.values()];
 }
 
+/** round-15 W-F — generic-carrier string-constrained type-parameter positions.
+ *  Carrier name → per-position booleans (aligned with the declaration's type
+ *  parameter order): true when the constraint is string-ish (the `string`
+ *  intrinsic or an intersection containing it — `K extends keyof TEntity &
+ *  string`). Keys are always strings at runtime in this codebase (the
+ *  ratified PropertyKey collapse), so an evaporated argument (`any`/`unknown`)
+ *  in a string-constrained position fills `string` exactly — never `object?`,
+ *  whose lost string-ness cascades argument-mismatch errors at every consumer.
+ *  Assembly-scoped like the frame shapes: same carrier, same facts, first
+ *  registration wins; reset once per run. */
+const genericCarrierStringParams = new Map<string, readonly boolean[]>();
+export function resetGenericCarrierStringParams(): void {
+  genericCarrierStringParams.clear();
+}
+export function registerGenericCarrierStringParams(entries: readonly (readonly [string, readonly boolean[]])[]): void {
+  for (const [k, v] of entries) {
+    if (!genericCarrierStringParams.has(k)) genericCarrierStringParams.set(k, v);
+  }
+}
+/** the string-constraint positions of a registered generic carrier, or
+ *  undefined when the carrier is not generic-registered (never a guess —
+ *  absence means no fill, the conservative direction). */
+export function genericCarrierStringParamPositions(name: string): readonly boolean[] | undefined {
+  return genericCarrierStringParams.get(name);
+}
+
 const aliasedTypeMirrors = new Map<string, string>();
 
 /** Reset and populate the transparent-alias mirrors for the target about to convert. */
@@ -613,7 +639,24 @@ export function mapType(typeText: string): string | null {
       if (carrierGapp && !t.startsWith("Array<") && !t.startsWith("Record<") && !t.startsWith("Promise<") && !t.startsWith("ReadonlyArray<") && !t.startsWith("Map<") && !t.startsWith("Set<")
         && !["NonNullable", "Partial", "Required", "Pick", "Omit", "Readonly", "ReturnType", "Parameters", "ConstructorParameters", "InstanceType", "Awaited", "ThisType", "OmitThisParameter", "ThisParameterType", "Exclude", "Extract"].includes(carrierGapp[1]!)) {
         const head = carrierGapp[1];
-        const args = (carrierGapp[2] ?? "").split(",").map((a) => {
+        // round-15 W-F — depth-aware argument split (nested applications carry
+        // commas) + string-constraint fill: an evaporated argument in a
+        // string-constrained position fills string exactly (keys are always
+        // strings at runtime — the ratified collapse), never object? whose
+        // lost string-ness cascades argument mismatches at every consumer —
+        // and whose invariance mismatch against the filled positions breaks
+        // the perimeter (the QueryDsl.cs factory-signature family measured).
+        const cStringParams = genericCarrierStringParamPositions(head ?? "");
+        const cRawArgs = carrierGapp[2] ?? "";
+        const cArgTexts: string[] = [];
+        let cdepth = 0; let ccur = "";
+        for (const ch of cRawArgs) {
+          if (ch === "<") cdepth++;
+          else if (ch === ">") cdepth--;
+          if (ch === "," && cdepth === 0) { cArgTexts.push(ccur); ccur = ""; } else ccur += ch;
+        }
+        cArgTexts.push(ccur);
+        const args = cArgTexts.map((a, ai) => {
           const inner = a.trim();
           // any/unknown in type-argument position erases to object? — the
           // uniform non-null experiment (round-15 W-B) is REVERTED: the
@@ -624,7 +667,7 @@ export function mapType(typeText: string): string | null {
           // produces (the QueryDsl perimeter regression measured). The
           // constraint-satisfying cases resolve through the union-collapse
           // machinery instead — the exact path, never the erasure hack.
-          if (inner === "any" || inner === "unknown") return "object?";
+          if (inner === "any" || inner === "unknown") return cStringParams?.[ai] === true ? "string" : "object?";
           if (inner === "TEntity" || inner === "TResult" || /^T[A-Z]\w*$/.test(inner)) return inner;
           return mapType(inner) ?? "object?";
         });

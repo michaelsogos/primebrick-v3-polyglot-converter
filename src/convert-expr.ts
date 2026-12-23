@@ -21,8 +21,8 @@
 import type { Expression, Node } from "ts-morph";
 import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr } from "./csharp-emit.js";
-import { csIdent, mapType, FRAME_SHAPES, frameShapeCarrier, normalizeTypeText, registeredFrameShapes } from "./transpile.js";
-import { mapDalMemberType } from "./support-emit.js";
+import { csIdent, mapType, FRAME_SHAPES, frameShapeCarrier, normalizeTypeText, registeredFrameShapes, genericCarrierStringParamPositions } from "./transpile.js";
+import { mapDalMemberType, mapPublicMemberType } from "./support-emit.js";
 // circular by design — recursive-descent mutual recursion, deferred use only
 // (neither module touches the partner's exports at initialization time).
 import { convertStatements, typeNodeToCs } from "./convert-stmt.js";
@@ -127,6 +127,13 @@ export interface ConversionContext {
    *  lands ONLY on members nullable in the flattened carrier — never on
    *  common-case members like kind (the anti-blanket precision probe). */
   readonly unionMemberNullable?: ReadonlyMap<string, boolean>;
+  /** round-15 W-F — union-carrier member COLLAPSE facts, keyed owner.member:
+   *  true exactly when the flattened carrier carries the member as object?
+   *  (divergent non-string-ish constituent types — the same oracle the
+   *  carrier emission consumes). The cast restoration gates on this: casts
+   *  land only where the carrier truly collapsed, never on uniform members —
+   *  the round-7 anti-blanket precision doctrine applied to the cast layer. */
+  readonly unionMemberCollapsed?: ReadonlyMap<string, boolean>;
 }
 
 /** the mirror-side numeric kind lattice — int ⊂ long ⊂ double. */
@@ -1256,7 +1263,32 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
             ? undefined
             : ctx.unionCaseOwners?.get(flowType.compilerType as object);
           if (ownerObj !== undefined && ctx.unionMemberNullable?.get(`${ownerObj}.${propName}`) === true) {
-            return forgiveOnce(access);
+            // round-15 W-F — collapsed-member cast restoration. Case-specific
+            // members merge across the union constituents: when the merged
+            // types differ (FieldRef<any,any> | string | ExprOperand — the
+            // measured FilterExpr.left family) the flattened carrier carries
+            // object?, while inside the discriminator guard the checker type
+            // at the access IS the constituent member type — the value IS
+            // that type by constructor-enforced presence. The exact mirror
+            // of a hand-written port is the cast at the use site, applied
+            // after the null-forgiving. Skip positions whose checker type
+            // evaporates (unknown/any — the runtime-probed right operands)
+            // or stays union-shaped: no honest cast exists there.
+            const forgiven = forgiveOnce(access);
+            const castBase = base.replace(/import\("[^"]*"\)\./g, "").trim();
+            // the collapse gate — the exact carrier-emission oracle: casts
+            // land ONLY where the flattened carrier truly carries object? —
+            // uniform members (the string/erased-alias family) already type
+            // correctly in the carrier, a cast there is noise that breaks the
+            // anti-blanket precision shape (the round-7 spec measured).
+            if (ctx.unionMemberCollapsed?.get(`${ownerObj}.${propName}`) === true
+              && castBase !== "" && castBase !== "unknown" && castBase !== "any" && !castBase.includes(" | ")) {
+              const castTarget = mapPublicMemberType(castBase, false);
+              if (castTarget !== "object?" && castTarget !== "object") {
+                return { kind: "cast", typeName: castTarget, expr: forgiven } as CsExpr;
+              }
+            }
+            return forgiven;
           }
         }
         return access;
@@ -3455,10 +3487,16 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
 
   // generic-carrier construction fill — type args evaporate to object? per
   // the doctrine on the context field: runtime-erased in both languages, and
-  // the object?-fill is the unique invariance-consistent choice.
+  // the object?-fill is the unique invariance-consistent choice — EXCEPT the
+  // string-constrained positions (round-15 W-F): keys are always strings at
+  // runtime (the ratified PropertyKey collapse), so string is the exact fill
+  // there — object? contradicts the filled signature/member positions the
+  // same doctrine produces, and invariance makes the mismatch a compile
+  // error (the Dsl.Field construction measured).
   const filled = (carrierName: string): string => {
     const arity = ctx.genericCarriers?.get(carrierName) ?? 0;
-    return arity > 0 ? `${carrierName}<${Array.from({ length: arity }, () => "object?").join(", ")}>` : carrierName;
+    const stringParams = genericCarrierStringParamPositions(carrierName);
+    return arity > 0 ? `${carrierName}<${Array.from({ length: arity }, (_, ai) => stringParams?.[ai] === true ? "string" : "object?").join(", ")}>` : carrierName;
   };
 
   // contextual-type direction first — the checker answers what shape the

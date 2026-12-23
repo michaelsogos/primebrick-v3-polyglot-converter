@@ -7,7 +7,7 @@
  */
 import type { InterfaceDeclaration } from "ts-morph";
 import { SyntaxKind } from "ts-morph";
-import { csIdent, mapType, isStringUnionAlias, aliasedTypeMirror, frameShapeCarrier } from "./transpile.js";
+import { csIdent, mapType, isStringUnionAlias, aliasedTypeMirror, frameShapeCarrier, genericCarrierStringParamPositions } from "./transpile.js";
 import { COLUMN_META_SHAPE } from "./megaframe-keys.js";
 
 /** the ordered object node — the ratified value-model type (public API). */
@@ -373,9 +373,24 @@ export function mapPublicMemberType(typeText: string, optional: boolean): string
       // generic applications on converted carriers — verbatim head, args recursive.
       const gapp = t.match(/^([A-Z]\w*)<(.+)>$/);
       if (gapp && !t.startsWith("Record<") && !t.startsWith("Array<") && !t.startsWith("ReadonlyArray<") && !t.startsWith("Promise<") && !t.startsWith("Map<") && !t.startsWith("Set<") && !["NonNullable", "Partial", "Required", "Pick", "Omit", "Readonly", "ReturnType"].includes(gapp[1] ?? "")) {
-        const gargs = (gapp[2] ?? "").split(",").map((a) => {
+        // round-15 W-F — string-constraint fill: an evaporated argument in a
+        // string-constrained position fills `string` exactly (keys are always
+        // strings at runtime — the ratified collapse), never object? whose
+        // lost string-ness cascades argument mismatches at every consumer.
+        // depth-aware argument split — nested applications carry commas.
+        const stringParams = genericCarrierStringParamPositions(gapp[1] ?? "");
+        const rawArgs = gapp[2] ?? "";
+        const argTexts: string[] = [];
+        let adepth = 0; let acur = "";
+        for (const ch of rawArgs) {
+          if (ch === "<") adepth++;
+          else if (ch === ">") adepth--;
+          if (ch === "," && adepth === 0) { argTexts.push(acur); acur = ""; } else acur += ch;
+        }
+        argTexts.push(acur);
+        const gargs = argTexts.map((a, ai) => {
           const inner = a.trim();
-          if (inner === "any" || inner === "unknown") return "object?";
+          if (inner === "any" || inner === "unknown") return stringParams?.[ai] === true ? "string" : "object?";
           if (/^T[A-Z]?\w*$/.test(inner)) return inner;
           return mapPublicMemberType(inner, false);
         });
