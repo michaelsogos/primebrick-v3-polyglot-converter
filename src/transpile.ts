@@ -375,9 +375,30 @@ export interface FrameShapeEntry {
   readonly members: readonly FrameShapeMember[];
 }
 const frameShapeCarriers = new Map<string, FrameShapeEntry>();
-export function registerFrameShapeCarriers(entries: readonly (readonly [string, FrameShapeEntry])[]): void {
+/** round-15 W-D — assembly-scoped frame ownership. The registry accumulates
+ *  across every module of a conversion run (one run = one assembly): the
+ *  same inline shape declared independently in two modules (the measured
+ *  VectorSearchOptions.lexical / VectorHybridInput.lexical family — values
+ *  flow directly between the positions, so two distinct carrier types would
+ *  break the assignment) resolves to ONE carrier owned by the first module
+ *  to register it. First-wins: a shape already registered keeps its first
+ *  contextual name — deterministic because conversion order is deterministic.
+ *  Reset happens once per run in generateAll, never per module. */
+export function resetFrameShapeCarriers(): void {
   frameShapeCarriers.clear();
-  for (const [k, v] of entries) frameShapeCarriers.set(k, v);
+}
+export function registerFrameShapeCarriers(entries: readonly (readonly [string, FrameShapeEntry])[]): void {
+  for (const [k, v] of entries) {
+    if (!frameShapeCarriers.has(k)) frameShapeCarriers.set(k, v);
+  }
+}
+/** collision oracle for carrier naming — a fresh contextual name must never
+ *  shadow an already-taken one (different shape, same derived name). */
+export function frameCarrierNameInUse(name: string): boolean {
+  for (const entry of frameShapeCarriers.values()) {
+    if (entry.carrierName === name) return true;
+  }
+  return false;
 }
 export function frameShapeCarrier(shapeText: string): FrameShapeEntry | undefined {
   return frameShapeCarriers.get(shapeText);

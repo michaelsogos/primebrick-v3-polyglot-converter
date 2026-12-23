@@ -7,7 +7,7 @@
  */
 import type { InterfaceDeclaration } from "ts-morph";
 import { SyntaxKind } from "ts-morph";
-import { csIdent, mapType, isStringUnionAlias, aliasedTypeMirror } from "./transpile.js";
+import { csIdent, mapType, isStringUnionAlias, aliasedTypeMirror, frameShapeCarrier } from "./transpile.js";
 import { COLUMN_META_SHAPE } from "./megaframe-keys.js";
 
 /** the ordered object node — the ratified value-model type (public API). */
@@ -1946,6 +1946,20 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
   if (t === "{ name: string; order: number }") return opt("UniqueMembershipFrame");
   if (t === "{ duration: string }") return opt("RetentionOptsFrame");
   if (t === "{ target: () => EntityClass; opts: ForeignKeyOptions }") return opt("ForeignKeyRegistrationFrame");
+  // dynamic frame-registry lookup (round-15 W-D) — nested inline object
+  // shapes materialize as their own carriers exactly like the signature-
+  // position family (the SelectQueryInput.vectorOrder/lexical census: members
+  // of converted type-alias literals whose shapes fell to object? and forced
+  // the tree-probe cast at every access — CS0030/CS1061 cascade). The text
+  // is already whitespace/comment-normalized at function entry identically
+  // to the registry keys — the lookup is the SAME registry the construction
+  // sites consult, never a parallel table. MUST precede the union collapse:
+  // frame shapes carry inline literal unions (op: "<=>" | …) that would
+  // otherwise hit the `" | "` fallthrough first.
+  if (t.startsWith("{")) {
+    const dynFrame = frameShapeCarrier(t);
+    if (dynFrame !== undefined) return opt(dynFrame.carrierName);
+  }
   // Record<string, frame> recursion — the indexed-access-resolved columns
   // meta is the family head: typed dictionaries, never object? collapse.
   if (t.startsWith("Record<string, {") && t.endsWith("}>")) {

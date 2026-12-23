@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Project, SyntaxKind } from "ts-morph";
 import type { ConversionManifest, ConversionTarget } from "./manifest.js";
-import { analyzeModule, mapType, constName, resolveTypeViaChecker, resolveStructuralText, csIdent, pascal, registerStringUnionAliases, registerAliasedTypeMirrors, aliasedTypeMirror, registerFrameShapeCarriers, type FrameShapeEntry, type FrameShapeMember } from "./transpile.js";
+import { analyzeModule, mapType, constName, resolveTypeViaChecker, resolveStructuralText, csIdent, pascal, registerStringUnionAliases, registerAliasedTypeMirrors, aliasedTypeMirror, registerFrameShapeCarriers, resetFrameShapeCarriers, frameShapeCarrier, frameCarrierNameInUse, type FrameShapeEntry, type FrameShapeMember } from "./transpile.js";
 import { normalizeTypeText, typeNodeToCs } from "./convert-stmt.js";
 import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature, arrowConstSignature, convertArrowConstBody } from "./convert-module.js";
@@ -251,6 +251,41 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
         if (aliasedDecl.getKind() === SyntaxKind.TypeAliasDeclaration) {
           const aliasNode = (aliasedDecl as import("ts-morph").TypeAliasDeclaration).getTypeNode();
           if (!aliasNode) continue;
+          // round-15 W-D — cross-module union-case registration. The member-access
+          // identity probe consumes ONLY compiler type objects registered in this
+          // module's ctx; an object-union alias IMPORTED from a sibling target
+          // (FilterExpr/FieldProjector/SortingExpr/GroupByOperand — declared in
+          // dsl.ts, consumed in query-builder.ts) never registered, so receivers
+          // typed by it fell through to the tree-probe cast (the CS0030 family —
+          // the impossible ExtJsonObject cast on carrier-typed receivers). The
+          // registration is identity-metadata only — the checker interns the
+          // constituent type objects across the import boundary, so the probe hit
+          // is exact; emission is untouched (the owner module already emits the
+          // flattened carrier the member access resolves against).
+          if (aliasNode.getKind() === SyntaxKind.UnionType) {
+            const uParts = (aliasNode as import("ts-morph").UnionTypeNode).getTypeNodes();
+            const uAllObject = uParts.length > 0 && uParts.every((pt) => pt.getKind() === SyntaxKind.TypeLiteral || pt.getKind() === SyntaxKind.TypeReference);
+            if (uAllObject) {
+              const uAliasType = (aliasedDecl as import("ts-morph").TypeAliasDeclaration).getType() as import("ts-morph").Type;
+              if (uAliasType.isUnion()) {
+                const uOwner = aliasedSym?.getName() ?? localName;
+                for (const constituent of uAliasType.getUnionTypes()) {
+                  const ct = constituent.compilerType as object;
+                  if (!unionCaseTypeObjects.some((c) => c === ct)) unionCaseTypeObjects.push(ct);
+                  if (!unionCaseOwners.has(ct)) unionCaseOwners.set(ct, uOwner);
+                }
+                try {
+                  const ua = analyzeUnionMembers(aliasedDecl as import("ts-morph").TypeAliasDeclaration);
+                  for (const [memberName, info] of ua.merged) {
+                    const key = `${uOwner}.${memberName}`;
+                    if (!unionMemberNullable.has(key)) unionMemberNullable.set(key, info.question || info.inCases < ua.caseCount);
+                  }
+                } catch {
+                  // non-carrier union — no nullability facts to register
+                }
+              }
+            }
+          }
           if (aliasNode.getKind() === SyntaxKind.IntersectionType) {
             const members = (aliasNode as import("ts-morph").IntersectionTypeNode).getTypeNodes();
             const nonLiteral = members.filter((mm) => mm.getKind() !== SyntaxKind.TypeLiteral);
@@ -337,8 +372,46 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
             members.push({ name: ps.getName(), typeText: tn.getText(), optional: ps.hasQuestionToken() });
           }
           if (!dataShape) continue;
-          frameEntries.push([normalized, { carrierName: contextName, members }]);
+          // round-15 W-D — ownership vs identity split. The interned type
+          // object registers ALWAYS (this module's member-access identity
+          // probe consults it regardless of who owns the emission — the
+          // checker interns the object across the import boundary). Emission
+          // ownership instead is run-scoped first-wins: a shape an earlier
+          // module already registered never re-emits — the member positions
+          // resolve to the owner name through the registry lookup, so cross-
+          // module flows (VectorSearchOptions.lexical → VectorHybridInput
+          // .lexical, assigned directly in the reference) type-check exactly.
           frameTypeObjects.push((lit.getType() as import("ts-morph").Type).compilerType as object);
+          if (frameShapeCarrier(normalized) === undefined) {
+            let ownedName = contextName;
+            if (frameCarrierNameInUse(ownedName)) {
+              let suffix = 2;
+              while (frameCarrierNameInUse(`${ownedName}${suffix}`)) suffix++;
+              ownedName = `${ownedName}${suffix}`;
+            }
+            frameEntries.push([normalized, { carrierName: ownedName, members }]);
+            // registration must be visible IMMEDIATELY within this same scan:
+            // a shape first encountered here can re-occur in a later member
+            // position of the same module — first-wins inside the run.
+            registerFrameShapeCarriers([[normalized, { carrierName: ownedName, members }]]);
+          }
+          // round-15 W-D — nested-inline-shape recursion. Members typed by
+          // their own inline object literal (the SelectQueryInput.vectorOrder/
+          // lexical census family) materialize as carriers too — otherwise the
+          // member position falls to object? and every access tree-probes
+          // (the CS0030 cast family). Recursion runs whether or not this shape
+          // is emission-owned here: the nested shapes' identity registration is
+          // this module's probe need regardless. Recursion terminates by
+          // construction: inline type literals are finite trees — a recursive
+          // reference is impossible without a named alias, and aliases never
+          // inline.
+          for (const m of lit.getMembers()) {
+            if (m.getKind() !== SyntaxKind.PropertySignature) continue;
+            const mps = m as import("ts-morph").PropertySignature;
+            const mtn = mps.getTypeNode();
+            if (!mtn) continue;
+            considerTypeNode(mtn, `${contextName.replace(/Frame$/, "")}${pascal(mps.getName())}Frame`);
+          }
         }
       };
       for (const fn of [...analysis.internalFunctions, ...analysis.exportedFunctions]) {
@@ -346,6 +419,22 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
         considerTypeNode(fn.getReturnTypeNode(), `${fnName}Frame`);
         for (const param of fn.getParameters()) {
           considerTypeNode(param.getTypeNode(), `${fnName}${pascal(param.getName())}Frame`);
+        }
+      }
+      // round-15 W-D — type-alias member scanning. Object-shaped aliases
+      // convert through their own carrier path, so the OUTER literal never
+      // registers here — but members typed by nested inline literals (the
+      // measured SelectQueryInput/lexical/vectorOrder family) materialize
+      // through the same registry, or the member positions fall to object?.
+      for (const alias of analysis.typeAliases) {
+        const aNode = alias.getTypeNode();
+        if (aNode?.getKind() !== SyntaxKind.TypeLiteral) continue;
+        for (const m of (aNode as import("ts-morph").TypeLiteralNode).getMembers()) {
+          if (m.getKind() !== SyntaxKind.PropertySignature) continue;
+          const mps = m as import("ts-morph").PropertySignature;
+          const mtn = mps.getTypeNode();
+          if (!mtn) continue;
+          considerTypeNode(mtn, `${alias.getName()}${pascal(mps.getName())}Frame`);
         }
       }
       registerFrameShapeCarriers(frameEntries);
@@ -1193,8 +1282,35 @@ ${bodyText}    }
   // module-private by construction, no cross-module collision domain, so
   // the single-owner dedupe does NOT apply here (unlike the curated
   // namespace-level FRAME_CARRIERS family).
+  // round-15 W-D — transitive demand closure. The demand gate scans the
+  // module text for carrier NAMES, but nested-inline carriers (the W-D
+  // family) are referenced ONLY by other carriers — never by the module
+  // text directly — so the raw scan would never emit them. Demand is
+  // exact: a carrier is demanded when the module text references it OR a
+  // demanded carrier's member type resolves to it through the SAME registry
+  // the emission mapper consults (never two tables). Fixpoint iteration —
+  // nesting depth is finite by construction.
+  const frameDemanded = new Set<string>();
   for (const [, entry] of frameCarrierEntries) {
-    if (!preScanText.includes(entry.carrierName)) continue;
+    if (preScanText.includes(entry.carrierName)) frameDemanded.add(entry.carrierName);
+  }
+  {
+    const frameWorklist = [...frameDemanded];
+    while (frameWorklist.length > 0) {
+      const demandedName = frameWorklist.pop()!;
+      const demandedEntry = frameCarrierEntries.find(([, e]) => e.carrierName === demandedName);
+      if (!demandedEntry) continue;
+      for (const fm of demandedEntry[1].members) {
+        const memberHit = frameCarrierEntries.find(([k]) => k === normalizeTypeText(fm.typeText));
+        if (memberHit && !frameDemanded.has(memberHit[1].carrierName)) {
+          frameDemanded.add(memberHit[1].carrierName);
+          frameWorklist.push(memberHit[1].carrierName);
+        }
+      }
+    }
+  }
+  for (const [, entry] of frameCarrierEntries) {
+    if (!frameDemanded.has(entry.carrierName)) continue;
     // the member mapper is ALWAYS the internal-narrowing one: frame-carrier
     // fields are machinery data — positions, counters, calendar parts —
     // integer-semantic in every measured shape (the dateParts components,
@@ -1336,7 +1452,14 @@ ${bodyText}    }
   for (const text of internalAliasTypes) publicTypes.push(text);
   for (const text of internalIfaceTypes) publicTypes.push(text);
   for (const text of internalClassTypes) publicTypes.push(text);
-  for (const text of frameCarrierTypes) helperTypes.push(text);
+  // round-15 W-D — frame carriers are assembly-shared types now (run-scoped
+  // ownership): they emit at namespace level exactly like the internal-carrier
+  // family. The historical helperTypes nesting was the double defect measured
+  // in the probe: invisible to namespace-level carriers in functional modules
+  // (the QueryBuilder CS0246 family), dropped ENTIRELY in type-only modules
+  // that have no static class to nest into (the types/types.ts family — the
+  // VectorSearchOptions frames vanished silently while references resolved).
+  for (const text of frameCarrierTypes) publicTypes.push(text);
 
   const emittedText = emitSkeleton({
     targetNamespace: target.targetNamespace,
@@ -1367,6 +1490,10 @@ export function isFailure(r: GenerationResult | GenerationFailure): r is Generat
 }
 
 export function generateAll(converterRoot: string, manifest: ConversionManifest): { results: GenerationResult[]; failures: GenerationFailure[] } {
+  // round-15 W-D — assembly-scoped frame ownership: the shape registry
+  // accumulates across every target of the run (first-registrar owns), so
+  // the reset is exactly once per run, never per module.
+  resetFrameShapeCarriers();
   // §6.5 resolution — TS exported symbol → qualified C# placement, across
   // every manifest target. Surfaces compose by reference, exactly like the
   // reference modules do (envelope consumes the already-converted ext-json).
