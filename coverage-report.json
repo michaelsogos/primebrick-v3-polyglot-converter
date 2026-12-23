@@ -463,7 +463,7 @@
         {
           "name": "assertUuidV7Value",
           "status": "unresolved",
-          "detail": "unsupported construct: bare call 'isUuidV7(...)' — the callee is neither an internal function, an imported converted symbol, a mapped engine seam, nor a local function-valued binding — the verbatim fallthrough is closed; the resolution must be modelled explicitly"
+          "detail": "unsupported construct: String(unknown) — non-string operand stringification is a conversion decision — the identity covers string operands exactly"
         },
         {
           "name": "auditEntityId",
@@ -475,13 +475,11 @@
         },
         {
           "name": "identityWhere",
-          "status": "unresolved",
-          "detail": "unsupported construct: bare call 'quoteIdent(...)' — the callee is neither an internal function, an imported converted symbol, a mapped engine seam, nor a local function-valued binding — the verbatim fallthrough is closed; the resolution must be modelled explicitly"
+          "status": "converted"
         },
         {
           "name": "identitySelfExclusion",
-          "status": "unresolved",
-          "detail": "unsupported construct: bare call 'quoteIdent(...)' — the callee is neither an internal function, an imported converted symbol, a mapped engine seam, nor a local function-valued binding — the verbatim fallthrough is closed; the resolution must be modelled explicitly"
+          "status": "converted"
         },
         {
           "name": "findVersionColumn",
@@ -494,7 +492,7 @@
         {
           "name": "disambiguateZeroRows",
           "status": "unresolved",
-          "detail": "unsupported construct: bare call 'quoteIdent(...)' — the callee is neither an internal function, an imported converted symbol, a mapped engine seam, nor a local function-valued binding — the verbatim fallthrough is closed; the resolution must be modelled explicitly"
+          "detail": "unsupported construct: db.query(...) — member call on library-domained surface (type 'import(\"D:/git/primebrick/primebrick-dal-v3/src/repository/r') — engine/library methods convert through the idiom tables or not at all; verbatim passthrough is the fail-open lie"
         },
         {
           "name": "assertWriteActor",
@@ -523,8 +521,7 @@
         },
         {
           "name": "buildReturningClause",
-          "status": "unresolved",
-          "detail": "unsupported construct: bare call 'quoteIdent(...)' — the callee is neither an internal function, an imported converted symbol, a mapped engine seam, nor a local function-valued binding — the verbatim fallthrough is closed; the resolution must be modelled explicitly — no fragment ledger entry for structural hash 2c543dbf6bd9ee77"
+          "status": "converted"
         },
         {
           "name": "pickReturningRow",
@@ -532,13 +529,12 @@
         },
         {
           "name": "finalizeReturningRow",
-          "status": "unresolved",
-          "detail": "unsupported construct: bare call 'hydrateEntityRow(...)' — the callee is neither an internal function, an imported converted symbol, a mapped engine seam, nor a local function-valued binding — the verbatim fallthrough is closed; the resolution must be modelled explicitly — no fragment ledger entry for structural hash 89337765b2ea0248"
+          "status": "converted"
         },
         {
           "name": "Repository",
           "status": "unresolved",
-          "detail": "instance-class emitted with 58 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent: unsupported construct: parameter 'evt' of emitEntityEvent; emitBulkEntityEvents body: unsupported construct: bare call 'newUuidV7(...)'; bulkBegin: unsupported construct: return type of bulkBegin; assertBulkAlive body: unsupported construct: Date.now(...); obliviateRows: unsupported construct: parameter 'targets'"
+          "detail": "instance-class emitted with 55 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent: unsupported construct: parameter 'evt' of emitEntityEvent; bulkBegin: unsupported construct: return type of bulkBegin; assertBulkAlive body: unsupported construct: Date.now(...); obliviateRows: unsupported construct: parameter 'targets' of obliviateRows; fleDecryptPorts: unsupported construct: return type of fleD"
         },
         {
           "name": "Queryable",
@@ -1253,6 +1249,286 @@
           "name": "EntityTypeWarning",
           "status": "converted",
           "detail": "type-alias carrier — mutable-field class"
+        }
+      ]
+    },
+    {
+      "source": "src/types/uuid.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DalUuid.cs",
+      "symbols": [
+        {
+          "name": "isUUID",
+          "status": "converted"
+        },
+        {
+          "name": "toUUID",
+          "status": "converted"
+        },
+        {
+          "name": "isUuidV7",
+          "status": "converted"
+        },
+        {
+          "name": "toUuidV7",
+          "status": "converted"
+        },
+        {
+          "name": "newUuidV7",
+          "status": "unresolved",
+          "detail": "unsupported construct: crypto.getRandomValues(...) — member call on library-domained surface (type 'Crypto') — engine/library methods convert through the idiom tables or not at all; verbatim passthrough is the fail-open lie — no fragment ledger entry for structural hash 1c2ee1d9df47b024"
+        },
+        {
+          "name": "trustedUUID",
+          "status": "converted"
+        },
+        {
+          "name": "UUID",
+          "status": "unresolved",
+          "detail": "type-alias conversion loud: type alias UUID intersection reference 'string' is not an object-literal sibling carrier"
+        },
+        {
+          "name": "uuidBrand",
+          "status": "unresolved",
+          "detail": "const initializer kind 'none' outside the deterministic-data table"
+        }
+      ]
+    },
+    {
+      "source": "src/meta/column-pg-io.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/ColumnPgIo.cs",
+      "symbols": [
+        {
+          "name": "isDecimalColumn",
+          "status": "converted"
+        },
+        {
+          "name": "arrayElementStorageType",
+          "status": "converted"
+        },
+        {
+          "name": "isBigintArrayColumn",
+          "status": "converted"
+        },
+        {
+          "name": "isDecimalArrayColumn",
+          "status": "converted"
+        },
+        {
+          "name": "decimalArrayElement",
+          "status": "unresolved",
+          "detail": "unsupported construct: bare call 'dec(...)' — the callee is neither an internal function, an imported converted symbol, a mapped engine seam, nor a local function-valued binding — the verbatim fallthrough is closed; the resolution must be modelled explicitly"
+        },
+        {
+          "name": "bigintArrayElement",
+          "status": "converted"
+        },
+        {
+          "name": "isVectorColumn",
+          "status": "converted"
+        },
+        {
+          "name": "propKeyToSqlName",
+          "status": "converted"
+        },
+        {
+          "name": "columnHintsFromMetaColumn",
+          "status": "converted"
+        },
+        {
+          "name": "effectivePgStorageType",
+          "status": "converted"
+        },
+        {
+          "name": "isLogicalJsDateColumn",
+          "status": "converted"
+        },
+        {
+          "name": "acceptsDalNow",
+          "status": "converted"
+        },
+        {
+          "name": "jsValueToPgParam",
+          "status": "unresolved",
+          "detail": "unsupported construct: bare call 'toPG(...)' — the callee is neither an internal function, an imported converted symbol, a mapped engine seam, nor a local function-valued binding — the verbatim fallthrough is closed; the resolution must be modelled explicitly — no fragment ledger entry for structural hash d8f701e736c5c03e"
+        },
+        {
+          "name": "pgValueToJsValue",
+          "status": "unresolved",
+          "detail": "unsupported construct: instanceof cls — constructor type not in the mapping — a conversion decision is required — no fragment ledger entry for structural hash 3895a1811930cdcf"
+        },
+        {
+          "name": "entityDateToApiIso",
+          "status": "converted"
+        },
+        {
+          "name": "hydrateEntityDateFieldsFromJson",
+          "status": "unresolved",
+          "detail": "unsupported construct: type fallback 'keyof T' — structural/anonymous type outside the frame registry — no fragment ledger entry for structural hash 4db7f0adf72743be"
+        },
+        {
+          "name": "hydrateEntityRow",
+          "status": "converted"
+        },
+        {
+          "name": "hydrateEntityRows",
+          "status": "converted"
+        },
+        {
+          "name": "ColumnPgPersistenceHints",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "DalNow",
+          "status": "unresolved",
+          "detail": "type-alias conversion loud: type alias DalNow is not an object literal shape — outside the carrier idiom"
+        },
+        {
+          "name": "DAL_NOW",
+          "status": "unresolved",
+          "detail": "const initializer kind 'CallExpression' outside the deterministic-data table"
+        },
+        {
+          "name": "DAL_NOW_SQL",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "propKeyToSqlNameCache",
+          "status": "converted",
+          "detail": "registration-store seam — constructor-keyed metadata; weak keys unobservable for eternal type keys, strong Dictionary mirror"
+        }
+      ]
+    },
+    {
+      "source": "src/query/query-builder.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/QueryBuilder.cs",
+      "symbols": [
+        {
+          "name": "assertValidIdentPart",
+          "status": "converted"
+        },
+        {
+          "name": "fleSecuredCols",
+          "status": "converted"
+        },
+        {
+          "name": "fleIsSecuredRef",
+          "status": "converted"
+        },
+        {
+          "name": "fleAssertNoSecuredQueryRefs",
+          "status": "unresolved",
+          "detail": "unsupported construct: in operator over 'import(\"D:/git/primebrick/primebrick-dal' — the idiom covers Record-shaped receivers only"
+        },
+        {
+          "name": "qTable",
+          "status": "converted"
+        },
+        {
+          "name": "qCol",
+          "status": "converted"
+        },
+        {
+          "name": "qQualifiedField",
+          "status": "converted"
+        },
+        {
+          "name": "hasDeletedAtColumn",
+          "status": "converted"
+        },
+        {
+          "name": "toVectorLiteral",
+          "status": "unresolved",
+          "detail": "unsupported construct: String(unknown) — non-string operand stringification is a conversion decision — the identity covers string operands exactly"
+        },
+        {
+          "name": "renderExprOperand",
+          "status": "converted"
+        },
+        {
+          "name": "renderProjection",
+          "status": "converted"
+        },
+        {
+          "name": "renderJoins",
+          "status": "converted"
+        },
+        {
+          "name": "likeNeedsTextCast",
+          "status": "unresolved",
+          "detail": "unsupported construct: String(any) — non-string operand stringification is a conversion decision — the identity covers string operands exactly"
+        },
+        {
+          "name": "renderFilterExpr",
+          "status": "unresolved",
+          "detail": "unsupported construct: typeof outside equality comparison — the T2 type-test idiom covers equality shapes only"
+        },
+        {
+          "name": "renderWhere",
+          "status": "converted"
+        },
+        {
+          "name": "renderOrderBy",
+          "status": "unresolved",
+          "detail": "unsupported construct: in operator over 'import(\"D:/git/primebrick/primebrick-dal' — the idiom covers Record-shaped receivers only"
+        },
+        {
+          "name": "renderGroupBy",
+          "status": "unresolved",
+          "detail": "unsupported construct: in operator over 'import(\"D:/git/primebrick/primebrick-dal' — the idiom covers Record-shaped receivers only"
+        },
+        {
+          "name": "renderHaving",
+          "status": "converted"
+        },
+        {
+          "name": "quoteIdent",
+          "status": "converted"
+        },
+        {
+          "name": "buildSelectQuery",
+          "status": "converted"
+        },
+        {
+          "name": "buildVectorSearchQuery",
+          "status": "converted"
+        },
+        {
+          "name": "SqlQuery",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "SelectQueryInput",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "VectorHybridInput",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "FLE_ALIAS",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "VECTOR_OPS",
+          "status": "converted",
+          "detail": "deterministic data set — ordered-set emission"
+        }
+      ]
+    },
+    {
+      "source": "src/query/streaming.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/QueryStreaming.cs",
+      "symbols": [
+        {
+          "name": "createStream",
+          "status": "unresolved",
+          "detail": "unsupported construct: new QueryStream(...) — no target type in the constructor table — no fragment ledger entry for structural hash 4f37b325f4d8972c"
         }
       ]
     }

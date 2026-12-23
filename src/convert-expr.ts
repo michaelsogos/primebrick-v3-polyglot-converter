@@ -1537,6 +1537,18 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         return (f & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral | ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !== 0;
       });
       if (boolish) return coerceBoolean(arg, acs);
+      // object-family truthiness — JS objects are ALWAYS truthy, so
+      // Boolean(obj) over a nullable-object operand collapses to the null
+      // test exactly (absence values are the only falsy object-family
+      // members). Bounded: every union constituent object-shaped or absence
+      // — primitives never enter this path.
+      const objectish = unionParts.every((pp) => {
+        const f = pp.getFlags();
+        return (f & (ts.TypeFlags.Object | ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !== 0;
+      });
+      if (objectish && unionParts.some((pp) => (pp.getFlags() & ts.TypeFlags.Object) !== 0)) {
+        return { kind: "is", expr: acs, pattern: "not null" } as CsExpr;
+      }
       throw new ConversionUnsupported(`Boolean(${argText.slice(0, 30)})`, "truthiness coercion outside the boolean family is a conversion decision — never guessed");
     }
 
@@ -1564,6 +1576,16 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       const arg = args[0];
       if (!arg) throw new ConversionUnsupported("JSON.parse() empty", "arity violation in reference");
       return call(ident("__MaterializeNative"), [convertExpr(arg, ctx)]);
+    }
+
+    // JSON.stringify(x) — the ext-json serialization mirror: the converted
+    // ExtJson surface carries the exact contract (bigint-safe wire form).
+    // Single-argument bounded — the space/replacer shaping is a decision.
+    if (exprText === "JSON.stringify") {
+      const arg = args[0];
+      if (!arg) throw new ConversionUnsupported("JSON.stringify() empty", "arity violation in reference");
+      if (args.length !== 1) throw new ConversionUnsupported("JSON.stringify with replacer/space", "the shaping arguments are a conversion decision — the plain form is the exact mirror");
+      return call(member(ident("global::PrimeBrick.Core.ExtJson"), "Stringify"), [convertExpr(arg, ctx)]);
     }
 
     // Number.isSafeInteger(v) — T2-engine helper (object-tolerant inside).
@@ -1888,6 +1910,12 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         // catalog brace literals). The mutation IS the semantics; the JS
         // return value (new length) is never consumed at the reference
         // sites — a consuming site would not compile against void, fail-closed.
+        // push(...arr) — spread-splat: the operand sequence splats onto the
+        // tail; the exact mirror is AddRange over the operand directly.
+        if (methodName === "push" && args.length === 1 && args[0]!.getKind() === SyntaxKind.SpreadElement) {
+          const spreadOperand = (args[0] as import("ts-morph").SpreadElement).getExpression();
+          return call(member(convertExpr(recvNode, ctx), "AddRange"), [convertExpr(spreadOperand, ctx)]);
+        }
         if (methodName === "push" && args.length > 1) {
           return call(member(convertExpr(recvNode, ctx), "AddRange"), [
             { kind: "newarray", elementType: "", items: args.map((a) => convertExpr(a, ctx)) } as CsExpr,
@@ -2097,6 +2125,15 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // string operation, and .NET Replace replaces all by default. The
       // first-occurrence semantics of string-pattern JS replace has NO .NET
       // mirror — loud, never silently all-occurrence.
+      // string.replaceAll(str, x) — string-typed pattern operand: the JS
+      // literal-string replace-all IS .NET Replace exactly (all-occurrences
+      // by construction, never the regex dialect — a regex argument would
+      // type differently and stays loud).
+      if (methodName === "replaceAll" && isStringTyped(recvNode)) {
+        if (args.length !== 2) throw new ConversionUnsupported("replaceAll arity", "the idiom covers the two-argument form");
+        if (!isStringTyped(args[0]!)) throw new ConversionUnsupported("replaceAll(non-string pattern)", "regex-shaped replaceAll is a conversion decision — the string form is the exact mirror");
+        return call(member(convertExpr(recvNode, ctx), "Replace"), [convertExpr(args[0]!, ctx), convertExpr(args[1]!, ctx)]);
+      }
       if (methodName === "replace" && isStringTyped(recvNode)) {
         const patternArg = args[0];
         if (patternArg?.getKind() === SyntaxKind.RegularExpressionLiteral) {

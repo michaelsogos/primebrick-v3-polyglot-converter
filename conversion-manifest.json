@@ -226,6 +226,64 @@
       }
     },
     {
+      "source": "src/types/uuid.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DalUuid.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "isUUID": "Uuid.IsUUID",
+        "toUUID": "Uuid.ToUUID",
+        "isUuidV7": "Uuid.IsUuidV7",
+        "toUuidV7": "Uuid.ToUuidV7",
+        "newUuidV7": "Uuid.NewUuidV7",
+        "trustedUUID": "Uuid.TrustedUUID"
+      }
+    },
+    {
+      "source": "src/meta/column-pg-io.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/ColumnPgIo.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "columnHintsFromMetaColumn": "ColumnPgIo.ColumnHintsFromMetaColumn",
+        "effectivePgStorageType": "ColumnPgIo.EffectivePgStorageType",
+        "isLogicalJsDateColumn": "ColumnPgIo.IsLogicalJsDateColumn",
+        "acceptsDalNow": "ColumnPgIo.AcceptsDalNow",
+        "jsValueToPgParam": "ColumnPgIo.JsValueToPgParam",
+        "pgValueToJsValue": "ColumnPgIo.PgValueToJsValue",
+        "entityDateToApiIso": "ColumnPgIo.EntityDateToApiIso",
+        "hydrateEntityDateFieldsFromJson": "ColumnPgIo.HydrateEntityDateFieldsFromJson",
+        "hydrateEntityRow": "ColumnPgIo.HydrateEntityRow",
+        "hydrateEntityRows": "ColumnPgIo.HydrateEntityRows",
+        "DAL_NOW": "ColumnPgIo.DalNow",
+        "DAL_NOW_SQL": "ColumnPgIo.DalNowSql"
+      }
+    },
+    {
+      "source": "src/query/query-builder.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/QueryBuilder.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "quoteIdent": "QueryBuilder.QuoteIdent",
+        "buildSelectQuery": "QueryBuilder.BuildSelectQuery",
+        "buildVectorSearchQuery": "QueryBuilder.BuildVectorSearchQuery"
+      }
+    },
+    {
+      "source": "src/query/streaming.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/QueryStreaming.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "createStream": "Streaming.CreateStream"
+      }
+    },
+    {
       "lang": "rs",
       "source": "src/ext-json.ts",
       "referenceRepo": "core",
