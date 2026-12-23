@@ -165,6 +165,12 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
       break;
     }
     case "extobjinit": {
+      if (e.entries.length === 0) {
+        // the empty tree literal — `new T { }` is valid but noisy; the bare
+        // construction is the same object with the honest shape.
+        text = "new global::PrimeBrick.Core.ExtJsonObject()";
+        break;
+      }
       const body = e.entries.map(([k, v]) => `[${JSON.stringify(k)}] = ${emitExpr(v)}`).join(", ");
       text = `new global::PrimeBrick.Core.ExtJsonObject { ${body} }`;
       break;

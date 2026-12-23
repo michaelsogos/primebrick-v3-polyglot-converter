@@ -490,7 +490,17 @@ export function mapType(typeText: string): string | null {
     case "EntityEventsConfig | undefined": return "object?";
 
     case "Record<string, string>": return "global::System.Collections.Generic.Dictionary<string, string>";
-    case "Record<string, unknown>": return "global::System.Collections.Generic.Dictionary<string, object?>";
+    // round-15 W-F increment-3 — the conversion-identity unification: the
+    // tree collapse wins over the naked dictionary in EVERY position,
+    // signatures included. The bodies' doctrine was already ratified
+    // (convert-stmt Record-fold: the indexer/GetOrNull machinery is
+    // load-bearing) and insertion order is observable reference behavior —
+    // it feeds the generated SQL column order, the byte-exact oracle would
+    // measure any divergence. Two mappers disagreeing about what one
+    // reference type IS was the CS0029 census family: a tree-typed local
+    // initialized from a naked-dictionary literal, the inverted return.
+    case "Record<string, unknown>": return "global::PrimeBrick.Core.ExtJsonObject";
+    case "Record<string, any>": return "global::PrimeBrick.Core.ExtJsonObject";
     case "Buffer | null": return "byte[]?";
     case "Uint8Array | null": return "byte[]?";
     case "ReadonlySet<string>": case "Set<string>": return "OrderedSet<string>";
