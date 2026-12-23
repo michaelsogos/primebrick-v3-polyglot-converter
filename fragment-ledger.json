@@ -5,7 +5,14 @@
       "module": "src/ext-json.ts",
       "symbol": "extJsonStringify",
       "fragmentFile": "fragments/ext-json.extJsonStringify.csfragment",
-      "motivation": "engine-binding residual: the TS body is a JSON.rawJSON feature-detection workaround plus a json-bigint fallback — neither engine exists in .NET. T1/T2 conversion is impossible by construction (the source semantics ARE the host engine). The fragment is the idiomatic serializer over the ratified dynamic tree: hand-rolled recursion via local functions (no class shape added — the weave constraint holds), exact JSON.stringify compact/pretty formatting, BigInteger bare digits, relaxed non-ASCII escaping per the wire contract. Known bounded divergences, ledgered: exotic double formatting (scientific-notation shapes beyond the vector surface), NaN/Infinity handling — the oracle owns the conformance surface and neither is exercised by it.",
+      "motivation": "engine-binding residual: the TS body is a JSON.rawJSON feature-detection workaround plus a json-bigint fallback \u2014 neither engine exists in .NET. T1/T2 conversion is impossible by construction (the source semantics ARE the host engine). The fragment is the idiomatic serializer over the ratified dynamic tree: hand-rolled recursion via local functions (no class shape added \u2014 the weave constraint holds), exact JSON.stringify compact/pretty formatting, BigInteger bare digits, relaxed non-ASCII escaping per the wire contract. Known bounded divergences, ledgered: exotic double formatting (scientific-notation shapes beyond the vector surface), NaN/Infinity handling \u2014 the oracle owns the conformance surface and neither is exercised by it.",
+      "pipelineVersion": "0.1.0-w01"
+    },
+    "1c2ee1d9df47b024": {
+      "module": "src/types/uuid.ts",
+      "symbol": "newUuidV7",
+      "fragmentFile": "fragments/uuid.newUuidV7.csfragment",
+      "motivation": "platform-native semantic mirror: the TS body hand-builds an RFC 9562 section 5.7 uuidv7 bit-by-bit (48-bit ms timestamp, version nibble, variant bits, random fills) because JavaScript has no native uuid facility. .NET 9+ provides Guid.CreateVersion7() implementing the SAME RFC section \u2014 same bit layout, same timestamp ordering, same output domain; the container probe verified version-7 output. The lowercase hyphenated D-format string matches the reference's zero-padded hex-group construction byte-for-byte. Converting the bit-manipulation body would mirror a workaround, never the semantics \u2014 the fragment IS the exact conversion.",
       "pipelineVersion": "0.1.0-w01"
     }
   }

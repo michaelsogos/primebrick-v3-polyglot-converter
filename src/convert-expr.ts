@@ -1584,7 +1584,29 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     if (exprText === "JSON.stringify") {
       const arg = args[0];
       if (!arg) throw new ConversionUnsupported("JSON.stringify() empty", "arity violation in reference");
-      if (args.length !== 1) throw new ConversionUnsupported("JSON.stringify with replacer/space", "the shaping arguments are a conversion decision — the plain form is the exact mirror");
+      if (args.length !== 1) {
+        // bigint-to-number replacer — the jsonb write-path idiom
+        // `JSON.stringify(v, (_k, x) => typeof x === "bigint" ? Number(x) : x)`.
+        // The reference downgrades bigints because jsonb numerics are doubles;
+        // the mirror needs NO replacer: ExtJson.Stringify writes the bigint's
+        // exact decimal digits, and jsonb parses digit strings into numerics
+        // identically either way — the wire bytes coincide for every value
+        // inside the double-exact range (|v| < 2^53), which is the domain the
+        // reference itself preserves. Beyond that range the reference is
+        // lossy BY DESIGN (Number() corruption) — the mirror staying exact is
+        // a strict improvement, never a divergence that corrupts valid data.
+        // Bounded structurally: two-param arrow, typeof-bigint ternary — any
+        // other shaping form stays loud.
+        const replacer = args[1];
+        let isBigintDowngrade = false;
+        if (args.length === 2 && replacer?.getKind() === SyntaxKind.ArrowFunction) {
+          const arrow = replacer as import("ts-morph").ArrowFunction;
+          const bodyText = arrow.getBody().getText().replace(/\s+/g, " ");
+          isBigintDowngrade = /typeof\s+\w+\s*===?\s*"bigint"/.test(bodyText) && /Number\(\w+\)/.test(bodyText);
+        }
+        if (!isBigintDowngrade) throw new ConversionUnsupported("JSON.stringify with replacer/space", "the shaping arguments are a conversion decision — the plain form and the bigint-downgrade idiom are the exact mirrors");
+        return call(member(ident("global::PrimeBrick.Core.ExtJson"), "Stringify"), [convertExpr(arg, ctx)]);
+      }
       return call(member(ident("global::PrimeBrick.Core.ExtJson"), "Stringify"), [convertExpr(arg, ctx)]);
     }
 
@@ -2268,6 +2290,40 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // modules resolve to the hand-written shell (never converted modules).
       if (Object.prototype.hasOwnProperty.call(SHELL_SEAM_CALLS, name) && !ctx.internalFunctions.has(name)) {
         return call(ident(SHELL_SEAM_CALLS[name]!), args.map((a) => convertExpr(a, ctx)));
+      }
+      // decimal package owner — `@primebrick/core/decimal` re-exports
+      // `@primebrick/decimal` (the zero-dependency leaf library) whose
+      // sibling-native port IS PrimeBrick.Decimal — already the pinned
+      // ProjectReference of this assembly. The owner proof flows through the
+      // callee's aliased declaration path, never a bare name match: a
+      // userland `dec`/`toPG` outside the package surface falls through loud.
+      if (name === "dec" || name === "toPG") {
+        const calleeSym = (exprNode as import("ts-morph").Identifier).getSymbol();
+        const aliasedSym = calleeSym?.getAliasedSymbol() ?? calleeSym;
+        const declPath = aliasedSym?.getDeclarations()?.[0]?.getSourceFile()?.getFilePath() ?? "";
+        if (declPath.includes("decimal")) {
+          const arg0 = args[0];
+          if (!arg0) throw new ConversionUnsupported(`${name}() empty`, "arity violation in reference");
+          if (name === "dec") {
+            // dec(x) — the validating constructor. The uniform mirror parses
+            // the invariant-culture string form: string inputs pass through
+            // byte-identical (the reference pre-strips the wire "d" suffix);
+            // number inputs rely on shortest-roundtrip formatting, which .NET
+            // and JS SHARE by spec (ECMA Number::toString and .NET Core 3+
+            // default formatting both produce minimal roundtrip digits);
+            // bigint inputs are exact integers. Nulls never reach the call —
+            // the reference branches guard them before, and a violation
+            // throws in Parse exactly like the reference dec throws.
+            return call(member(ident("global::PrimeBrick.Decimal.BigDecimal"), "Parse"), [
+              { kind: "nullforgive", operand: call(member(ident("global::System.Convert"), "ToString"), [convertExpr(arg0, ctx), ident("global::System.Globalization.CultureInfo.InvariantCulture")]) } as CsExpr,
+            ]);
+          }
+          // toPG(x) — the wire rendering. Instance method on the decimal
+          // value; the argument is object-shaped at the reference sites
+          // (post-instanceof narrowing) — the cast restates exactly the type
+          // the narrowing proved, never a guess.
+          return call(member({ kind: "cast", typeName: "global::PrimeBrick.Decimal.BigDecimal", expr: convertExpr(arg0, ctx) } as CsExpr, "ToPG"), []);
+        }
       }
       if (ctx.internalFunctions.has(name)) {
         return call(ident(pascal(name)), projectStructurally(ce, args, args.map((a) => convertExpr(a, ctx)), ctx));

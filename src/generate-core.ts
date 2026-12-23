@@ -199,6 +199,31 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       if (!node) continue;
       if (node.getKind() === SyntaxKind.UnionType) continue;
       if (node.getKind() === SyntaxKind.TypeLiteral) continue;
+      // brand-intersection erasure — `string & { readonly [brand]: ... }` is
+      // TypeScript's compile-time-only branding idiom: the brand object is a
+      // phantom with zero runtime existence in the reference itself (values
+      // ARE plain strings at runtime — the intersection only narrows
+      // assignability). Erasure to the underlying primitive is therefore
+      // EXACT, never a bet: every position carrying the alias name carries
+      // the primitive mirror, and the alias emits nothing.
+      if (node.getKind() === SyntaxKind.IntersectionType) {
+        const members = (node as import("ts-morph").IntersectionTypeNode).getTypeNodes();
+        const primitive = members.find((mm) => mm.getKind() === SyntaxKind.StringKeyword || mm.getKind() === SyntaxKind.NumberKeyword || mm.getKind() === SyntaxKind.BooleanKeyword);
+        if (primitive) {
+          const primMirror = mapType(primitive.getText());
+          if (primMirror !== null) {
+            mirrors.set(alias.getName(), primMirror);
+            continue;
+          }
+        }
+      }
+      // `symbol` type alias erasure — the TS symbol type is an opaque unique
+      // value; positions carrying it erase to object exactly like the
+      // sentinel emission (reference identity is the only semantics).
+      if (node.getKind() === SyntaxKind.SymbolKeyword || node.getText().trim() === "symbol") {
+        mirrors.set(alias.getName(), "object");
+        continue;
+      }
       const expansion = node.getText().replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").trim();
       if (expansion === alias.getName()) continue;
       const mirror = mapType(expansion);
@@ -965,7 +990,7 @@ ${bodyText}    }
       coverageSymbols.push({ name: c.name, status: "converted", detail: "deterministic data array — List<string> emission" });
     } else if (c.initializerKind === "NewExpression" && (c.initializerText ?? "").startsWith("new WeakMap<")) {
       coverageSymbols.push({ name: c.name, status: "converted", detail: "registration-store seam — constructor-keyed metadata; weak keys unobservable for eternal type keys, strong Dictionary mirror" });
-    } else if (c.initializerKind === "CallExpression" && (c.initializerText ?? "").startsWith("Symbol(")) {
+    } else if (c.initializerKind === "CallExpression" && ((c.initializerText ?? "").startsWith("Symbol(") || (c.initializerText ?? "").startsWith("Symbol.for("))) {
       coverageSymbols.push({ name: c.name, status: "converted", detail: "unique-symbol construction token — static readonly object, reference-identity gate" });
     } else if (c.initializerKind === "AsExpression") {
       // data-object consts convert when their members are inside the bounded
@@ -980,7 +1005,14 @@ ${bodyText}    }
     } else if (c.initializerKind === "ObjectLiteralExpression" && /^Record<[^,]+,\s*number>$/.test(c.declNode?.getTypeNode()?.getText() ?? "")) {
       coverageSymbols.push({ name: c.name, status: "converted", detail: "deterministic integer record — typed int-dictionary emission" });
     } else if (!c.isRegex) {
-      coverageSymbols.push({ name: c.name, status: "unresolved", detail: `const initializer kind '${c.initializerKind}' outside the deterministic-data table` });
+      if (c.initializerKind === "none") {
+        // declare-only phantom — `declare const x: unique symbol` has zero
+        // runtime existence even in the reference (it exists purely to key
+        // the compile-time brand). Exclusion is exact, never a drop.
+        coverageSymbols.push({ name: c.name, status: "excluded", detail: "declare-only compile-time phantom — zero runtime existence even in the reference (brand-key artifact); the brand type erases to its primitive" });
+      } else {
+        coverageSymbols.push({ name: c.name, status: "unresolved", detail: `const initializer kind '${c.initializerKind}' outside the deterministic-data table` });
+      }
     }
   }
 

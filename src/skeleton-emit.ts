@@ -197,7 +197,7 @@ export function emitSkeleton(input: SkeletonInput): string {
         const valCs = typeNodeToCs(wm[2]!.trim());
         out.push(`    private static readonly global::System.Collections.Generic.Dictionary<${keyCs}, ${valCs}> ${constName(c.name)} = new global::System.Collections.Generic.Dictionary<${keyCs}, ${valCs}>();\n`);
         anyConst = true;
-      } else if (c.initializerKind === "CallExpression" && (c.initializerText ?? "").startsWith("Symbol(")) {
+      } else if (c.initializerKind === "CallExpression" && ((c.initializerText ?? "").startsWith("Symbol(") || (c.initializerText ?? "").startsWith("Symbol.for("))) {
         // unique-symbol construction token — the reference uses it to gate
         // constructors package-internally (documented: unreachable through
         // the package exports map). The exact mirror is a reference-identity

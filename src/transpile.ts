@@ -409,6 +409,11 @@ export function mapType(typeText: string): string | null {
   // ratified). Must precede every uppercase-led verbatim passthrough: the
   // alias never emits a type, so verbatim is always wrong.
   if (stringUnionAliases.has(t)) return "string";
+  // decimal package type-owner — `@primebrick/decimal`'s Decimal class is
+  // the TS reference of the sibling-native BigDecimal (the pinned
+  // ProjectReference port). One oracle entry drives signature positions,
+  // instanceof constructor tests, and alias expansion — never two tables.
+  if (t === "Decimal") return "global::PrimeBrick.Decimal.BigDecimal";
   switch (t) {
     case "string": return "string";
     case "boolean": return "bool";

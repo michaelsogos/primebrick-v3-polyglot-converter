@@ -1274,8 +1274,8 @@
         },
         {
           "name": "newUuidV7",
-          "status": "unresolved",
-          "detail": "unsupported construct: crypto.getRandomValues(...) — member call on library-domained surface (type 'Crypto') — engine/library methods convert through the idiom tables or not at all; verbatim passthrough is the fail-open lie — no fragment ledger entry for structural hash 1c2ee1d9df47b024"
+          "status": "fragment",
+          "detail": "T3 fragment woven — ledger hash 1c2ee1d9df47b024 — platform-native semantic mirror: the TS body hand-builds an RFC 9562 section 5"
         },
         {
           "name": "trustedUUID",
@@ -1283,13 +1283,13 @@
         },
         {
           "name": "UUID",
-          "status": "unresolved",
-          "detail": "type-alias conversion loud: type alias UUID intersection reference 'string' is not an object-literal sibling carrier"
+          "status": "converted",
+          "detail": "transparent type-level composition — positions resolve to the expansion mirror (string); zero runtime presence in the reference, zero emission"
         },
         {
           "name": "uuidBrand",
-          "status": "unresolved",
-          "detail": "const initializer kind 'none' outside the deterministic-data table"
+          "status": "excluded",
+          "detail": "declare-only compile-time phantom — zero runtime existence even in the reference (brand-key artifact); the brand type erases to its primitive"
         }
       ]
     },
@@ -1315,8 +1315,7 @@
         },
         {
           "name": "decimalArrayElement",
-          "status": "unresolved",
-          "detail": "unsupported construct: bare call 'dec(...)' — the callee is neither an internal function, an imported converted symbol, a mapped engine seam, nor a local function-valued binding — the verbatim fallthrough is closed; the resolution must be modelled explicitly"
+          "status": "converted"
         },
         {
           "name": "bigintArrayElement",
@@ -1348,8 +1347,7 @@
         },
         {
           "name": "jsValueToPgParam",
-          "status": "unresolved",
-          "detail": "unsupported construct: bare call 'toPG(...)' — the callee is neither an internal function, an imported converted symbol, a mapped engine seam, nor a local function-valued binding — the verbatim fallthrough is closed; the resolution must be modelled explicitly — no fragment ledger entry for structural hash d8f701e736c5c03e"
+          "status": "converted"
         },
         {
           "name": "pgValueToJsValue",
@@ -1380,13 +1378,13 @@
         },
         {
           "name": "DalNow",
-          "status": "unresolved",
-          "detail": "type-alias conversion loud: type alias DalNow is not an object literal shape — outside the carrier idiom"
+          "status": "converted",
+          "detail": "transparent type-level composition — positions resolve to the expansion mirror (object); zero runtime presence in the reference, zero emission"
         },
         {
           "name": "DAL_NOW",
-          "status": "unresolved",
-          "detail": "const initializer kind 'CallExpression' outside the deterministic-data table"
+          "status": "converted",
+          "detail": "unique-symbol construction token — static readonly object, reference-identity gate"
         },
         {
           "name": "DAL_NOW_SQL",
