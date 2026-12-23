@@ -29,6 +29,7 @@ export type CsExpr =
   | { readonly kind: "index"; readonly obj: CsExpr; readonly index: CsExpr }
   | { readonly kind: "call"; readonly target: CsExpr; readonly args: readonly CsExpr[] }
   | { readonly kind: "new"; readonly typeName: string; readonly args: readonly CsExpr[] }
+  | { readonly kind: "arraynew"; readonly typeName: string; readonly len: CsExpr }
   | { readonly kind: "newtarget"; readonly args: readonly CsExpr[] } // target-typed new()
   | { readonly kind: "bin"; readonly op: string; readonly left: CsExpr; readonly right: CsExpr }
   | { readonly kind: "un"; readonly op: string; readonly operand: CsExpr; readonly postfix: boolean }
@@ -132,6 +133,7 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
     case "call": text = `${emitExpr(e.target, 14)}(${e.args.map((a) => emitExpr(a)).join(", ")})`; break;
     case "new": text = `new ${e.typeName}(${e.args.map((a) => emitExpr(a)).join(", ")})`; break;
     case "newtarget": text = `new(${e.args.map((a) => emitExpr(a)).join(", ")})`; break;
+    case "arraynew": text = `new ${e.typeName}[${emitExpr(e.len)}]`; break;
     case "bin": {
       const p = PREC[e.op] ?? 11;
       const l = emitExpr(e.left, p);

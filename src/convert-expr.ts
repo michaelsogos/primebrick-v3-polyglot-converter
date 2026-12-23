@@ -2454,6 +2454,41 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         return { kind: "new", typeName: typeText2, args };
       }
     }
+    // new Array<T>(len) — the length-preallocated hole-filled construction.
+    // JS semantics: length len, every slot undefined until assigned; the
+    // reference idiom fills every slot before any read. The mirror is NOT
+    // the capacity constructor (List<T>(len) has Count zero — the indexer
+    // assignment would throw, a semantic inversion): it is the null-filled
+    // exact-length list, probe-verified in the pinned container to compile
+    // clean under Nullable+TreatWarningsAsErrors — the pre-fill slots are
+    // null exactly like the JS holes. Bounded strict: exactly one type
+    // argument mappable through the internal type table, exactly one length
+    // argument — the multi-argument Array(a,b,c) literal form is a different
+    // construct, loud.
+    if (typeText2 === "Array") {
+      const typeArgs = ne.getTypeArguments();
+      const newArgs = ne.getArguments() ?? [];
+      if (typeArgs.length !== 1 || newArgs.length !== 1) {
+        throw new ConversionUnsupported(`new Array<...>(${newArgs.length} args)`, "only the single-length preallocation form is in the constructor table");
+      }
+      let elemCs: string;
+      try {
+        elemCs = typeNodeToCs(typeArgs[0]!.getText());
+      } catch {
+        throw new ConversionUnsupported(`new Array<${typeArgs[0]!.getText().slice(0, 40)}>(len)`, "element type outside the internal type table");
+      }
+      // the length slot is a converter-known int-required position (same
+      // doctrine family as UtcMs): the array length IS an integer by
+      // construction, so a double-surfacing argument narrows with the
+      // explicit cast — truncation identity on integer values, never a
+      // rounding bet.
+      const lenCs = narrowIntArg(convertExpr(newArgs[0]! as Expression, ctx), ctx);
+      return {
+        kind: "new",
+        typeName: `global::System.Collections.Generic.List<${elemCs}>`,
+        args: [{ kind: "arraynew", typeName: elemCs, len: lenCs } as CsExpr],
+      };
+    }
     throw new ConversionUnsupported(`new ${typeText2}(...)`, "no target type in the constructor table");
   }
 
@@ -3338,13 +3373,13 @@ export function narrowIntArg(cs: CsExpr, ctx: ConversionContext): CsExpr {
  *  a param annotated exactly `number` IS int in the mirror (the internal
  *  type table), so downstream lattice lookups on the identifier answer int
  *  — never a guess, the annotation is the author's declaration. */
-export function registerParamNumKinds(ctx: ConversionContext, params: readonly import("ts-morph").ParameterDeclaration[]): void {
+export function registerParamNumKinds(ctx: ConversionContext, params: readonly import("ts-morph").ParameterDeclaration[], numberKind: "int" | "double" = "int"): void {
   if (!ctx.numericNarrowing) return;
   const scope = ctx.scopes[ctx.scopes.length - 1];
   if (scope === undefined) return;
   for (const prm of params) {
     const tn = prm.getTypeNode();
-    if (tn !== undefined && tn.getText() === "number") scope.numKinds.set(csIdent(prm.getName()), "int");
+    if (tn !== undefined && tn.getText() === "number") scope.numKinds.set(csIdent(prm.getName()), numberKind);
   }
 }
 

@@ -137,8 +137,7 @@
         },
         {
           "name": "renderSequenceRange",
-          "status": "unresolved",
-          "detail": "unsupported construct: new Array(...) — no target type in the constructor table — no fragment ledger entry for structural hash bc5dc28dfff7591c"
+          "status": "converted"
         },
         {
           "name": "sequencePreview",

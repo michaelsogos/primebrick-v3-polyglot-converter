@@ -224,7 +224,14 @@ export function convertFunctionBody(
   const body = fn.getBodyOrThrow() as import("ts-morph").Block;
   const { pushScope, popScope } = requireScopes();
   pushScope(ctx, fn.getParameters().map((p) => p.getName()));
-  registerParamNumKinds(ctx, fn.getParameters());
+  // exported function declarations carry the floating-contract surface
+  // (number -> double in the public signature); internal functions and
+  // namespace members (arrow-const machinery, `private static` emission
+  // through the internal table) mirror number as int. Namespace members
+  // reach here structurally cast — they carry no isExported method — and
+  // the absent-method fallback IS the internal kind, never a guess.
+  const exportedSurface = typeof (fn as unknown as { isExported?: unknown }).isExported === "function" && fn.isExported();
+  registerParamNumKinds(ctx, fn.getParameters(), exportedSurface ? "double" : "int");
   const converted = [...convertStatements(body.getStatements(), ctx)];
   popScope(ctx);
   // union-exhaustive falloff assertion (round-10) — a non-void function whose
