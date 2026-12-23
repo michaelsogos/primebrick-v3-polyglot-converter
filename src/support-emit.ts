@@ -155,6 +155,47 @@ export function convertInterfaceToClass(iface: InterfaceDeclaration): string {
 }
 
 
+/**
+ * INTERNAL interface carrier conversion — non-exported object-shaped
+ * interfaces (MatchCondition/SequenceRowSpec in repository): zero exported
+ * presence, yet the converted machinery types its rows through them. Same
+ * carrier idiom as the internal type aliases — flat mutable-field class,
+ * verbatim member names (D-CS5), member types through the module mapper.
+ * Demand-driven: conversion happens only for names the emission scan
+ * already references — dead carriers impossible by construction.
+ */
+export function convertInternalInterfaceCarrier(
+  iface: import("ts-morph").InterfaceDeclaration,
+  memberMapper: (typeText: string, optional: boolean) => string = mapPublicMemberType,
+): string {
+  const name = iface.getName();
+  const lines: string[] = [];
+  const jsdoc = iface.getJsDocs()[0]?.getDescription().trim();
+  if (jsdoc) {
+    lines.push("/// <summary>");
+    for (const l of jsdoc.split("\n")) {
+      const clean = l.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      if (clean) lines.push(`/// ${clean}`);
+    }
+    lines.push("/// </summary>");
+  } else {
+    lines.push(`/// <summary>Carrier converted from the reference internal interface ${name}.</summary>`);
+  }
+  lines.push(`public sealed class ${name}\n{\n`);
+  for (const prop of iface.getProperties()) {
+    const propName = prop.getName();
+    const typeText = prop.getTypeNode()?.getText() ?? "unknown";
+    const optional = prop.hasQuestionToken();
+    const mapped = memberMapper(typeText, optional);
+    const needsNullForgiving = !optional && isReferenceMapped(mapped) && !mapped.endsWith("?");
+    const zeroInit = needsNullForgiving ? " = null!;" : ";";
+    lines.push(`    /// <summary>Wire field ${propName}.</summary>\n`);
+    lines.push(`    public ${mapped} ${propName}${zeroInit}\n`);
+  }
+  lines.push("}\n");
+  return lines.join("\n");
+}
+
 /** reference-type test on a mapped C# type — drives the = null! carrier idiom. */
 export function isReferenceMapped(mapped: string): boolean {
   const base = mapped.replace(/\?$/, "");
@@ -256,6 +297,10 @@ export function convertPublicInterface(
 
 export function mapPublicMemberType(typeText: string, optional: boolean): string {
   const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
+  // inline string-literal unions — same collapse as the dal-side rule and the
+  // registered-alias family: the member position carries string exactly (the
+  // ext-json Scope discriminator, round-15 W-A consolidation).
+  if (/^"[^"]*"(\s*\|\s*"[^"]*")+$/.test(t)) return optional ? "string?" : "string";
   switch (t) {
     case "string": return optional ? "string?" : "string";
     case "number": return optional ? "double?" : "double";
@@ -264,7 +309,7 @@ export function mapPublicMemberType(typeText: string, optional: boolean): string
     case "any": return "object?";
     case "unknown[]": return optional ? "global::System.Collections.Generic.List<object?>?" : "global::System.Collections.Generic.List<object?>";
     case "string[]": return "global::System.Collections.Generic.List<string>";
-    case "ReadonlySet<string>": case "Set<string>": return "OrderedSet<string>";
+    case "ReadonlySet<string>": case "Set<string>": return optional ? "OrderedSet<string>?" : "OrderedSet<string>";
     case "{ tableSchema?: string; tableName?: string }": return "EntitySchemaMeta";
     case "{ entity?: string; schema?: string; allowed?: string[] }": return optional ? "SchemaDomainViolationDetails?" : "SchemaDomainViolationDetails";
     case "{ as: string; sql: string }": return optional ? "AsSqlFrame?" : "AsSqlFrame";
@@ -1695,6 +1740,14 @@ export function convertUnionFlattenedCarrier(
 export function mapDalMemberType(typeText: string, optional: boolean): string {
   const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
   const opt = (x: string) => (optional && !x.endsWith("?") && x !== "object?" ? x + "?" : x);
+  // inline string-literal unions — same collapse as the registered-alias
+  // family: the member position carries string exactly (the ext-json Scope
+  // discriminator shape measured in the round-15 W-A census).
+  if (/^"[^"]*"(\s*\|\s*"[^"]*")+$/.test(t)) return opt("string");
+  // JS Set iteration order is contractual — OrderedSet everywhere (the
+  // primitive interface mapper carried this case; the internal-interface
+  // carrier consolidation round-15 W-A generalizes it here).
+  if (t === "Set<string>") return opt("OrderedSet<string>");
   switch (t) {
     case "string": return opt("string");
     case "number": return opt("int");

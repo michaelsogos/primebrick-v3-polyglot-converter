@@ -14,7 +14,7 @@ import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton
 import { convertFunctionBody, restructureClosures, internalSignature, arrowConstSignature, convertArrowConstBody } from "./convert-module.js";
 import { convertInstanceClass } from "./convert-class.js";
 import { ConversionUnsupported, type NumKind } from "./convert-expr.js";
-import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertUnionFlattenedCarrier, analyzeUnionMembers, convertStringEnum, convertPortInterface, mapDalMemberType, mapPublicMemberType, isReferenceMapped, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
+import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertInternalInterfaceCarrier, convertUnionFlattenedCarrier, analyzeUnionMembers, convertStringEnum, convertPortInterface, mapDalMemberType, mapPublicMemberType, isReferenceMapped, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
   SPREAD_TYPE, FRAME_CARRIERS, MAP_ACCESS_TYPE, TYPE_ERROR_TYPE, LIST_CHAIN_TYPE, INTL_PART_TYPE, JS_DATE_TYPE, REGEX_EXEC_TYPE, escapeCarrierDocXml } from "./support-emit.js";
 import { emitStatements } from "./csharp-emit.js";
 import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
@@ -68,7 +68,7 @@ function resolveSibling(converterRoot: string, repoName: string): string {
  * Run the full generation for one target. Pure: returns the text — writing
  * is the caller's decision (generate writes, verify compares, never mixed).
  */
-export function generateTarget(converterRoot: string, target: ConversionTarget, resolution: ReadonlyMap<string, string> = new Map()): GenerationResult | GenerationFailure {
+export function generateTarget(converterRoot: string, target: ConversionTarget, resolution: ReadonlyMap<string, string> = new Map(), emittedFrameOwners?: Set<string>): GenerationResult | GenerationFailure {
   const errors: string[] = [];
   const refRepoName = REFERENCE_REPOS[target.referenceRepo];
   if (!refRepoName) return { target, errors: [`unknown referenceRepo '${target.referenceRepo}'`] };
@@ -229,6 +229,45 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       const mirror = mapType(expansion);
       if (mirror !== null && mirror !== "object?" && mirror !== expansion) {
         mirrors.set(alias.getName(), mirror);
+      }
+    }
+    // imported alias mirrors — cross-module transparent aliases (round-15
+    // W-B): a type alias owned by a sibling reference module is compile-time
+    // only no matter which file references it — the importing module's
+    // positions carry the same erasure. Resolution is type-directed through
+    // the import chain (aliased symbol → its alias declaration), never a
+    // name match. SequenceBound (entity-decorators) erases to the flattened
+    // SequenceDecl carrier exactly like in the owner module; the generic
+    // expansions (Partial<Record<...>> — core's SequencePartitions) resolve
+    // through the same mapType oracle as the local family.
+    for (const importDecl of sf.getImportDeclarations()) {
+      for (const named of importDecl.getNamedImports()) {
+        const localName = named.getName();
+        if (mirrors.has(localName)) continue;
+        const sym = named.getNameNode().getSymbol();
+        const aliasedSym = sym?.getAliasedSymbol();
+        const aliasedDecl = aliasedSym?.getDeclarations()[0];
+        if (!aliasedDecl || aliasedDecl.getKind() !== SyntaxKind.TypeAliasDeclaration) continue;
+        const aliasNode = (aliasedDecl as import("ts-morph").TypeAliasDeclaration).getTypeNode();
+        if (!aliasNode) continue;
+        if (aliasNode.getKind() === SyntaxKind.IntersectionType) {
+          const members = (aliasNode as import("ts-morph").IntersectionTypeNode).getTypeNodes();
+          const nonLiteral = members.filter((mm) => mm.getKind() !== SyntaxKind.TypeLiteral);
+          if (nonLiteral.length === 1) {
+            // carrier-intersection erasure — the owner module phase-flattens
+            // the literal members INTO the carrier (the ratified flattened-
+            // carrier doctrine); positions erase to the carrier mirror exactly.
+            const carrierMirror = mapType(nonLiteral[0]!.getText()) ?? nonLiteral[0]!.getText();
+            mirrors.set(localName, carrierMirror);
+            continue;
+          }
+        }
+        const expansion = aliasNode.getText().replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").trim();
+        if (expansion === localName) continue;
+        const mirror = mapType(expansion);
+        if (mirror !== null && mirror !== "object?" && mirror !== expansion) {
+          mirrors.set(localName, mirror);
+        }
       }
     }
     registerAliasedTypeMirrors(mirrors);
@@ -704,6 +743,35 @@ ${bodyText}    }
     }
   }
 
+  // member-type collision renames — a method whose PascalCase mirror collides
+  // with a type name visible in the module poisons every type reference inside
+  // the class: C# simple-name resolution finds the member group before any
+  // type, and a method group is never a type (the round-15 W-B census family —
+  // sequenceRowSpec ×18 CS0246). The rename runs on the in-memory AST through
+  // ts-morph's language-service rename, so definition and every call site move
+  // together exactly; the suffix is the mechanical disambiguator, documented,
+  // never semantic invention.
+  const moduleTypeNames = new Set(
+    [
+      ...analysis.interfaces.map((i) => i.getName()),
+      ...analysis.typeAliases.map((a) => a.getName()),
+      ...analysis.classes.map((c) => c.getName() ?? ""),
+    ].filter((n) => n.length > 0),
+  );
+  for (const cls of analysis.classes) {
+    for (const m of cls.getMethods()) {
+      const mn = m.getName();
+      if (!mn) continue;
+      if (moduleTypeNames.has(pascal(mn))) {
+        let candidate = `${mn}Method`;
+        while (moduleTypeNames.has(pascal(candidate)) || cls.getMethods().some((sib) => sib.getName() === candidate)) {
+          candidate = `${candidate}x`;
+        }
+        m.rename(candidate);
+      }
+    }
+  }
+
   // error classes — the contract errors convert through the bounded idiom;
   // deviation is loud in coverage, never approximated.
   const publicTypes: string[] = [];
@@ -1047,7 +1115,51 @@ ${bodyText}    }
   // alias carriers — the internal numeric narrowing applies uniformly
   // (carrier fields are machinery data: positions, counters, calendar
   // parts — never fractional values in the measured shapes).
+  // internal object-shaped INTERFACES — demand-driven exactly like the
+  // internal alias carriers above: a name the emission scan references
+  // materializes as a carrier; unreferenced names never emit (dead support
+  // impossible by construction). Non-exported interfaces are module
+  // machinery, never the public shape.
+  const internalIfaceTypes: string[] = [];
+  for (const iface of analysis.interfaces) {
+    if (iface.isExported()) continue;
+    if (!preScanText.includes(iface.getName())) continue;
+    try {
+      const imapper = target.memberSemantics === "internal" ? mapDalMemberType : undefined;
+      internalIfaceTypes.push(imapper ? convertInternalInterfaceCarrier(iface, imapper) : convertInternalInterfaceCarrier(iface));
+    } catch (e) {
+      throw new Error(`internal interface carrier ${iface.getName()} conversion loud: ${(e as Error).message}`);
+    }
+  }
+  // internal classes — demand-driven exactly like the interface carriers
+  // (the round-15 W-B ParamWriter family: zero exported presence, referenced
+  // throughout the converted surface). Same instance-class machinery as the
+  // exported family; per-member honesty unchanged — unresolved bodies land
+  // in seams and enumerate in coverage, the emission still happens.
+  const internalClassTypes: string[] = [];
+  for (const cls of analysis.classes) {
+    if (cls.isExported()) continue;
+    const clsName = cls.getName() ?? "";
+    if (!clsName || !preScanText.includes(clsName)) continue;
+    if (cls.getExtends() !== undefined) continue; // inheritance shapes stay out of the demand-driven family — the exported path owns them
+    try {
+      const result = convertInstanceClass(cls, constNames, internalNames, ifaceNamesWithAliases, extras);
+      internalClassTypes.push(result.classText);
+      if (result.unresolvedMembers.length === 0) {
+        coverageSymbols.push({ name: clsName, status: "converted", detail: `internal class demand-driven — ${result.convertedMembers} members` });
+      } else {
+        const detail = result.unresolvedMembers.map((u) => `${u.name}: ${u.reason.split("—")[0]?.trim().slice(0, 60)}`).join("; ");
+        coverageSymbols.push({ name: clsName, status: "unresolved", detail: `internal class emitted with ${result.unresolvedMembers.length} unresolved member(s) — ${detail.slice(0, 400)}` });
+      }
+    } catch (e) {
+      coverageSymbols.push({ name: clsName, status: "unresolved", detail: `internal class conversion loud: ${(e as Error).message.slice(0, 200)}` });
+    }
+  }
   const frameCarrierTypes: string[] = [];
+  // NOTE: anonymous-shape carriers nest inside the module static class —
+  // module-private by construction, no cross-module collision domain, so
+  // the single-owner dedupe does NOT apply here (unlike the curated
+  // namespace-level FRAME_CARRIERS family).
   for (const [, entry] of frameCarrierEntries) {
     if (!preScanText.includes(entry.carrierName)) continue;
     // the member mapper is ALWAYS the internal-narrowing one: frame-carrier
@@ -1076,7 +1188,7 @@ ${bodyText}    }
     lines.push("}\n");
     frameCarrierTypes.push(lines.join("\n"));
   }
-  const scanText = preScanText + internalAliasTypes.join("\n") + frameCarrierTypes.join("\n");
+  const scanText = preScanText + internalAliasTypes.join("\n") + internalIfaceTypes.join("\n") + internalClassTypes.join("\n") + frameCarrierTypes.join("\n");
   // shared-support ownership gate — consuming modules reference the support
   // cross-assembly (global::PrimeBrick.Core.…) and must never re-emit it:
   // the duplication was the CS0104 ambiguity verified empirically (CS-W02
@@ -1160,14 +1272,37 @@ ${bodyText}    }
       }
     }
   }
-  for (const frameName of selectedFrames) supportTypes.push(escapeCarrierDocXml(FRAME_CARRIERS[frameName]!));
-  const helperTypes: string[] = [];
-  for (const iface of analysis.interfaces) {
-    if (!iface.isExported() && scanText.includes(iface.getName())) helperTypes.push(convertInterfaceToClass(iface));
+  // frame-carrier single-owner emission (round-15 W-B): the curated carriers
+  // are namespace-level public types — a carrier demanded by TWO modules of
+  // the same assembly emitted in both is the CS0101 family measured in the
+  // probe census (RelationFacet/SequenceDecl/UniqueMembershipFrame et al.).
+  // The first target in manifest order owns the emission; every later
+  // consumer references the same namespace-level type — same assembly, same
+  // namespace, resolution exact. generateAll threads the run-scoped owner
+  // set; standalone generateTarget callers get a fresh one (never wrong,
+  // simply single-module).
+  for (const frameName of selectedFrames) {
+    const ownerKey = `${target.targetRepo}:${frameName}`;
+    if (emittedFrameOwners?.has(ownerKey)) continue;
+    emittedFrameOwners?.add(ownerKey);
+    supportTypes.push(escapeCarrierDocXml(FRAME_CARRIERS[frameName]!));
   }
+  const helperTypes: string[] = [];
+  // internal object-shaped interfaces — the demand-driven internalIfaceTypes
+  // loop owns this family now (round-15 W-A): the primitive path emitted a
+  // PRIVATE nested carrier invisible to the instance-class consumers (the
+  // repository CS0246 census) and object?-flattened every member — the rich
+  // mapper carrier supersedes it exactly.
   // internal type-alias carriers — precomputed before the support scan so
   // their bodies feed frame selection; emitted exactly once, scan-driven.
-  for (const text of internalAliasTypes) helperTypes.push(text);
+  // internal carriers are PUBLIC namespace-level types, never nested shells:
+  // the instance-class consumers reference them cross-class (the round-15
+  // RepositoryOps-nesting bug — MatchCondition/SequenceRowSpec invisible to
+  // the Repository class CS0246 ×22). helperTypes nests inside the module
+  // static class by design; the carrier families route through publicTypes.
+  for (const text of internalAliasTypes) publicTypes.push(text);
+  for (const text of internalIfaceTypes) publicTypes.push(text);
+  for (const text of internalClassTypes) publicTypes.push(text);
   for (const text of frameCarrierTypes) helperTypes.push(text);
 
   const emittedText = emitSkeleton({
@@ -1210,12 +1345,13 @@ export function generateAll(converterRoot: string, manifest: ConversionManifest)
   }
   const results: GenerationResult[] = [];
   const failures: GenerationFailure[] = [];
+  const emittedFrameOwners = new Set<string>();
   for (const target of manifest.targets) {
     // Lane dispatch — the two emission paths share the input channel
     // doctrine (ts-morph analysis of the fingerprinted TS source) and the
     // result/coverage shapes, never the conversion machinery: cs converts
     // T1/T2-first, rust is fragment-first (rs-emit.ts header documents why).
-    const r = target.lang === "rs" ? generateTargetRs(converterRoot, target) : generateTarget(converterRoot, target, resolution);
+    const r = target.lang === "rs" ? generateTargetRs(converterRoot, target) : generateTarget(converterRoot, target, resolution, emittedFrameOwners);
     if (isFailure(r)) failures.push(r);
     else results.push(r);
   }

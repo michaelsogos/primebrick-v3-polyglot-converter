@@ -90,24 +90,6 @@
       "orderedSetOwner": true
     },
     {
-      "source": "src/repository/repository.ts",
-      "referenceRepo": "dal",
-      "targetNamespace": "PrimeBrick.Dal.Pg",
-      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/Repository.cs",
-      "targetRepo": "dal-cs",
-      "symbols": {
-        "eventSafeRecord": "RepositoryOps.EventSafeRecord",
-        "isAuditableEntity": "RepositoryOps.IsAuditableEntity",
-        "buildReturningClause": "RepositoryOps.BuildReturningClause",
-        "pickReturningRow": "RepositoryOps.PickReturningRow",
-        "finalizeReturningRow": "RepositoryOps.FinalizeReturningRow"
-      },
-      "exclusions": {
-        "Queryable": "driver-boundary seam \u00e2\u20ac\u201d hand-written native shell per the ratified MG2 design (recording fake in testee, Npgsql thin shell live); the generated references resolve to the shell type verbatim",
-        "noopLogger": "LoggerPort engine-port binding \u00e2\u20ac\u201d the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
-      }
-    },
-    {
       "source": "src/types/types.ts",
       "referenceRepo": "dal",
       "targetNamespace": "PrimeBrick.Dal.Pg",
@@ -282,6 +264,24 @@
       "symbols": {},
       "exclusions": {
         "createStream": "engine-seam class-B: the module is a pg-query-stream driver adapter end-to-end \u2014 pool/client lifecycle, async-iterable cursor, zero portable logic. The mirror world streams through NpgsqlDataReader machinery that shares no shape with the pg driver API \u2014 the streaming shell lands with the Npgsql driver implementation work, outside conversion scope (round-14 wave-3 conversion decision, user-flagged in the session report)"
+      }
+    },
+    {
+      "source": "src/repository/repository.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/Repository.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "eventSafeRecord": "RepositoryOps.EventSafeRecord",
+        "isAuditableEntity": "RepositoryOps.IsAuditableEntity",
+        "buildReturningClause": "RepositoryOps.BuildReturningClause",
+        "pickReturningRow": "RepositoryOps.PickReturningRow",
+        "finalizeReturningRow": "RepositoryOps.FinalizeReturningRow"
+      },
+      "exclusions": {
+        "Queryable": "driver-boundary seam \u00e2\u20ac\u201d hand-written native shell per the ratified MG2 design (recording fake in testee, Npgsql thin shell live); the generated references resolve to the shell type verbatim",
+        "noopLogger": "LoggerPort engine-port binding \u00e2\u20ac\u201d the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
       }
     },
     {

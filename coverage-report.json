@@ -441,118 +441,6 @@
       ]
     },
     {
-      "source": "src/repository/repository.ts",
-      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/Repository.cs",
-      "symbols": [
-        {
-          "name": "resolveReasonSets",
-          "status": "converted"
-        },
-        {
-          "name": "escapeLiteral",
-          "status": "converted"
-        },
-        {
-          "name": "findPkColumn",
-          "status": "converted"
-        },
-        {
-          "name": "hasSurrogateId",
-          "status": "converted"
-        },
-        {
-          "name": "assertUuidV7Value",
-          "status": "converted"
-        },
-        {
-          "name": "auditEntityId",
-          "status": "converted"
-        },
-        {
-          "name": "entityUpdatedAt",
-          "status": "converted"
-        },
-        {
-          "name": "identityWhere",
-          "status": "converted"
-        },
-        {
-          "name": "identitySelfExclusion",
-          "status": "converted"
-        },
-        {
-          "name": "findVersionColumn",
-          "status": "converted"
-        },
-        {
-          "name": "extractVersion",
-          "status": "converted"
-        },
-        {
-          "name": "disambiguateZeroRows",
-          "status": "unresolved",
-          "detail": "unsupported construct: db.query(...) — member call on library-domained surface (type 'import(\"D:/git/primebrick/primebrick-dal-v3/src/repository/r') — engine/library methods convert through the idiom tables or not at all; verbatim passthrough is the fail-open lie"
-        },
-        {
-          "name": "assertWriteActor",
-          "status": "converted"
-        },
-        {
-          "name": "applyWriteOnlyAuditDelta",
-          "status": "unresolved",
-          "detail": "unsupported construct: type annotation '{ old: unknown; new: unknown }' — not in the internal type table"
-        },
-        {
-          "name": "remapReturningRow",
-          "status": "converted"
-        },
-        {
-          "name": "autoBatchSize",
-          "status": "converted"
-        },
-        {
-          "name": "eventSafeRecord",
-          "status": "converted"
-        },
-        {
-          "name": "isAuditableEntity",
-          "status": "converted"
-        },
-        {
-          "name": "buildReturningClause",
-          "status": "converted"
-        },
-        {
-          "name": "pickReturningRow",
-          "status": "converted"
-        },
-        {
-          "name": "finalizeReturningRow",
-          "status": "converted"
-        },
-        {
-          "name": "Repository",
-          "status": "unresolved",
-          "detail": "instance-class emitted with 55 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent: unsupported construct: parameter 'evt' of emitEntityEvent; bulkBegin: unsupported construct: return type of bulkBegin; assertBulkAlive body: unsupported construct: Date.now(...); obliviateRows: unsupported construct: parameter 'targets' of obliviateRows; fleDecryptPorts: unsupported construct: return type of fleD"
-        },
-        {
-          "name": "Queryable",
-          "status": "excluded",
-          "detail": "driver-boundary seam â€” hand-written native shell per the ratified MG2 design (recording fake in testee, Npgsql thin shell live); the generated references resolve to the shell type verbatim"
-        },
-        {
-          "name": "REPO_INTERNAL",
-          "status": "converted",
-          "detail": "unique-symbol construction token — static readonly object, reference-identity gate"
-        },
-        {
-          "name": "noopLogger",
-          "status": "excluded",
-          "detail": "LoggerPort engine-port binding â€” the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
-        }
-      ]
-    },
-    {
       "source": "src/types/types.ts",
       "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DalTypes.cs",
       "symbols": [
@@ -1509,6 +1397,11 @@
           "name": "VECTOR_OPS",
           "status": "converted",
           "detail": "deterministic data set — ordered-set emission"
+        },
+        {
+          "name": "ParamWriter",
+          "status": "converted",
+          "detail": "internal class demand-driven — 1 members"
         }
       ]
     },
@@ -1520,6 +1413,118 @@
           "name": "createStream",
           "status": "excluded",
           "detail": "engine-seam class-B: the module is a pg-query-stream driver adapter end-to-end — pool/client lifecycle, async-iterable cursor, zero portable logic. The mirror world streams through NpgsqlDataReader machinery that shares no shape with the pg driver API — the streaming shell lands with the Npgsql driver implementation work, outside conversion scope (round-14 wave-3 conversion decision, user-flagged in the session report)"
+        }
+      ]
+    },
+    {
+      "source": "src/repository/repository.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/Repository.cs",
+      "symbols": [
+        {
+          "name": "resolveReasonSets",
+          "status": "converted"
+        },
+        {
+          "name": "escapeLiteral",
+          "status": "converted"
+        },
+        {
+          "name": "findPkColumn",
+          "status": "converted"
+        },
+        {
+          "name": "hasSurrogateId",
+          "status": "converted"
+        },
+        {
+          "name": "assertUuidV7Value",
+          "status": "converted"
+        },
+        {
+          "name": "auditEntityId",
+          "status": "converted"
+        },
+        {
+          "name": "entityUpdatedAt",
+          "status": "converted"
+        },
+        {
+          "name": "identityWhere",
+          "status": "converted"
+        },
+        {
+          "name": "identitySelfExclusion",
+          "status": "converted"
+        },
+        {
+          "name": "findVersionColumn",
+          "status": "converted"
+        },
+        {
+          "name": "extractVersion",
+          "status": "converted"
+        },
+        {
+          "name": "disambiguateZeroRows",
+          "status": "unresolved",
+          "detail": "unsupported construct: db.query(...) — member call on library-domained surface (type 'import(\"D:/git/primebrick/primebrick-dal-v3/src/repository/r') — engine/library methods convert through the idiom tables or not at all; verbatim passthrough is the fail-open lie"
+        },
+        {
+          "name": "assertWriteActor",
+          "status": "converted"
+        },
+        {
+          "name": "applyWriteOnlyAuditDelta",
+          "status": "unresolved",
+          "detail": "unsupported construct: type annotation '{ old: unknown; new: unknown }' — not in the internal type table"
+        },
+        {
+          "name": "remapReturningRow",
+          "status": "converted"
+        },
+        {
+          "name": "autoBatchSize",
+          "status": "converted"
+        },
+        {
+          "name": "eventSafeRecord",
+          "status": "converted"
+        },
+        {
+          "name": "isAuditableEntity",
+          "status": "converted"
+        },
+        {
+          "name": "buildReturningClause",
+          "status": "converted"
+        },
+        {
+          "name": "pickReturningRow",
+          "status": "converted"
+        },
+        {
+          "name": "finalizeReturningRow",
+          "status": "converted"
+        },
+        {
+          "name": "Repository",
+          "status": "unresolved",
+          "detail": "instance-class emitted with 55 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent: unsupported construct: parameter 'evt' of emitEntityEvent; bulkBegin: unsupported construct: return type of bulkBegin; assertBulkAlive body: unsupported construct: Date.now(...); obliviateRows: unsupported construct: parameter 'targets' of obliviateRows; fleDecryptPorts: unsupported construct: return type of fleD"
+        },
+        {
+          "name": "Queryable",
+          "status": "excluded",
+          "detail": "driver-boundary seam â€” hand-written native shell per the ratified MG2 design (recording fake in testee, Npgsql thin shell live); the generated references resolve to the shell type verbatim"
+        },
+        {
+          "name": "REPO_INTERNAL",
+          "status": "converted",
+          "detail": "unique-symbol construction token — static readonly object, reference-identity gate"
+        },
+        {
+          "name": "noopLogger",
+          "status": "excluded",
+          "detail": "LoggerPort engine-port binding â€” the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
         }
       ]
     }

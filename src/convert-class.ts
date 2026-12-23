@@ -344,6 +344,15 @@ function convertMethod(
       }
     }
     if (bounded) {
+      // the stripped overload's own signature must apply the same substitution
+      // the forward performs: the return type (and any parameter position)
+      // mentioning a defaulted parameter carries the default's name instead —
+      // TResult is not in scope on the stripped overload (round-15 W-B census:
+      // CS0246 TResult ×8 + the CS8714 object?/notnull family at the forward).
+      let strippedRet = ret;
+      for (const [dk, dv] of forwardMap) {
+        strippedRet = strippedRet.replace(new RegExp(`\\b${dk}\\b`, "g"), dv);
+      }
       const strippedNames = generics.typeParamNames.filter((n) => !generics.defaultedNames.includes(n));
       const strippedSuffix = strippedNames.length > 0 ? `<${strippedNames.join(", ")}>` : "";
       const appliedArgs = generics.typeParamNames.map((n) => forwardMap.get(n) ?? n).join(", ");
@@ -353,7 +362,7 @@ function convertMethod(
       const returnKeyword = isVoidRet ? "" : "return ";
       const defaultsDetail = [...forwardMap.entries()].map(([k, v]) => `${k} = ${v}`).join(", ");
       out.push(`    /// <summary>Forwarding overload — the exact mirror of the reference default type arguments (${defaultsDetail}).</summary>\n`);
-      out.push(`    ${scope} ${asyncModifier}${ret} ${pascal(name)}${strippedSuffix}(${parms.join(", ")})${whereText}\n    {\n`);
+      out.push(`    ${scope} ${asyncModifier}${strippedRet} ${pascal(name)}${strippedSuffix}(${parms.join(", ")})${whereText}\n    {\n`);
       out.push(`        ${returnKeyword}${awaitPrefix}${pascal(name)}<${appliedArgs}>(${paramNames});\n`);
       out.push(`    }\n\n`);
     } else {

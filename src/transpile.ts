@@ -542,7 +542,18 @@ export function mapType(typeText: string): string | null {
         if (rcommaAt > 0) {
           const rawVal = recArgs.slice(rcommaAt + 1).trim();
           if (rawVal === "unknown" || rawVal === "any") return "global::PrimeBrick.Core.ExtJsonObject";
-          const rk = mapType(recArgs.slice(0, rcommaAt).trim()) ?? "object?";
+          // Record keys are strings at runtime by ECMAScript construction —
+          // every key type TS admits (string subtypes, union literals,
+          // branded strings, numbers) coerces to the string keyspace; the
+          // only exception is an exactly-symbol key (never a Record shape
+          // in the measured reference). Collapsing the key mirror to string
+          // is therefore EXACT, never a bet — same doctrine as the keyof
+          // erasure below (the round-15 W-B SequenceSezToken census family:
+          // the cross-module union alias is invisible to the importing
+          // module, and verbatim passthrough emits a type that does not
+          // exist in the mirror world).
+          const rawKey = recArgs.slice(0, rcommaAt).trim();
+          const rk = rawKey === "symbol" ? (mapType(rawKey) ?? "object?") : "string";
           const rv = mapType(rawVal) ?? "object?";
           return `global::System.Collections.Generic.Dictionary<${rk}, ${rv}>`;
         }
