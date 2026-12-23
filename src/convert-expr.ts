@@ -2176,6 +2176,38 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         }
       }
 
+      // verbatim member-call passthrough — the LAST resort, gated type-
+      // directed (round-13): the verbatim method name is exact ONLY on
+      // surface that carries verbatim members by ratified doctrine — port
+      // interfaces (D-CS5 behavioral contracts), instance classes, frame
+      // delegate properties, all declared in the reference program. Engine
+      // and library surface NEVER passes: a method the idiom tables did not
+      // claim is a conversion decision, and copying it verbatim is the
+      // fail-open lie this round kills (the measured Repository.cs leaks —
+      // Date.now / Promise.all / .catch / Object.assign — all lib-domained).
+      // The discriminator is declaration provenance: a receiver type whose
+      // declarations live ONLY in library files (TypeScript libs, node
+      // type packages) answers library surface — loud; any declaration in
+      // the reference program is the converted verbatim surface — pass.
+      {
+        const recvType = recvNode.getType();
+        const sym = recvType.getSymbol();
+        const decls = sym?.getDeclarations() ?? [];
+        const isLibFile = (fp: string): boolean => {
+          const norm = fp.replaceAll("\\", "/");
+          const base = norm.slice(norm.lastIndexOf("/") + 1);
+          return (base.startsWith("lib.") && base.endsWith(".d.ts")) || norm.includes("/node_modules/");
+        };
+        const hasProgramDeclaration = decls.some((d) => !isLibFile(d.getSourceFile().getFilePath()));
+        // an untyped/declarationless receiver can never be judged — the
+        // conservative direction is loudness, never the benefit of the doubt.
+        if (!hasProgramDeclaration) {
+          throw new ConversionUnsupported(
+            `${recvNode.getText().slice(0, 40)}.${methodName}(...)`,
+            `member call on library-domained surface (type '${recvType.getText().slice(0, 60)}') — engine/library methods convert through the idiom tables or not at all; verbatim passthrough is the fail-open lie`,
+          );
+        }
+      }
       return call(member(convertExpr(recvNode, ctx), methodName), args.map((a) => convertExpr(a, ctx)));
     }
 
@@ -2206,7 +2238,41 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       if (ctx.closureMethods.has(name)) {
         return call(ident(pascal(name)), projectStructurally(ce, args, args.map((a) => convertExpr(a, ctx)), ctx));
       }
-      return call(ident(name), projectStructurally(ce, args, args.map((a) => convertExpr(a, ctx)), ctx));
+      // bare-identifier fallthrough — gated on LOCALITY (round-13): the
+      // verbatim name is exact exactly for function-valued LOCALS — arrow
+      // consts declared inside the body (the mirror emits a local delegate
+      // carrying the exact name), parameters, destructured bindings. The
+      // reference compiling IS the proof of function-valuedness (TS2802
+      // rejects calling a non-function), so locality alone discriminates.
+      // Module-level callees are claimed by the machinery above (internal
+      // functions, closure methods — all PascalCase mirrors, where verbatim
+      // would be the lie); anything unresolved locally is the fail-open
+      // shape this round kills — loud, coverage-measured.
+      {
+        const sym = (exprNode as import("ts-morph").Identifier).getSymbol();
+        const decls = sym?.getDeclarations() ?? [];
+        const isLocalCallee = decls.some((d) => {
+          const dk = d.getKind();
+          if (dk === SyntaxKind.Parameter || dk === SyntaxKind.BindingElement) return true;
+          if (dk === SyntaxKind.VariableDeclaration) {
+            // local exactly inside a block (a function/loop body) — module-level
+            // variable statements are direct SourceFile children, never local.
+            return d.getFirstAncestorByKind(SyntaxKind.Block) !== undefined;
+          }
+          // nested function declarations inside bodies are local too.
+          if (dk === SyntaxKind.FunctionDeclaration) {
+            return d.getFirstAncestorByKind(SyntaxKind.Block) !== undefined;
+          }
+          return false;
+        });
+        if (isLocalCallee) {
+          return call(ident(name), projectStructurally(ce, args, args.map((a) => convertExpr(a, ctx)), ctx));
+        }
+      }
+      throw new ConversionUnsupported(
+        `bare call '${name}(...)'`,
+        "the callee is neither an internal function, an imported converted symbol, a mapped engine seam, nor a local function-valued binding — the verbatim fallthrough is closed; the resolution must be modelled explicitly",
+      );
     }
 
     throw new ConversionUnsupported(`call target shape ${exprNode.getKindName()}`, "not in the call idiom table");

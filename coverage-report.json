@@ -463,7 +463,7 @@
         {
           "name": "assertUuidV7Value",
           "status": "unresolved",
-          "detail": "unsupported construct: String(unknown) — non-string operand stringification is a conversion decision — the identity covers string operands exactly"
+          "detail": "unsupported construct: bare call 'isUuidV7(...)' — the callee is neither an internal function, an imported converted symbol, a mapped engine seam, nor a local function-valued binding — the verbatim fallthrough is closed; the resolution must be modelled explicitly"
         },
         {
           "name": "auditEntityId",
@@ -475,11 +475,13 @@
         },
         {
           "name": "identityWhere",
-          "status": "converted"
+          "status": "unresolved",
+          "detail": "unsupported construct: bare call 'quoteIdent(...)' — the callee is neither an internal function, an imported converted symbol, a mapped engine seam, nor a local function-valued binding — the verbatim fallthrough is closed; the resolution must be modelled explicitly"
         },
         {
           "name": "identitySelfExclusion",
-          "status": "converted"
+          "status": "unresolved",
+          "detail": "unsupported construct: bare call 'quoteIdent(...)' — the callee is neither an internal function, an imported converted symbol, a mapped engine seam, nor a local function-valued binding — the verbatim fallthrough is closed; the resolution must be modelled explicitly"
         },
         {
           "name": "findVersionColumn",
@@ -491,7 +493,8 @@
         },
         {
           "name": "disambiguateZeroRows",
-          "status": "converted"
+          "status": "unresolved",
+          "detail": "unsupported construct: bare call 'quoteIdent(...)' — the callee is neither an internal function, an imported converted symbol, a mapped engine seam, nor a local function-valued binding — the verbatim fallthrough is closed; the resolution must be modelled explicitly"
         },
         {
           "name": "assertWriteActor",
@@ -520,7 +523,8 @@
         },
         {
           "name": "buildReturningClause",
-          "status": "converted"
+          "status": "unresolved",
+          "detail": "unsupported construct: bare call 'quoteIdent(...)' — the callee is neither an internal function, an imported converted symbol, a mapped engine seam, nor a local function-valued binding — the verbatim fallthrough is closed; the resolution must be modelled explicitly — no fragment ledger entry for structural hash 2c543dbf6bd9ee77"
         },
         {
           "name": "pickReturningRow",
@@ -528,12 +532,13 @@
         },
         {
           "name": "finalizeReturningRow",
-          "status": "converted"
+          "status": "unresolved",
+          "detail": "unsupported construct: bare call 'hydrateEntityRow(...)' — the callee is neither an internal function, an imported converted symbol, a mapped engine seam, nor a local function-valued binding — the verbatim fallthrough is closed; the resolution must be modelled explicitly — no fragment ledger entry for structural hash 89337765b2ea0248"
         },
         {
           "name": "Repository",
           "status": "unresolved",
-          "detail": "instance-class emitted with 39 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent: unsupported construct: parameter 'evt' of emitEntityEvent; bulkBegin: unsupported construct: return type of bulkBegin; obliviateRows: unsupported construct: parameter 'targets' of obliviateRows; fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findById: unsupported construct: parameter 'id'"
+          "detail": "instance-class emitted with 58 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent: unsupported construct: parameter 'evt' of emitEntityEvent; emitBulkEntityEvents body: unsupported construct: bare call 'newUuidV7(...)'; bulkBegin: unsupported construct: return type of bulkBegin; assertBulkAlive body: unsupported construct: Date.now(...); obliviateRows: unsupported construct: parameter 'targets'"
         },
         {
           "name": "Queryable",
