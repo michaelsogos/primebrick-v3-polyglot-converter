@@ -24,6 +24,7 @@
  * class emission still happens, exactly like function-level seams.
  */
 import type { ClassDeclaration, MethodDeclaration, ParameterDeclaration, TypeNode } from "ts-morph";
+import { SyntaxKind } from "ts-morph";
 import type { CsStmt } from "./csharp-emit.js";
 import { emitStatements } from "./csharp-emit.js";
 import { convertStatements, typeNodeToCs } from "./convert-stmt.js";
@@ -42,6 +43,22 @@ export interface ClassConversionResult {
 /** annotation → C# type with checker fallback — same rule as internalSignature. */
 function annotationToCs(typeNode: TypeNode | undefined): string {
   const text = typeNode?.getText() ?? "unknown";
+  // union assignability collapse — A|B where either member is assignable to
+  // the other IS the wider member exactly: the union admits precisely the
+  // values the wider type admits (the round-15 W-B WriteOptions<TEntity> |
+  // AuditableWriteOptions<TEntity> census — the intersection subtype IS-A
+  // base, the union is compile-time refinement over the same domain).
+  // Checker-proven through isAssignableTo, never textual; null/undefined
+  // unions never collapse (neither direction assigns), literal unions never
+  // collapse — the rule fires exactly on the subtype family.
+  if (typeNode && typeNode.getKind() === SyntaxKind.UnionType) {
+    const unionParts = (typeNode as import("ts-morph").UnionTypeNode).getTypeNodes();
+    if (unionParts.length === 2) {
+      const [pa, pb] = unionParts;
+      if (pa!.getType().isAssignableTo(pb!.getType())) return annotationToCs(pb);
+      if (pb!.getType().isAssignableTo(pa!.getType())) return annotationToCs(pa);
+    }
+  }
   // typeof-token type query — `typeof REPO_INTERNAL` is the identity-token
   // type; the converted token is object-typed, so the parameter is object.
   if (/^typeof [A-Z][A-Z0-9_]*$/.test(text)) return "object";

@@ -7,7 +7,7 @@
  */
 import type { InterfaceDeclaration } from "ts-morph";
 import { SyntaxKind } from "ts-morph";
-import { csIdent, mapType, isStringUnionAlias } from "./transpile.js";
+import { csIdent, mapType, isStringUnionAlias, aliasedTypeMirror } from "./transpile.js";
 import { COLUMN_META_SHAPE } from "./megaframe-keys.js";
 
 /** the ordered object node — the ratified value-model type (public API). */
@@ -297,6 +297,11 @@ export function convertPublicInterface(
 
 export function mapPublicMemberType(typeText: string, optional: boolean): string {
   const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
+  // transparent-alias mirrors — same doctrine as the dal-side mapper (never
+  // a parallel table): compile-time-only aliases erase in member positions
+  // exactly like in standalone type positions.
+  const pm = aliasedTypeMirror(t);
+  if (pm !== undefined) return optional && !pm.endsWith("?") && pm !== "object?" ? pm + "?" : pm;
   // inline string-literal unions — same collapse as the dal-side rule and the
   // registered-alias family: the member position carries string exactly (the
   // ext-json Scope discriminator, round-15 W-A consolidation).
@@ -1518,7 +1523,27 @@ export function convertTypeAliasCarrier(
     if (!lit || refs.length !== 1) {
       throw new Error(`type alias ${name} intersection outside the bounded shape (one reference + one literal)`);
     }
-    const refText = (refs[0]?.getText() ?? "").replace(/<[^>]*>$/, "");
+    const rawRefText = (refs[0]?.getText() ?? "").trim();
+    // Omit<Iface, "keys"> & TypeLiteral — the compile-time subtraction is
+    // pure type theater over the SAME flat field set: the carrier flattens
+    // to the interface members minus the omitted keys plus the literal
+    // members (which re-type the omitted positions exactly — the round-15
+    // SequenceRowSpecRaw family: pattern arrives text, exits parsed, the
+    // raw phase carries the string exactly like the reference).
+    const omitMatch = /^Omit<(\w+),\s*([^>]+)>$/.exec(rawRefText);
+    if (omitMatch) {
+      const iface = alias.getSourceFile().getInterface(omitMatch[1]!);
+      if (!iface) {
+        throw new Error(`type alias ${name} Omit reference '${omitMatch[1]}' is not an interface sibling in the module`);
+      }
+      const omitKeys = new Set(
+        omitMatch[2]!.split("|").map((s) => s.trim().replace(/^"|"$/g, "")).filter((s) => s.length > 0),
+      );
+      const kept = iface.getProperties().filter((pr) => !omitKeys.has(pr.getName()));
+      extraMembers = [...kept, ...(lit as import("ts-morph").TypeLiteralNode).getMembers()];
+      literal = lit as import("ts-morph").TypeLiteralNode;
+    } else {
+    const refText = rawRefText.replace(/<[^>]*>$/, "");
     const sibling = alias.getSourceFile().getTypeAlias(refText);
     const siblingNode = sibling?.getTypeNode();
     if (!siblingNode || siblingNode.getKind() !== SyntaxKind.TypeLiteral) {
@@ -1526,6 +1551,7 @@ export function convertTypeAliasCarrier(
     }
     extraMembers = [...(siblingNode as import("ts-morph").TypeLiteralNode).getMembers(), ...(lit as import("ts-morph").TypeLiteralNode).getMembers()];
     literal = lit as import("ts-morph").TypeLiteralNode;
+    }
   } else if (!typeNode || typeNode.getKind() !== SyntaxKind.TypeLiteral) {
     throw new Error(`type alias ${name} is not an object literal shape — outside the carrier idiom`);
   } else {
@@ -1740,6 +1766,13 @@ export function convertUnionFlattenedCarrier(
 export function mapDalMemberType(typeText: string, optional: boolean): string {
   const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
   const opt = (x: string) => (optional && !x.endsWith("?") && x !== "object?" ? x + "?" : x);
+  // transparent-alias mirrors apply in member positions exactly like in
+  // standalone type positions — the alias is compile-time-only regardless
+  // of where it appears (the round-15 W-B SequencePattern family: the
+  // cross-assembly qualified owner reaches carrier members through the
+  // same registry, never a parallel table).
+  const dm = aliasedTypeMirror(t);
+  if (dm !== undefined) return opt(dm);
   // inline string-literal unions — same collapse as the registered-alias
   // family: the member position carries string exactly (the ext-json Scope
   // discriminator shape measured in the round-15 W-A census).

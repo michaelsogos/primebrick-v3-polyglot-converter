@@ -163,6 +163,13 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
     // never silently dropped — the coverage gate measures them unresolved.
     if (ta.isExported()) typeAliases.push(ta);
     else if (ta.getTypeNode()?.getKind() === SyntaxKind.TypeLiteral) internalTypeAliases.push(ta);
+    // intersection aliases join the internal-carrier family (round-15 W-B —
+    // the SequenceRowSpecRaw Omit-intersection): the carrier conversion owns
+    // the bounded shapes (sibling-literal intersections, Omit & literal) and
+    // stays loud on anything else. Brand-intersections never reach emission
+    // — the erasure mirror resolves every position first, the demand gate
+    // never fires on a name no emission text references.
+    else if (ta.getTypeNode()?.getKind() === SyntaxKind.IntersectionType) internalTypeAliases.push(ta);
   }
   for (const cls of sf.getClasses()) classes.push(cls);
   for (const vs of sf.getVariableStatements()) {
@@ -587,6 +594,15 @@ export function mapType(typeText: string): string | null {
         const head = carrierGapp[1];
         const args = (carrierGapp[2] ?? "").split(",").map((a) => {
           const inner = a.trim();
+          // any/unknown in type-argument position erases to object? — the
+          // uniform non-null experiment (round-15 W-B) is REVERTED: the
+          // nullability annotation is compile-time-only, but Roslyn treats
+          // object vs object? mismatches across positions as CS8619 errors
+          // in this assembly's configuration, and a uniform object erasure
+          // clashed against the object? positions the rest of the pipeline
+          // produces (the QueryDsl perimeter regression measured). The
+          // constraint-satisfying cases resolve through the union-collapse
+          // machinery instead — the exact path, never the erasure hack.
           if (inner === "any" || inner === "unknown") return "object?";
           if (inner === "TEntity" || inner === "TResult" || /^T[A-Z]\w*$/.test(inner)) return inner;
           return mapType(inner) ?? "object?";

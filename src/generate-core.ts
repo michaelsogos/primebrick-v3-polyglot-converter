@@ -247,26 +247,53 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
         const sym = named.getNameNode().getSymbol();
         const aliasedSym = sym?.getAliasedSymbol();
         const aliasedDecl = aliasedSym?.getDeclarations()[0];
-        if (!aliasedDecl || aliasedDecl.getKind() !== SyntaxKind.TypeAliasDeclaration) continue;
-        const aliasNode = (aliasedDecl as import("ts-morph").TypeAliasDeclaration).getTypeNode();
-        if (!aliasNode) continue;
-        if (aliasNode.getKind() === SyntaxKind.IntersectionType) {
-          const members = (aliasNode as import("ts-morph").IntersectionTypeNode).getTypeNodes();
-          const nonLiteral = members.filter((mm) => mm.getKind() !== SyntaxKind.TypeLiteral);
-          if (nonLiteral.length === 1) {
-            // carrier-intersection erasure — the owner module phase-flattens
-            // the literal members INTO the carrier (the ratified flattened-
-            // carrier doctrine); positions erase to the carrier mirror exactly.
-            const carrierMirror = mapType(nonLiteral[0]!.getText()) ?? nonLiteral[0]!.getText();
-            mirrors.set(localName, carrierMirror);
-            continue;
+        if (!aliasedDecl) continue;
+        if (aliasedDecl.getKind() === SyntaxKind.TypeAliasDeclaration) {
+          const aliasNode = (aliasedDecl as import("ts-morph").TypeAliasDeclaration).getTypeNode();
+          if (!aliasNode) continue;
+          if (aliasNode.getKind() === SyntaxKind.IntersectionType) {
+            const members = (aliasNode as import("ts-morph").IntersectionTypeNode).getTypeNodes();
+            const nonLiteral = members.filter((mm) => mm.getKind() !== SyntaxKind.TypeLiteral);
+            if (nonLiteral.length === 1) {
+              // carrier-intersection erasure — the owner module phase-flattens
+              // the literal members INTO the carrier (the ratified flattened-
+              // carrier doctrine); positions erase to the carrier mirror exactly.
+              const carrierMirror = mapType(nonLiteral[0]!.getText()) ?? nonLiteral[0]!.getText();
+              mirrors.set(localName, carrierMirror);
+              continue;
+            }
           }
+          const expansion = aliasNode.getText().replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").trim();
+          if (expansion === localName) continue;
+          const mirror = mapType(expansion);
+          if (mirror !== null && mirror !== "object?" && mirror !== expansion) {
+            mirrors.set(localName, mirror);
+          }
+          continue;
         }
-        const expansion = aliasNode.getText().replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").trim();
-        if (expansion === localName) continue;
-        const mirror = mapType(expansion);
-        if (mirror !== null && mirror !== "object?" && mirror !== expansion) {
-          mirrors.set(localName, mirror);
+        // cross-assembly type ownership (round-15 W-B) — an imported type whose
+        // declaration lives in a converted CORE module materializes in the core
+        // assembly; positions in this module reference the qualified mirror.
+        // Type-directed exactly like the alias family: the checker resolves the
+        // symbol identity through the import chain, never a name match. Bounded
+        // to declarations physically inside primebrick-v3-core sources — the
+        // only cross-assembly owner the census measured (SequencePattern);
+        // same-namespace owners need no qualification, non-target modules must
+        // never gain a phantom reference (the crypto seam family stays loud).
+        if (aliasedDecl.getKind() === SyntaxKind.InterfaceDeclaration || aliasedDecl.getKind() === SyntaxKind.ClassDeclaration) {
+          const declPath = aliasedDecl.getSourceFile().getFilePath().replace(/\\/g, "/");
+          // cross-package imports resolve to the built .d.ts (dist/), not the
+          // source — the ownership identity is the reference REPOSITORY, so
+          // the match is on the repo path segment, never the inner layout
+          // (probe-verified: SequencePattern → primebrick-v3-core/dist/…d.ts).
+          // frame-carrier-owned names never qualify: the curated registry
+          // emits those carriers INSIDE this assembly (entity-meta shapes —
+          // RelationFacet/DictFacet are core-TYPE positions in the reference
+          // but the conversion owns them as transitional frame carriers
+          // until core entity-meta converts — the batch-12 ledgered seam).
+          if (declPath.includes("/primebrick-v3-core/") && target.targetRepo !== "core-cs" && !(localName in FRAME_CARRIERS)) {
+            mirrors.set(localName, `global::PrimeBrick.Core.${aliasedSym?.getName() ?? localName}`);
+          }
         }
       }
     }
@@ -1094,8 +1121,14 @@ ${bodyText}    }
   // BEFORE the support scan so a selected carrier's own references
   // (seqBound → SequenceDecl et al.) feed the frame selection — the
   // transitive-scan doctrine extended to internal carriers (batch-12).
+  // internalMethods join the demand scan: their SIGNATURES carry the frame
+  // carrier names in parameter/return positions (the round-15 W-B
+  // EntityUpdatedAtMetaFrame census family — the carrier registered and the
+  // conversion consumed it, but the demand gate scanned only bodies and
+  // member emissions, so the carrier never materialized). Bodies already
+  // scan through bodyTextScan — duplication is harmless to an includes-scan.
   const preScanText = bodyTextScan.join("\n") + members.map((m) => m.rawBody ?? "").join("\n")
-    + publicTypes.join("\n")
+    + publicTypes.join("\n") + internalMethods.join("\n")
     + members.map((m) => m.parameters.map((pp) => pp.csType).join(" ") + " " + m.returnType).join("\n");
   const internalAliasTypes: string[] = [];
   for (const alias of analysis.internalTypeAliases) {
