@@ -2658,6 +2658,17 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // resolves to a class/interface declared in THIS module — foreign
     // constructors stay loud, never assumed convertible.
     if (/^[A-Z]\w*$/.test(typeText2)) {
+      // round-15 W-E — cross-module constructor resolution. Imported classes
+      // owned by converted sibling targets (the error-class family census —
+      // new ValidationError(...) in repository/query-builder) construct
+      // through the SAME manifest placement channel the function calls use:
+      // the resolution is identity-proven by the import chain, never a name
+      // guess. Placement for a namespace-level class is the bare class name
+      // inside the qualified namespace prefix.
+      const importedPlacement = ctx.importedSymbols?.get(typeText2);
+      if (importedPlacement !== undefined) {
+        return { kind: "new", typeName: importedPlacement, args };
+      }
       const ownFile = node.getSourceFile().getFilePath();
       const sym = ne.getExpression().getType().getSymbol() ?? ne.getExpression().getSymbol();
       const decls = sym?.getDeclarations() ?? [];

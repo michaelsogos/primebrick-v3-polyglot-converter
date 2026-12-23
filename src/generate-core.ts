@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Project, SyntaxKind } from "ts-morph";
 import type { ConversionManifest, ConversionTarget } from "./manifest.js";
-import { analyzeModule, mapType, constName, resolveTypeViaChecker, resolveStructuralText, csIdent, pascal, registerStringUnionAliases, registerAliasedTypeMirrors, aliasedTypeMirror, registerFrameShapeCarriers, resetFrameShapeCarriers, frameShapeCarrier, frameCarrierNameInUse, type FrameShapeEntry, type FrameShapeMember } from "./transpile.js";
+import { analyzeModule, mapType, constName, resolveTypeViaChecker, resolveStructuralText, csIdent, pascal, registerStringUnionAliases, isStringUnionAlias, registerAliasedTypeMirrors, aliasedTypeMirror, registerFrameShapeCarriers, resetFrameShapeCarriers, frameShapeCarrier, frameCarrierNameInUse, type FrameShapeEntry, type FrameShapeMember } from "./transpile.js";
 import { normalizeTypeText, typeNodeToCs } from "./convert-stmt.js";
 import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature, arrowConstSignature, convertArrowConstBody } from "./convert-module.js";
@@ -139,10 +139,24 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     const unionNames: string[] = [];
     for (const alias of analysis.typeAliases) {
       const node = alias.getTypeNode();
-      if (node?.getKind() !== SyntaxKind.UnionType) continue;
-      const parts = (node as import("ts-morph").UnionTypeNode).getTypeNodes();
-      if (parts.length > 0 && parts.every((pt) => pt.getKind() === SyntaxKind.LiteralType && pt.getText().startsWith('"'))) {
-        unionNames.push(alias.getName());
+      if (node?.getKind() === SyntaxKind.UnionType) {
+        const parts = (node as import("ts-morph").UnionTypeNode).getTypeNodes();
+        if (parts.length > 0 && parts.every((pt) => pt.getKind() === SyntaxKind.LiteralType && pt.getText().startsWith('"'))) {
+          unionNames.push(alias.getName());
+          continue;
+        }
+      }
+      // round-15 W-E — checker-directed string-union detection. Indexed-access
+      // aliases (`(typeof X)[keyof typeof X]` — the DalErrorCode census) carry
+      // no literal-union SYNTAX, but the checker evaluates them to exactly the
+      // string-literal union — compile-time-only either way, zero runtime
+      // presence, the erasure doctrine identical. Type-directed, never text.
+      const aliasType = alias.getType() as import("ts-morph").Type;
+      if (aliasType.isUnion()) {
+        const parts2 = aliasType.getUnionTypes();
+        if (parts2.length > 0 && parts2.every((pt) => pt.isStringLiteral())) {
+          unionNames.push(alias.getName());
+        }
       }
     }
     registerStringUnionAliases(unionNames);
@@ -592,6 +606,20 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     } else if (c.initializerKind === "Identifier") {
       const targetConst = analysis.moduleConsts.find((x) => x.name === (c.initializerText ?? "").trim());
       if (targetConst !== undefined && targetConst.initializerKind === "AsExpression") dataObjectConsts.add(c.name);
+    } else if (c.initializerKind === "ObjectLiteralExpression") {
+      // round-15 W-E — plain object literals of pure string-literal values
+      // are deterministic data exactly like the AsExpression family (the
+      // DalErrorCodes census: `{ ERR01: "ERR01", … }` — no `as const`
+      // assertion, same zero-computation shape). Bounded strict: every
+      // property a string-literal assignment — anything else stays out.
+      const init = c.declNode?.getInitializer();
+      if (init !== undefined && init.getKind() === SyntaxKind.ObjectLiteralExpression) {
+        const props = (init as import("ts-morph").ObjectLiteralExpression).getProperties();
+        const allStringAssignments = props.length > 0 && props.every((p) =>
+          p.getKind() === SyntaxKind.PropertyAssignment
+          && (p as import("ts-morph").PropertyAssignment).getInitializer()?.getKind() === SyntaxKind.StringLiteral);
+        if (allStringAssignments) dataObjectConsts.add(c.name);
+      }
     }
   }
   // round-11 M-A — the array-of-objects element frames enter the identity
@@ -890,6 +918,34 @@ ${bodyText}    }
 
   // error classes — the contract errors convert through the bounded idiom;
   // deviation is loud in coverage, never approximated.
+  // round-15 W-E — the error-family chain: the dal error module is a
+  // multi-level hierarchy (DalError extends Error; ValidationError extends
+  // DalError; leaves extend ValidationError). Routing must follow the chain,
+  // not the literal `extends Error` text — a class whose ancestor chain
+  // reaches Error inside this module is error-family. computed fixpoint —
+  // hierarchy depth is finite by construction. extendedClassNames (the
+  // sealed/override decisions) is the set of names any module class extends.
+  const errorFamilyNames = new Set<string>();
+  {
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const cls of analysis.classes) {
+        const cn = cls.getName() ?? "";
+        if (cn === "" || errorFamilyNames.has(cn)) continue;
+        const ext = cls.getExtends()?.getText() ?? "";
+        if (ext === "Error" || errorFamilyNames.has(ext)) {
+          errorFamilyNames.add(cn);
+          grew = true;
+        }
+      }
+    }
+  }
+  const extendedClassNames = new Set<string>();
+  for (const cls of analysis.classes) {
+    const ext = cls.getExtends()?.getText();
+    if (ext !== undefined && ext !== "Error") extendedClassNames.add(ext);
+  }
   const publicTypes: string[] = [];
   for (const cls of analysis.classes) {
     const clsName = cls.getName() ?? "<anon>";
@@ -899,7 +955,7 @@ ${bodyText}    }
       coverageSymbols.push({ name: clsName, status: "excluded", detail: clsExclusion });
       continue;
     }
-    if (cls.getExtends()?.getText() !== "Error") {
+    if (!errorFamilyNames.has(clsName) && cls.getExtends()?.getText() !== "Error") {
       // instance-class machinery (CS-W03 capstone) — structural conversion
       // with per-member honesty: unconvertible bodies land in seams and
       // enumerate in the coverage detail, the class emission still happens.
@@ -919,7 +975,7 @@ ${bodyText}    }
       continue;
     }
     try {
-      const text = convertErrorClass(cls);
+      const text = convertErrorClass(cls, extendedClassNames);
       publicTypes.push(text);
       bodyTextScan.push(text);
       coverageSymbols.push({ name: clsName, status: "converted", detail: "error-class idiom — message byte-exact, this.name dropped by design" });
@@ -986,6 +1042,15 @@ ${bodyText}    }
     // sites convert verbatim. The behavioral mirror is exact; the compile-time
     // exhaustiveness precision loss is the coverage detail.
     const aliasTypeNode = alias.getTypeNode();
+    // round-15 W-E — the SAME registry the type-position mapping consults:
+    // syntactic literal unions AND checker-evaluated ones (indexed-access —
+    // the DalErrorCode family) register identically at conversion start;
+    // the emission decision consumes the registry, never a parallel syntax
+    // probe (never two tables).
+    if (isStringUnionAlias(aname)) {
+      coverageSymbols.push({ name: aname, status: "converted", detail: "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured" });
+      continue;
+    }
     if (aliasTypeNode?.getKind() === SyntaxKind.UnionType) {
       const parts = (aliasTypeNode as import("ts-morph").UnionTypeNode).getTypeNodes();
       const allStringLits = parts.every((pt) => pt.getKind() === SyntaxKind.LiteralType && pt.getText().startsWith('"'));
@@ -1066,6 +1131,25 @@ ${bodyText}    }
         continue;
       }
       const nsProps = (init as import("ts-morph").ObjectLiteralExpression).getProperties();
+      // round-15 W-E — deterministic string-literal data objects (the
+      // DalErrorCodes census family: `{ ERR01: "ERR01", … }` — stable wire
+      // codes shared PG↔TS) convert to a static class of const members,
+      // names verbatim (D-CS5 — consumers branch on the literals exactly).
+      // Bounded strict: every member a string-literal property assignment.
+      if (nsProps.length > 0 && nsProps.every((pp) =>
+        pp.getKind() === SyntaxKind.PropertyAssignment
+        && (pp as import("ts-morph").PropertyAssignment).getInitializer()?.getKind() === SyntaxKind.StringLiteral)) {
+        const constMembers: string[] = [];
+        for (const pp of nsProps) {
+          const pa = pp as import("ts-morph").PropertyAssignment;
+          const mv = (pa.getInitializer() as import("ts-morph").StringLiteral).getLiteralValue();
+          const docLine = `    /// <summary>Stable wire code converted from the reference data object — verbatim literal.</summary>\n`;
+          constMembers.push(`${docLine}    public const string ${pa.getName()} = "${mv.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}";`);
+        }
+        publicTypes.push(`/// <summary>Deterministic string-literal data object converted from the reference const ${cname} — wire codes verbatim (D-CS5).</summary>\npublic static class ${cname}\n{\n${constMembers.join("\n")}\n}\n`);
+        coverageSymbols.push({ name: cname, status: "converted", detail: "deterministic string-literal data object — const-member static class emission" });
+        continue;
+      }
       if (nsProps.length === 0 || !nsProps.every((pp) => pp.getKind() === SyntaxKind.MethodDeclaration)) {
         coverageSymbols.push({ name: cname, status: "unresolved", detail: "object-literal const members outside the method-shorthand namespace shape" });
         continue;

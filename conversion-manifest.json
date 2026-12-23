@@ -115,6 +115,45 @@
       }
     },
     {
+      "source": "src/errors/error-codes.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DalErrorCodes.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "DalErrorCodes": "DalErrorCodes"
+      },
+      "memberSemantics": "internal"
+    },
+    {
+      "source": "src/errors/errors.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DalErrors.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "DalError": "DalError",
+        "NotFoundError": "NotFoundError",
+        "MultipleRowsError": "MultipleRowsError",
+        "SequenceNotFoundError": "SequenceNotFoundError",
+        "UnknownColumnError": "UnknownColumnError",
+        "FleSecuredQueryError": "FleSecuredQueryError",
+        "ValidationError": "ValidationError",
+        "PageSizeExceededError": "PageSizeExceededError",
+        "ReasonOrphaningError": "ReasonOrphaningError",
+        "MissingVersionError": "MissingVersionError",
+        "RecordVanishedError": "RecordVanishedError",
+        "OptimisticLockError": "OptimisticLockError",
+        "DuplicateRecordError": "DuplicateRecordError",
+        "DeletedRecordConflictError": "DeletedRecordConflictError",
+        "PageOutOfRangeError": "PageOutOfRangeError",
+        "BulkTimeoutError": "BulkTimeoutError",
+        "MatchSelectorError": "MatchSelectorError",
+        "IdentityConflictError": "IdentityConflictError"
+      },
+      "memberSemantics": "internal"
+    },
+    {
       "source": "src/query/dsl.ts",
       "referenceRepo": "dal",
       "targetNamespace": "PrimeBrick.Dal.Pg",

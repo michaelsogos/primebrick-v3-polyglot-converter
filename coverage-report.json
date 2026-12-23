@@ -597,6 +597,118 @@
       ]
     },
     {
+      "source": "src/errors/error-codes.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DalErrorCodes.cs",
+      "symbols": [
+        {
+          "name": "DalErrorCode",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "DalErrorCodes",
+          "status": "converted",
+          "detail": "deterministic data object — typed static-class emission"
+        }
+      ]
+    },
+    {
+      "source": "src/errors/errors.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DalErrors.cs",
+      "symbols": [
+        {
+          "name": "DalError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "NotFoundError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "MultipleRowsError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "SequenceNotFoundError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "UnknownColumnError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "FleSecuredQueryError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "ValidationError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "PageSizeExceededError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "ReasonOrphaningError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "MissingVersionError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "RecordVanishedError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "OptimisticLockError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "DuplicateRecordError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "DeletedRecordConflictError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "PageOutOfRangeError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "BulkTimeoutError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "MatchSelectorError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "IdentityConflictError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        }
+      ]
+    },
+    {
       "source": "src/query/dsl.ts",
       "targetFile": "src/PrimeBrick.Dal.Pg/Generated/QueryDsl.cs",
       "symbols": [

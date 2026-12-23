@@ -430,10 +430,20 @@ export function mapPublicMemberType(typeText: string, optional: boolean): string
  * (the C# type name IS the name — the reference assignment is JS-engine
  * theater). Deviation from the shape is loud: never approximated.
  */
-export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): string {
+export function convertErrorClass(cls: import("ts-morph").ClassDeclaration, extendedClassNames?: ReadonlySet<string>): string {
   const name = cls.getName() ?? "<anon>";
   const ext = cls.getExtends()?.getText();
-  if (ext !== "Error") throw new Error(`class ${name} extends ${ext ?? "nothing"} — the error-class idiom covers extends Error only`);
+  // round-15 W-E — the hierarchy extension. The idiom historically covered
+  // `extends Error` only; the dal error module is a multi-level hierarchy
+  // (abstract DalError extends Error; ValidationError extends DalError;
+  // PageSizeExceeded/ReasonOrphaning extend ValidationError). The family
+  // naming convention IS the domain boundary — every member ends in Error —
+  // so the extends clause resolves: Error maps to System.Exception, anything
+  // else in the family passes verbatim (same-namespace converted classes).
+  const isErrorFamily = ext !== undefined && (ext === "Error" || /^[A-Z]\w*Error$/.test(ext));
+  if (!isErrorFamily) throw new Error(`class ${name} extends ${ext ?? "nothing"} — the error-class idiom covers the Error family only`);
+  const csBase = ext === "Error" ? "global::System.Exception" : ext!;
+  const isAbstract = cls.isAbstract();
   const ctors = cls.getConstructors();
   if (ctors.length !== 1) throw new Error(`class ${name} has ${ctors.length} constructors — the idiom covers exactly one`);
   const ctor = ctors[0]!;
@@ -449,22 +459,55 @@ export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): str
       csType: mapPublicMemberType(typeText, optional),
     };
   });
-  // readonly instance fields with literal initializers (`readonly code =
-  // "X"`) — get-only initialized properties, semantically exact.
-  const readonlyFields: { readonly name: string; readonly csType: string; readonly initText: string }[] = [];
+  // readonly instance fields — three bounded shapes (round-15 W-E):
+  //  1. abstract members (`abstract readonly code: string`) — the abstract
+  //     base contract, emitted abstract, never initialized;
+  //  2. literal/member-access initializers (`readonly code = "X"` /
+  //     `= DalErrorCodes.ERR02`) — get-only initialized properties, the
+  //     member-access form referencing the converted data-object const
+  //     verbatim (same-namespace static class, zero indirection);
+  //  3. initializer-less fields assigned in the ctor body (`readonly detail?
+  //     : unknown` + `this.detail = detail`) — get-only properties with the
+  //     assignment mirrored in the constructor, the exact reference shape.
+  // `code` on a non-Error base is the hierarchy override — ValidationError
+  // narrows it deliberately (the wire-precision doctrine documented in the
+  // reference), leaves introduce their own leaf-specific fields plainly.
+  const readonlyFields: { readonly name: string; readonly csType: string; readonly initText: string | null; readonly isAbstractMember: boolean; readonly isOverride: boolean }[] = [];
   for (const prop of cls.getProperties()) {
     if (!prop.isReadonly()) throw new Error(`class ${name} instance property '${prop.getName()}' is not readonly — the error-class idiom covers readonly data only`);
+    const propName = prop.getName();
+    const isAbstractMember = prop.hasModifier(SyntaxKind.AbstractKeyword);
+    const isOverride = ext !== "Error" && propName === "code" && !isAbstractMember;
     const init = prop.getInitializer();
-    if (!init || init.getKind() !== SyntaxKind.StringLiteral) throw new Error(`class ${name} readonly property '${prop.getName()}' initializer outside the literal table`);
-    readonlyFields.push({
-      name: prop.getName(),
-      csType: "string",
-      initText: (init as import("ts-morph").StringLiteral).getLiteralValue(),
-    });
+    if (isAbstractMember) {
+      if (init) throw new Error(`class ${name} abstract property '${propName}' carries an initializer — outside the abstract-contract shape`);
+      readonlyFields.push({ name: propName, csType: mapPublicMemberType(prop.getTypeNode()?.getText() ?? "string", false), initText: null, isAbstractMember: true, isOverride: false });
+      continue;
+    }
+    if (init === undefined) {
+      // initializer-less — the ctor body must assign it (validated in the
+      // body-shape pass below); the type annotation carries the nullability.
+      readonlyFields.push({ name: propName, csType: mapPublicMemberType(prop.getTypeNode()?.getText() ?? "unknown", prop.hasQuestionToken()), initText: null, isAbstractMember: false, isOverride });
+      continue;
+    }
+    if (init.getKind() === SyntaxKind.StringLiteral) {
+      readonlyFields.push({ name: propName, csType: "string", initText: `"${(init as import("ts-morph").StringLiteral).getLiteralValue().replace(/"/g, '\\"')}"`, isAbstractMember: false, isOverride });
+      continue;
+    }
+    if (init.getKind() === SyntaxKind.PropertyAccessExpression) {
+      // member-access initializer — the data-object const reference passes
+      // verbatim: same-namespace converted static class, direct const access.
+      readonlyFields.push({ name: propName, csType: "string", initText: init.getText(), isAbstractMember: false, isOverride });
+      continue;
+    }
+    throw new Error(`class ${name} readonly property '${propName}' initializer outside the literal table`);
   }
   // the body shape contract: exactly super(...) + optional this.name = …
+  // (dropped by design) + optional this.X = param field assignments (the
+  // initializer-less readonly field shape — detail in the census family).
   const bodyStmts = (ctor.getBodyOrThrow() as import("ts-morph").Block).getStatements();
   let superArgText: string | null = null;
+  const ctorFieldAssignments: { readonly fieldName: string; readonly paramName: string }[] = [];
   for (const st of bodyStmts) {
     const text = st.getText().replace(/\s+/g, " ").trim();
     if (text.startsWith("super(")) {
@@ -474,7 +517,12 @@ export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): str
     } else if (/^this\.name\s*=/.test(text)) {
       // dropped by design — see the module doc above.
     } else {
-      throw new Error(`class ${name} ctor statement '${text.slice(0, 50)}' outside the error-class shape (super + this.name only)`);
+      const assignMatch = text.match(/^this\.(\w+)\s*=\s*(\w+);?$/);
+      if (assignMatch && readonlyFields.some((f) => f.name === assignMatch[1] && f.initText === null && !f.isAbstractMember) && params.some((pp) => pp.name === assignMatch[2])) {
+        ctorFieldAssignments.push({ fieldName: assignMatch[1]!, paramName: assignMatch[2]! });
+      } else {
+        throw new Error(`class ${name} ctor statement '${text.slice(0, 50)}' outside the error-class shape (super + this.name + field assignment only)`);
+      }
     }
   }
   if (superArgText === null) throw new Error(`class ${name} ctor never calls super — outside the error-class shape`);
@@ -500,14 +548,29 @@ export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): str
 
   const paramList = params.map((p) => `${p.csType} ${p.name}${p.optional ? " = null" : ""}`).join(", ");
   const assignments = params.filter((p) => p.isParamProperty);
+  // round-15 W-E — sealed only for hierarchy leaves: a class another family
+  // member extends must stay open (ValidationError is the measured case);
+  // the abstract base emits abstract.
+  const isExtended = extendedClassNames?.has(name) === true;
+  const classModifier = isAbstract ? "abstract " : isExtended ? "" : "sealed ";
   const lines: string[] = [];
   lines.push(`/// <summary>Contract error converted from the reference class ${name} — message text is byte-exact wire contract.</summary>`);
-  lines.push(`public sealed class ${name} : global::System.Exception`);
+  lines.push(`public ${classModifier}class ${name} : ${csBase}`);
   lines.push("{");
   for (const f of readonlyFields) {
     const fieldName = f.name; // verbatim — contract-error fields never rename
-    lines.push(`    /// <summary>The stable machine-readable failure code.</summary>`);
-    lines.push(`    public ${f.csType} ${fieldName} { get; } = "${f.initText.replace(/"/g, '\\"')}";`);
+    lines.push(fieldName === "code"
+      ? `    /// <summary>The stable machine-readable failure code.</summary>`
+      : `    /// <summary>Structured details carried by the violation.</summary>`);
+    if (f.isAbstractMember) {
+      lines.push(`    public abstract ${f.csType} ${fieldName} { get; }`);
+    } else {
+      const overrideKw = f.isOverride ? "override " : "";
+      // the property declaration is self-terminating without an initializer —
+      // the trailing semicolon belongs to the initializer form only.
+      if (f.initText !== null) lines.push(`    public ${overrideKw}${f.csType} ${fieldName} { get; } = ${f.initText};`);
+      else lines.push(`    public ${overrideKw}${f.csType} ${fieldName} { get; }`);
+    }
   }
   for (const pp of assignments) {
     const propName = pp.name; // verbatim — contract-error details never rename
@@ -515,7 +578,7 @@ export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): str
     lines.push(`    public ${pp.csType} ${propName} { get; }`);
   }
   lines.push(`    /// <summary>Creates the error with its contractual message.</summary>`);
-  if (assignments.length === 0) {
+  if (assignments.length === 0 && ctorFieldAssignments.length === 0) {
     lines.push(`    public ${name}(${paramList}) : base(${messageExpr}) { }`);
   } else {
     lines.push(`    public ${name}(${paramList}) : base(${messageExpr})`);
@@ -523,6 +586,9 @@ export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): str
     for (const pp of assignments) {
       const propName = pp.name; // verbatim — contract-error details never rename
       lines.push(`        this.${propName} = ${pp.name};`);
+    }
+    for (const fa of ctorFieldAssignments) {
+      lines.push(`        this.${fa.fieldName} = ${fa.paramName};`);
     }
     lines.push("    }");
   }
