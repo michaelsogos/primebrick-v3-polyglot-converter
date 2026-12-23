@@ -2320,6 +2320,28 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           );
         }
       }
+      // round-15 W-F — the instance-class method rename, type-directed.
+      // convertInstanceClass emits every class method PascalCase (the C#
+      // repo standard, standards-as-errors) while the verbatim doctrine
+      // covers data members and port-interface contracts — a call whose
+      // target resolves to a MethodDeclaration inside a CLASS declaration
+      // must carry the same PascalCase the definition emits, or the mirror
+      // names two different members (the probe-census family A — CS1061
+      // 'Repository' x20: constantDefaultSql/querySequence et al.). The
+      // checker resolves the callee symbol — never textual guessing;
+      // interface method signatures (port contracts, verbatim by D-CS5)
+      // are never MethodDeclarations inside classes, so the discriminator
+      // cannot collide.
+      {
+        const calleeSym = pa.getSymbol();
+        const calleeDecls = calleeSym?.getDeclarations() ?? [];
+        const isClassMethod = calleeDecls.some((d) =>
+          d.getKind() === SyntaxKind.MethodDeclaration
+          && (d as import("ts-morph").MethodDeclaration).getParent()?.getKind() === SyntaxKind.ClassDeclaration);
+        if (isClassMethod) {
+          return call(member(convertExpr(recvNode, ctx), pascal(methodName)), args.map((a) => convertExpr(a, ctx)));
+        }
+      }
       return call(member(convertExpr(recvNode, ctx), methodName), args.map((a) => convertExpr(a, ctx)));
     }
 
