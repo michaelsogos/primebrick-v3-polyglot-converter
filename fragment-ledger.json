@@ -14,6 +14,13 @@
       "fragmentFile": "fragments/uuid.newUuidV7.csfragment",
       "motivation": "platform-native semantic mirror: the TS body hand-builds an RFC 9562 section 5.7 uuidv7 bit-by-bit (48-bit ms timestamp, version nibble, variant bits, random fills) because JavaScript has no native uuid facility. .NET 9+ provides Guid.CreateVersion7() implementing the SAME RFC section \u2014 same bit layout, same timestamp ordering, same output domain; the container probe verified version-7 output. The lowercase hyphenated D-format string matches the reference's zero-padded hex-group construction byte-for-byte. Converting the bit-manipulation body would mirror a workaround, never the semantics \u2014 the fragment IS the exact conversion.",
       "pipelineVersion": "0.1.0-w01"
+    },
+    "3895a1811930cdcf": {
+      "module": "src/meta/column-pg-io.ts",
+      "symbol": "pgValueToJsValue",
+      "fragmentFile": "fragments/column-pg-io.pgValueToJsValue.csfragment",
+      "motivation": "reflection-revival seam: the constructor-revive branch probes statics dynamically (typeof cls.fromJson) and rebuilds instances through the prototype chain \u2014 JavaScript object machinery with no type-level mirror. The fragment restates the exact branch semantics over the mirror-world representations: constructor values ARE System.Type (IsInstanceOfType, reflection method probe with both casings \u2014 the conversion naming convention is unsettled for userland value types), uninitialized-instance revival with tree-member copying, bigint normalization over the integral driver-value family, decimal through the owner-resolved BigDecimal parse, dates through the probe-verified JsDate.ParseOrNull seam. The Vector branch references the same verbatim surface the converted sibling emission carries \u2014 compile resolution lands with the Vector conversion round, exactly like the converted branches.",
+      "pipelineVersion": "0.1.0-w01"
     }
   }
 }

@@ -279,8 +279,9 @@
       "targetNamespace": "PrimeBrick.Dal.Pg",
       "targetFile": "src/PrimeBrick.Dal.Pg/Generated/QueryStreaming.cs",
       "targetRepo": "dal-cs",
-      "symbols": {
-        "createStream": "Streaming.CreateStream"
+      "symbols": {},
+      "exclusions": {
+        "createStream": "engine-seam class-B: the module is a pg-query-stream driver adapter end-to-end \u2014 pool/client lifecycle, async-iterable cursor, zero portable logic. The mirror world streams through NpgsqlDataReader machinery that shares no shape with the pg driver API \u2014 the streaming shell lands with the Npgsql driver implementation work, outside conversion scope (round-14 wave-3 conversion decision, user-flagged in the session report)"
       }
     },
     {

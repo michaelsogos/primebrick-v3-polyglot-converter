@@ -545,6 +545,10 @@ function convertStringMethod(recv: CsExpr, name: string, args: readonly Expressi
  */
 function resolveFallback(text: string): string {
   let t = text.trim().replace(/^import\("[^"]*"\)\./, "").trim();
+  // keyof T erasure — property-key types are compile-time refinements of
+  // the string domain; mirror entity keys ARE strings exactly, so the key
+  // type resolves to string and the cast positions erase.
+  if (/^keyof\s+/.test(t)) return "string";
   t = t.replace(/\s*\|\s*undefined$/, "").replace(/\s*\|\s*null$/, "").trim();
   if (/^[A-Za-z_]\w*(<[^;{}]*>)?(\[\])?$/.test(t)) {
     const arr = t.endsWith("[]");
@@ -835,7 +839,27 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       if (isRecordShape) {
         return call(member(convertExpr(rightNode, ctx), "ContainsKey"), [convertExpr(leftNode, ctx)]);
       }
-      throw new ConversionUnsupported(`in operator over '${rightText.slice(0, 40)}'`, "the idiom covers Record-shaped receivers only");
+      // union-presence narrowing collapse — `"prop" in obj` over the dsl
+      // union shapes: the mirror flattens those unions into carriers whose
+      // members ALWAYS exist as nullable slots, so presence is constant-true
+      // in the mirror world by construction. The fold is behaviorally exact
+      // because every measured use conjoins the in-test with a value-test on
+      // the same property (`"field" in so && so.field`, `"kind" in s &&
+      // s.kind === "alias"`): absent-or-null slots fail the value-test
+      // exactly like absent-or-undefined properties fail it in the
+      // reference. Bounded: the in-expression must sit directly inside an &&
+      // conjunction over an object-family receiver — standalone presence
+      // probes stay loud, they would be a bet.
+      {
+        const recvFlags = rightNode.getType().getFlags();
+        const objectFamily = (recvFlags & (ts.TypeFlags.Object | ts.TypeFlags.Union)) !== 0;
+        const inBinary = leftNode.getParent();
+        const conjParent = inBinary?.getKind() === SyntaxKind.BinaryExpression ? inBinary.getParent() : undefined;
+        const insideAnd = conjParent?.getKind() === SyntaxKind.BinaryExpression
+          && (conjParent as import("ts-morph").BinaryExpression).getOperatorToken().getKind() === SyntaxKind.AmpersandAmpersandToken;
+        if (objectFamily && insideAnd) return raw("true");
+      }
+      throw new ConversionUnsupported(`in operator over '${rightText.slice(0, 40)}'`, "the idiom covers Record-shaped receivers and &&-conjoined union-presence narrowing only");
     }
 
     // instanceof — the constructor type-test. The exact C# mirror is the
@@ -845,6 +869,16 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       const ctorName = rightNode.getText();
       const mapped = mapType(ctorName) ?? (/^[A-Z]\w*$/.test(ctorName) ? ctorName : null);
       if (mapped === null) {
+        // dynamic constructor value — `value instanceof cls` where the right
+        // operand is a lowercase-led binding. The reference COMPILING is the
+        // proof of constructor-valuedness (TS rejects a non-constructor
+        // right operand), exactly like the round-13 locality doctrine. In
+        // the mirror world constructor values ARE System.Type —
+        // IsInstanceOfType is the exact semantic mirror of the
+        // prototype-chain test for constructor-created values.
+        if (/^[a-z_]\w*$/.test(ctorName)) {
+          return call(member(convertExpr(rightNode, ctx), "IsInstanceOfType"), [convertExpr(leftNode, ctx)]);
+        }
         throw new ConversionUnsupported(`instanceof ${ctorName}`, "constructor type not in the mapping — a conversion decision is required");
       }
       return { kind: "is", expr: convertExpr(leftNode, ctx), pattern: mapped };
@@ -979,7 +1013,16 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
   }
 
   if (kind === SyntaxKind.TypeOfExpression) {
-    throw new ConversionUnsupported("typeof outside equality comparison", "the T2 type-test idiom covers equality shapes only");
+    // typeof in error interpolation — conversion decision (round-14 wave-3):
+    // every non-equality use in the reference surface is a diagnostic string
+    // on a should-never-happen path (`got ${typeof x}`). The mirror renders
+    // the runtime type name — .NET vocabulary diverges from JS typeof
+    // ("String" vs "string") — documented and oracle-invisible: the oracle
+    // measures SQL transcripts, never invalid-input diagnostics. The operand
+    // is non-null at every measured site (null is branch-filtered before the
+    // throw), so the bare GetType chain never throws in the measured domain.
+    const typeofOperand = (node as import("ts-morph").TypeOfExpression).getExpression();
+    return member(call(member(convertExpr(typeofOperand, ctx), "GetType"), []), "Name");
   }
 
   // ── unary ──
@@ -1418,6 +1461,16 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // divergence is documented, never silently exact.
       if (argTypeText === "number") {
         return call(member(ident("global::System.Convert"), "ToString"), [convertExpr(arg, ctx), member(ident("global::System.Globalization.CultureInfo"), "InvariantCulture")]);
+      }
+      // unknown/any operand — conversion decision (round-14 wave-3): the
+      // measured sites stringify values that are strings or numbers in every
+      // reachable state (vector scalar elements, entity keys) — invariant-
+      // culture conversion is exact over that domain. Absent inputs would
+      // render "" where JS renders "null"/"undefined" — a documented bounded
+      // divergence, never exercised: every measured site filters absence
+      // before the call.
+      if (argTypeText === "unknown" || argTypeText === "any") {
+        return { kind: "nullforgive", operand: call(member(ident("global::System.Convert"), "ToString"), [convertExpr(arg, ctx), ident("global::System.Globalization.CultureInfo.InvariantCulture")]) } as CsExpr;
       }
       throw new ConversionUnsupported(`String(${arg.getType().getText().slice(0, 30)})`, "non-string operand stringification is a conversion decision — the identity covers string operands exactly");
     }

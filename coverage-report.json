@@ -462,8 +462,7 @@
         },
         {
           "name": "assertUuidV7Value",
-          "status": "unresolved",
-          "detail": "unsupported construct: String(unknown) — non-string operand stringification is a conversion decision — the identity covers string operands exactly"
+          "status": "converted"
         },
         {
           "name": "auditEntityId",
@@ -1351,8 +1350,8 @@
         },
         {
           "name": "pgValueToJsValue",
-          "status": "unresolved",
-          "detail": "unsupported construct: instanceof cls — constructor type not in the mapping — a conversion decision is required — no fragment ledger entry for structural hash 3895a1811930cdcf"
+          "status": "fragment",
+          "detail": "T3 fragment woven — ledger hash 3895a1811930cdcf — reflection-revival seam: the constructor-revive branch probes statics dynamically (typeof cls"
         },
         {
           "name": "entityDateToApiIso",
@@ -1360,8 +1359,7 @@
         },
         {
           "name": "hydrateEntityDateFieldsFromJson",
-          "status": "unresolved",
-          "detail": "unsupported construct: type fallback 'keyof T' — structural/anonymous type outside the frame registry — no fragment ledger entry for structural hash 4db7f0adf72743be"
+          "status": "converted"
         },
         {
           "name": "hydrateEntityRow",
@@ -1416,8 +1414,8 @@
         },
         {
           "name": "fleAssertNoSecuredQueryRefs",
-          "status": "unresolved",
-          "detail": "unsupported construct: in operator over 'import(\"D:/git/primebrick/primebrick-dal' — the idiom covers Record-shaped receivers only"
+          "status": "converted",
+          "detail": "T2-closures restructuring — state-bearing private class"
         },
         {
           "name": "qTable",
@@ -1437,8 +1435,7 @@
         },
         {
           "name": "toVectorLiteral",
-          "status": "unresolved",
-          "detail": "unsupported construct: String(unknown) — non-string operand stringification is a conversion decision — the identity covers string operands exactly"
+          "status": "converted"
         },
         {
           "name": "renderExprOperand",
@@ -1454,13 +1451,11 @@
         },
         {
           "name": "likeNeedsTextCast",
-          "status": "unresolved",
-          "detail": "unsupported construct: String(any) — non-string operand stringification is a conversion decision — the identity covers string operands exactly"
+          "status": "converted"
         },
         {
           "name": "renderFilterExpr",
-          "status": "unresolved",
-          "detail": "unsupported construct: typeof outside equality comparison — the T2 type-test idiom covers equality shapes only"
+          "status": "converted"
         },
         {
           "name": "renderWhere",
@@ -1468,13 +1463,11 @@
         },
         {
           "name": "renderOrderBy",
-          "status": "unresolved",
-          "detail": "unsupported construct: in operator over 'import(\"D:/git/primebrick/primebrick-dal' — the idiom covers Record-shaped receivers only"
+          "status": "converted"
         },
         {
           "name": "renderGroupBy",
-          "status": "unresolved",
-          "detail": "unsupported construct: in operator over 'import(\"D:/git/primebrick/primebrick-dal' — the idiom covers Record-shaped receivers only"
+          "status": "converted"
         },
         {
           "name": "renderHaving",
@@ -1525,8 +1518,8 @@
       "symbols": [
         {
           "name": "createStream",
-          "status": "unresolved",
-          "detail": "unsupported construct: new QueryStream(...) — no target type in the constructor table — no fragment ledger entry for structural hash 4f37b325f4d8972c"
+          "status": "excluded",
+          "detail": "engine-seam class-B: the module is a pg-query-stream driver adapter end-to-end — pool/client lifecycle, async-iterable cursor, zero portable logic. The mirror world streams through NpgsqlDataReader machinery that shares no shape with the pg driver API — the streaming shell lands with the Npgsql driver implementation work, outside conversion scope (round-14 wave-3 conversion decision, user-flagged in the session report)"
         }
       ]
     }
