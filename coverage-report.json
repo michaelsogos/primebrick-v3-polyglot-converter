@@ -1579,7 +1579,7 @@
         {
           "name": "disambiguateZeroRows",
           "status": "unresolved",
-          "detail": "unsupported construct: db.query(...) — member call on library-domained surface (type 'import(\"D:/git/primebrick/primebrick-dal-v3/src/repository/r') — engine/library methods convert through the idiom tables or not at all; verbatim passthrough is the fail-open lie"
+          "detail": "unsupported construct: db.query(...) — member call on library-domained surface (type 'import(\"D:/git/primebrick/_lanes/cs/primebrick-dal-v3/src/re') — engine/library methods convert through the idiom tables or not at all; verbatim passthrough is the fail-open lie"
         },
         {
           "name": "assertWriteActor",

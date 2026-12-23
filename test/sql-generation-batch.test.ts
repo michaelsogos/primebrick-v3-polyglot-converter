@@ -38,6 +38,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { dockerPath } from "./ws-docker.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WS = path.resolve(root, "..");
@@ -60,7 +61,7 @@ function runChain(): { output: string; green: boolean } {
       "run", "--rm",
       "-v", "D:/git/primebrick:/ws",
       "-v", "primebrick-nuget-cache:/nuget-cache",
-      "-w", "/ws/primebrick-v3-dal-cs",
+      "-w", dockerPath(DAL_CS),
       "primebrick-v3-dal-cs:dev",
       "bash", "scripts/chain.sh",
     ],

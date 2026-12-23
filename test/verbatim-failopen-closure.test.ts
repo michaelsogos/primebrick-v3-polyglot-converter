@@ -83,17 +83,17 @@ describe("round-13 verbatim fail-open closure — engine surface never masquerad
   test("zero engine-surface verbatim across every generated file", { timeout: 180_000 }, () => {
     generate();
     const generatedFiles = [
-      "D:/git/primebrick/primebrick-v3-core-cs/src/PrimeBrick.Core/Generated/ExtJson.cs",
-      "D:/git/primebrick/primebrick-v3-core-cs/src/PrimeBrick.Core/Generated/Sequence.cs",
-      "D:/git/primebrick/primebrick-v3-sdk-cs/src/PrimeBrick.Sdk/Generated/MessageEnvelope.cs",
-      "D:/git/primebrick/primebrick-v3-sdk-cs/src/PrimeBrick.Sdk/Generated/MessageKeyProvider.cs",
-      "D:/git/primebrick/primebrick-v3-dal-cs/src/PrimeBrick.Dal.Pg/Generated/SchemaDomain.cs",
-      "D:/git/primebrick/primebrick-v3-dal-cs/src/PrimeBrick.Dal.Pg/Generated/Repository.cs",
-      "D:/git/primebrick/primebrick-v3-dal-cs/src/PrimeBrick.Dal.Pg/Generated/DalTypes.cs",
-      "D:/git/primebrick/primebrick-v3-dal-cs/src/PrimeBrick.Dal.Pg/Generated/EntityEvents.cs",
-      "D:/git/primebrick/primebrick-v3-dal-cs/src/PrimeBrick.Dal.Pg/Generated/QueryDsl.cs",
-      "D:/git/primebrick/primebrick-v3-dal-cs/src/PrimeBrick.Dal.Pg/Generated/EntityDecorators.cs",
-      "D:/git/primebrick/primebrick-v3-dal-cs/src/PrimeBrick.Dal.Pg/Generated/EntityTsToPg.cs",
+      path.resolve(root, "..", "primebrick-v3-core-cs", "src", "PrimeBrick.Core", "Generated", "ExtJson.cs"),
+      path.resolve(root, "..", "primebrick-v3-core-cs", "src", "PrimeBrick.Core", "Generated", "Sequence.cs"),
+      path.resolve(root, "..", "primebrick-v3-sdk-cs", "src", "PrimeBrick.Sdk", "Generated", "MessageEnvelope.cs"),
+      path.resolve(root, "..", "primebrick-v3-sdk-cs", "src", "PrimeBrick.Sdk", "Generated", "MessageKeyProvider.cs"),
+      path.resolve(root, "..", "primebrick-v3-dal-cs", "src", "PrimeBrick.Dal.Pg", "Generated", "SchemaDomain.cs"),
+      path.resolve(root, "..", "primebrick-v3-dal-cs", "src", "PrimeBrick.Dal.Pg", "Generated", "Repository.cs"),
+      path.resolve(root, "..", "primebrick-v3-dal-cs", "src", "PrimeBrick.Dal.Pg", "Generated", "DalTypes.cs"),
+      path.resolve(root, "..", "primebrick-v3-dal-cs", "src", "PrimeBrick.Dal.Pg", "Generated", "EntityEvents.cs"),
+      path.resolve(root, "..", "primebrick-v3-dal-cs", "src", "PrimeBrick.Dal.Pg", "Generated", "QueryDsl.cs"),
+      path.resolve(root, "..", "primebrick-v3-dal-cs", "src", "PrimeBrick.Dal.Pg", "Generated", "EntityDecorators.cs"),
+      path.resolve(root, "..", "primebrick-v3-dal-cs", "src", "PrimeBrick.Dal.Pg", "Generated", "EntityTsToPg.cs"),
     ];
     const allHits: string[] = [];
     for (const f of generatedFiles) {
@@ -116,7 +116,7 @@ describe("round-13 verbatim fail-open closure — engine surface never masquerad
     const results = generate();
     const cov = results.find((r) => r.coverage.source === "src/repository/repository.ts");
     assert.ok(cov, "coverage for repository.ts missing");
-    const text = fs.readFileSync("D:/git/primebrick/primebrick-v3-dal-cs/src/PrimeBrick.Dal.Pg/Generated/Repository.cs", "utf-8");
+    const text = fs.readFileSync(path.resolve(root, "..", "primebrick-v3-dal-cs", "src", "PrimeBrick.Dal.Pg", "Generated", "Repository.cs"), "utf-8");
     const leakHits = scanEmission(text, "Repository.cs");
     assert.equal(leakHits.length, 0, `verbatim leaks still emitted:\n${leakHits.join("\n")}`);
     // honesty proof: the pipeline never hid the cost — either the owners

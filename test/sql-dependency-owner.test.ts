@@ -86,7 +86,7 @@ describe("round-14 cross-module owner mechanism — the sql-generation dependenc
       /\.@?(then|catch|finally)\(/,
       /\bDate\.(now|parse)\(/,
     ];
-    const generatedDir = "D:/git/primebrick/primebrick-v3-dal-cs/src/PrimeBrick.Dal.Pg/Generated";
+    const generatedDir = path.resolve(root, "..", "primebrick-v3-dal-cs", "src", "PrimeBrick.Dal.Pg", "Generated");
     const hits: string[] = [];
     for (const f of fs.readdirSync(generatedDir).filter((x) => x.endsWith(".cs"))) {
       const lines = fs.readFileSync(path.join(generatedDir, f), "utf-8").split("\n");
