@@ -10,7 +10,7 @@ import { Project, SyntaxKind } from "ts-morph";
 import type { ConversionManifest, ConversionTarget } from "./manifest.js";
 import { analyzeModule, mapType, constName, resolveTypeViaChecker, resolveStructuralText, csIdent, pascal, registerStringUnionAliases, isStringUnionAlias, registerAliasedTypeMirrors, aliasedTypeMirror, registerFrameShapeCarriers, resetFrameShapeCarriers, registerGenericCarrierStringParams, resetGenericCarrierStringParams, frameShapeCarrier, frameCarrierNameInUse, type FrameShapeEntry, type FrameShapeMember } from "./transpile.js";
 import { normalizeTypeText, typeNodeToCs } from "./convert-stmt.js";
-import { emitSkeleton, fingerprintSource, type MemberEmission } from "./skeleton-emit.js";
+import { emitSkeleton, fingerprintSource, parseWeakMapInitializer, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature, arrowConstSignature, convertArrowConstBody } from "./convert-module.js";
 import { convertInstanceClass } from "./convert-class.js";
 import { ConversionUnsupported, type NumKind } from "./convert-expr.js";
@@ -699,7 +699,20 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       frameTypeNames.set(elType.compilerType as object, `${constName(c.name)}Entry`);
     }
   }
-  const extras = { importedSymbols, interfaceMembers, genericCarriers, unionCaseTypes: unionCaseTypeObjects, frameTypes: frameTypeObjects, unionCaseOwners, ...(target.memberSemantics === "internal" ? { numericNarrowing: true, moduleConstKinds } : {}), unionMemberNullable, unionMemberCollapsed, dataObjectConsts, frameTypeNames };
+  // round-15 W-F increment-4 — the module ops-class owner: the first segment
+  // of the manifest placements, uniform per module in every converted corpus
+  // member. Module-level symbols emit inside that class; usages in sibling
+  // classes need the qualification (the CS0103 census family). Degenerate
+  // shapes (zero exports, or multiple distinct owner segments — never seen)
+  // leave the qualification off exactly like before: the compile probe
+  // measures, never a guess.
+  const moduleOpsClass = (() => {
+    const owners = new Set(
+      Object.values(target.symbols ?? {}).map((pl) => pl.split(".")[0] ?? "").filter((seg) => seg.length > 0),
+    );
+    return owners.size === 1 ? [...owners][0] : undefined;
+  })();
+  const extras = { importedSymbols, interfaceMembers, genericCarriers, unionCaseTypes: unionCaseTypeObjects, frameTypes: frameTypeObjects, unionCaseOwners, ...(target.memberSemantics === "internal" ? { numericNarrowing: true, moduleConstKinds } : {}), unionMemberNullable, unionMemberCollapsed, dataObjectConsts, frameTypeNames, ...(moduleOpsClass !== undefined ? { moduleOpsClass } : {}) };
   const ledger = loadLedger(converterRoot);
   const auxTypes: string[] = [];
   const internalMethods: string[] = [];
@@ -1329,7 +1342,16 @@ ${bodyText}    }
     } else if (c.initializerKind === "ArrayLiteralExpression" && c.arrayLiteralStrings !== undefined) {
       coverageSymbols.push({ name: c.name, status: "converted", detail: "deterministic data array — List<string> emission" });
     } else if (c.initializerKind === "NewExpression" && (c.initializerText ?? "").startsWith("new WeakMap<")) {
-      coverageSymbols.push({ name: c.name, status: "converted", detail: "registration-store seam — constructor-keyed metadata; weak keys unobservable for eternal type keys, strong Dictionary mirror" });
+      // round-15 W-F increment-4 — ONE table: the coverage verdict IS the
+      // emission parse, shared verbatim with skeleton-emit. The former
+      // startsWith gate declared "converted" for shapes the emission regex
+      // could never emit (nested-generic values — the measured propKeyToSqlNameCache
+      // lie); a WeakMap outside the bounded shape is loud, never silent.
+      if (parseWeakMapInitializer(c.initializerText ?? "") !== null) {
+        coverageSymbols.push({ name: c.name, status: "converted", detail: "registration-store seam — constructor-keyed metadata; weak keys unobservable for eternal type keys, strong Dictionary mirror" });
+      } else {
+        coverageSymbols.push({ name: c.name, status: "unresolved", detail: "WeakMap initializer outside the bounded `new WeakMap<K, V>()` shape — the shared emission parse rejects it" });
+      }
     } else if (c.initializerKind === "CallExpression" && ((c.initializerText ?? "").startsWith("Symbol(") || (c.initializerText ?? "").startsWith("Symbol.for("))) {
       coverageSymbols.push({ name: c.name, status: "converted", detail: "unique-symbol construction token — static readonly object, reference-identity gate" });
     } else if (c.initializerKind === "AsExpression") {

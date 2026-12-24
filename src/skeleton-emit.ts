@@ -13,6 +13,47 @@ import { constName, mapType, pascal } from "./transpile.js";
 import { emitStatements, type CsStmt } from "./csharp-emit.js";
 import { typeNodeToCs } from "./convert-stmt.js";
 
+/**
+ * round-15 W-F increment-4 — the WeakMap registration-store initializer
+ * parse, SHARED between the emission gate (here) and the coverage gate
+ * (generate-core): one table, never two. The exact bounded shape is
+ * `new WeakMap<KEY, VALUE>()` with ARBITRARY nesting inside the type
+ * arguments — the value `Map<string, string>` carries its own angle
+ * brackets, which the former flat regex `[^>]+` could never match: the
+ * emission silently skipped while the coverage declared "converted"
+ * (the two-tables lie, measured as the ColumnPgIo CS0103 census).
+ * Angle-bracket depth scanning is mechanical exactness — no regex can
+ * parse nesting, a depth counter can.
+ *
+ * Returns the key/value type texts verbatim, or null outside the shape.
+ */
+export function parseWeakMapInitializer(text: string): { keyTs: string; valTs: string } | null {
+  const prefix = "new WeakMap<";
+  if (!text.startsWith(prefix)) return null;
+  // scan from the opening angle: depth 1 at start; the matching close is
+  // where depth returns to 0.
+  let depth = 1;
+  let i = prefix.length;
+  let commaAt = -1;
+  for (; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "<") depth++;
+    else if (ch === ">") {
+      depth--;
+      if (depth === 0) break;
+    } else if (ch === "," && depth === 1 && commaAt === -1) {
+      commaAt = i;
+    }
+  }
+  if (depth !== 0 || commaAt === -1) return null;
+  // after the closing angle exactly `()` terminates the shape.
+  if (text.slice(i + 1) !== "()") return null;
+  const keyTs = text.slice(prefix.length, commaAt).trim();
+  const valTs = text.slice(commaAt + 1, i).trim();
+  if (keyTs.length === 0 || valTs.length === 0) return null;
+  return { keyTs, valTs };
+}
+
 export interface MemberEmission {
   /** The C# member placement dotted name, e.g. "ExtJson.Parse". */
   readonly placement: string;
@@ -279,10 +320,10 @@ export function emitSkeleton(input: SkeletonInput): string {
         // keys are unobservable for type keys (constructors are eternal in
         // practice), the strong Dictionary is the exact behavioral mirror.
         // Type arguments map through the internal table (Function → Type).
-        const wm = (c.initializerText ?? "").match(/^new WeakMap<([^,]+),\s*([^>]+)>\(\)$/);
-        if (!wm) continue; // coverage loud
-        const keyCs = typeNodeToCs(wm[1]!.trim());
-        const valCs = typeNodeToCs(wm[2]!.trim());
+        const wm = parseWeakMapInitializer(c.initializerText ?? "");
+        if (!wm) continue; // coverage loud — the SHARED parse, never a second table
+        const keyCs = typeNodeToCs(wm.keyTs);
+        const valCs = typeNodeToCs(wm.valTs);
         out.push(`    private static readonly global::System.Collections.Generic.Dictionary<${keyCs}, ${valCs}> ${constName(c.name)} = new global::System.Collections.Generic.Dictionary<${keyCs}, ${valCs}>();\n`);
         anyConst = true;
       } else if (c.initializerKind === "CallExpression" && ((c.initializerText ?? "").startsWith("Symbol(") || (c.initializerText ?? "").startsWith("Symbol.for("))) {

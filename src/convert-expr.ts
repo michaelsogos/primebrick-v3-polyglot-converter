@@ -39,6 +39,15 @@ export class ConversionUnsupported extends Error {
 export interface ConversionContext {
   /** Module-internal function names — they become static class methods. */
   readonly internalFunctions: ReadonlySet<string>;
+  /** round-15 W-F increment-4 — the module ops-class owner name (the first
+   *  segment of the manifest placements, uniform per module). Module-level
+   *  symbols (internal functions, module consts) are emitted inside that
+   *  class; usages anywhere — inside other classes of the same file above
+   *  all — must carry the owner qualification, because C# static members
+   *  never resolve bare cross-class (the CS0103 census family). Absent when
+   *  the module placement shape is degenerate (zero or multiple distinct
+   *  owners) — the qualification then stays off exactly like before. */
+  readonly moduleOpsClass?: string;
   /** Module const names (PascalCase-placed as class fields). */
   readonly moduleConsts: ReadonlySet<string>;
   /** Data-object const names materialized as typed static classes (round-9) —
@@ -174,6 +183,14 @@ export function mirrorNumKind(e: CsExpr, ctx: ConversionContext): NumKind | unde
       for (let i = ctx.scopes.length - 1; i >= 0; i--) {
         const k = ctx.scopes[i]!.numKinds.get(e.name);
         if (k !== undefined) return k;
+      }
+      // round-15 W-F increment-4 — the owner qualification is purely
+      // syntactic: the kind table keys module consts by their bare emission
+      // name, so the lookup strips exactly the known owner prefix. Never a
+      // generic last-segment strip — a dotted ident that is NOT the owner
+      // qualification (BCL references et al.) must keep missing the table.
+      if (ctx.moduleOpsClass !== undefined && e.name.startsWith(`${ctx.moduleOpsClass}.`)) {
+        return ctx.moduleConstKinds?.get(e.name.slice(ctx.moduleOpsClass.length + 1));
       }
       return ctx.moduleConstKinds?.get(e.name);
     }
@@ -672,7 +689,16 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // every value position. The reference never relies on the undefined/null
     // distinction (the doctrine verified across the converted surfaces).
     if (name === "undefined") return raw(ctx.undefinedAsDefault === true ? "default" : "null");
-    if (ctx.moduleConsts.has(name)) return ident(constEmissionName(name));
+    if (ctx.moduleConsts.has(name)) {
+      // module-level const — emitted inside the module ops class. The bare
+      // name resolves only within that class; every other class of the file
+      // (instance classes, state classes) needs the owner qualification.
+      // Inside the ops class itself the self-qualified form is equally
+      // valid C#, so the qualification is context-free and never shadowable:
+      // a qualified lookup never binds to an instance member.
+      const bare = constEmissionName(name);
+      return ident(ctx.moduleOpsClass !== undefined ? `${ctx.moduleOpsClass}.${bare}` : bare);
+    }
     // union-collapse narrowing cast — `entry` declared `string | IndexSpecColumn`
     // collapses to object? in the mirror world (C# has no unions). TypeScript
     // control-flow narrowing then REFINES the type at use sites; the mirror of
@@ -2433,7 +2459,13 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         }
       }
       if (ctx.internalFunctions.has(name)) {
-        return call(ident(pascal(name)), projectStructurally(ce, args, args.map((a) => convertExpr(a, ctx)), ctx));
+        // internal module function — emitted as a private static method of
+        // the module ops class. Cross-class usages (the instance classes —
+        // the escapeLiteral-in-Repository census family) compile only
+        // owner-qualified; inside the ops class the self-qualification is
+        // valid C# too, so the qualification is context-free.
+        const callee = ctx.moduleOpsClass !== undefined ? `${ctx.moduleOpsClass}.${pascal(name)}` : pascal(name);
+        return call(ident(callee), projectStructurally(ce, args, args.map((a) => convertExpr(a, ctx)), ctx));
       }
       if (ctx.closureMethods.has(name)) {
         return call(ident(pascal(name)), projectStructurally(ce, args, args.map((a) => convertExpr(a, ctx)), ctx));
