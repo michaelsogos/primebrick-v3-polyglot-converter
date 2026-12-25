@@ -162,7 +162,7 @@ export function restructureClosures(
   }));
 
   const out: string[] = [];
-  out.push(`    private sealed class ${clsName}\n    {\n`);
+  out.push(`    internal sealed class ${clsName}\n    {\n`);
 
   // fields — params first, then captured locals, deterministic order.
   for (const p of fnParams) out.push(`        private readonly ${p.csType} ${csIdent(p.name)};\n`);
@@ -279,7 +279,7 @@ export function internalSignature(fn: FunctionDeclaration): string {
   const retNode = fn.getReturnTypeNode();
   const ret = retNode === undefined ? "void" : annotationToCs(retNode);
   const asyncModifier = fn.isAsync() ? "async " : "";
-  return `private static ${asyncModifier}${ret} ${pascal(fn.getName() ?? "<anon>")}(${parms})`;
+  return `internal static ${asyncModifier}${ret} ${pascal(fn.getName() ?? "<anon>")}(${parms})`;
 }
 
 /** annotation → C# type with the checker fallback: the text table answers
@@ -347,7 +347,7 @@ export function arrowConstSignature(name: string, arrow: import("ts-morph").Arro
   } catch {
     throw new ConversionUnsupported(`arrow const '${name}' return type '${retText.slice(0, 40)}'`, "checker-inferred return type outside the internal type table");
   }
-  return `private static ${ret} ${pascal(name)}(${parms})`;
+  return `internal static ${ret} ${pascal(name)}(${parms})`;
 }
 
 /** arrow-const body — expression-bodied arrows only: the single expression

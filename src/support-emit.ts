@@ -126,7 +126,7 @@ export const ENGINE_HELPERS = `    private static object? __MaterializeNative(st
 `;
 
 /** the mutation-box idiom support — { i: number } counters (private). */
-export const INT_BOX_TYPE = `    private sealed class IntBox
+export const INT_BOX_TYPE = `    internal sealed class IntBox
     {
         public int i; // verbatim member — the mutation box mirrors a TS { i } frame, never renames
     }
@@ -142,7 +142,7 @@ export const INT_BOX_TYPE = `    private sealed class IntBox
  */
 export function convertInterfaceToClass(iface: InterfaceDeclaration): string {
   const lines: string[] = [];
-  lines.push(`    private sealed class ${iface.getName()}\n    {\n`);
+  lines.push(`    internal sealed class ${iface.getName()}\n    {\n`);
   for (const prop of iface.getProperties()) {
     const name = prop.getName();
     const fieldName = name; // verbatim — D-CS5 niente rename: carrier data members never rename

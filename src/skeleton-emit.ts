@@ -231,7 +231,13 @@ export function emitSkeleton(input: SkeletonInput): string {
     // visibility mirrors the reference export-ness exactly: an exported
     // const is the module's public data surface (SEQUENCE_REVIVE_UNITS et
     // al.), an internal one stays private.
-    const vis = (c: (typeof input.analysis.moduleConsts)[number]) => c.isExported ? "public" : "private";
+    const vis = (c: (typeof input.analysis.moduleConsts)[number]) => c.isExported ? "public" : "internal";
+    // round-15 W-F increment-4 completion — module-level visibility mirror:
+    // TS module scope reaches EVERY class the converter splits the module
+    // into; C# `private` is class-scoped and walls the siblings out (the
+    // CS0122 census — qualification exposed what CS0103 hid). internal is
+    // the narrowest visibility covering exactly that unit — the RepoInternal
+    // precedent generalized to every module-level symbol.
     // publicly visible members carry XML doc or the consumer assemblies
     // reject them (CS1591-as-error measured in sdk-cs — the batch-12 oracle
     // regression of the const-table round): the reference consts are the
@@ -370,7 +376,7 @@ export function emitSkeleton(input: SkeletonInput): string {
             if (members !== null) {
               const cn = constName(c.name);
               const tn = constName(targetName);
-              out.push(`    private static class ${cn}\n    {\n`);
+              out.push(`    internal static class ${cn}\n    {\n`);
               for (const mem of members) {
                 out.push(`        public static ${mem.csType} ${mem.name} => ${tn}.${mem.name};\n`);
               }
@@ -420,7 +426,7 @@ export function emitSkeleton(input: SkeletonInput): string {
             const cn = constName(c.name);
             const frameName = `${cn}Entry`;
             const fieldType = (k: "regex" | "string" | "int") => k === "regex" ? "global::System.Text.RegularExpressions.Regex" : k === "string" ? "string" : "int";
-            out.push(`    private sealed class ${frameName}\n    {\n`);
+            out.push(`    internal sealed class ${frameName}\n    {\n`);
             for (const key of keyset) {
               const kind = rows[0]!.find((m) => m.name === key)!.kind;
               const ft = fieldType(kind);

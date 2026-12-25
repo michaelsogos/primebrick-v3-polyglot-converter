@@ -97,6 +97,31 @@ describe("round-15 wave-F increment-4 — module-level symbol visibility", () =>
     const uses = emission.match(/PropKeyToSqlNameCache/g) ?? [];
     assert.ok(uses.length >= 3, `expected definition + at least 2 usages of the cache mirror — found ${uses.length}: usages without a definition are the CS0103 census`);
   });
+
+  test("module-level symbols carry ASSEMBLY visibility — the TS module-scope mirror never walls a sibling class out", { timeout: 120_000 }, () => {
+    const cov = generate(REPOSITORY);
+    const emission = cov!.emittedText ?? "";
+    // the incr-4 census completion: qualification without accessibility
+    // moved CS0103 to CS0122 — EscapeLiteral emitted `private static` while
+    // the Repository instance class consumes it. TS module scope is visible
+    // to EVERY class the module splits into; the narrowest C# visibility
+    // covering that unit is internal (the RepoInternal const precedent —
+    // the same ratified reasoning). private walls the sibling class out:
+    // that is not a visibility mirror, it is a compile error by construction.
+    assert.ok(
+      /internal static string EscapeLiteral\(/.test(emission),
+      "EscapeLiteral is not internal — cross-class consumers compile-error CS0122 exactly where CS0103 died",
+    );
+    assert.ok(
+      !/private static string EscapeLiteral\(/.test(emission),
+      "private module-level functions wall sibling classes out — TS module scope never does that",
+    );
+    // the construction-token const already chose internal in incr-4 — the
+    // uniform rule: module-level non-exported symbols are internal, never private.
+    const privateConsts = emission.match(/private static readonly object RepoInternal/g) ?? [];
+    assert.equal(privateConsts.length, 0, "module-level consts walled private — same visibility-mirror break");
+  });
+
 });
 
 // helpers — textual precision for the negative probe
@@ -104,7 +129,7 @@ function countUnqualifiedUsages(emission: string): number {
   // every `EscapeLiteral(` occurrence that is neither the declaration nor
   // owner-qualified is a broken usage.
   const all = (emission.match(/EscapeLiteral\(/g) ?? []).length;
-  const decl = (emission.match(/private static string EscapeLiteral\(/g) ?? []).length;
+  const decl = (emission.match(/static string EscapeLiteral\(/g) ?? []).length;
   const qualified = (emission.match(/RepositoryOps\.EscapeLiteral\(/g) ?? []).length;
   return all - decl - qualified;
 }
