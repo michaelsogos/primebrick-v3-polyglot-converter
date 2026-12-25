@@ -760,6 +760,54 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
               }
             }
           }
+          // round-15 W-F increment-5 — broad-declared narrowing mirror. The
+          // reference declares the widest type (`unknown`/`any`/`object`) and
+          // lets CONTROL FLOW prove the rest: `instanceof`/`typeof` narrow the
+          // same variable in the branch — valid TS, part of the reference
+          // program's proof. C# NEVER narrows a bare type test for member
+          // access (measured empirically, net10 repro — the increment-5 TIC
+          // ledger), so the emission shape `if (value is T) { value.member }`
+          // is CS1061/CS1503 by construction. The mirror of the refinement is
+          // the same cast doctrine as the union-collapse above: the checker
+          // answers the narrowed type at the use site (the reference proof —
+          // never a guess), the cast restates it exactly. Gates, each one a
+          // measured failure mode: never a write target (the outer block),
+          // never when the narrowed type is itself broad (no proof happened),
+          // never unions (their own machinery owns them), never `never`,
+          // never when the mirror mapping is object-ish (a vacuous cast), and
+          // never when the use-site type equals the declared text (no
+          // refinement occurred — the cast would be noise).
+          const broadDeclared = declaredText === "unknown" || declaredText === "any" || declaredText === "object";
+          if (!declaredUnion && broadDeclared) {
+            const narrowed = (node as import("ts-morph").Identifier).getType();
+            const narrowedText = narrowed.getText().replace(/import\("[^"]*"\)\./g, "");
+            const narrowedBroad = narrowedText === "unknown" || narrowedText === "any" || narrowedText === "object";
+            if (!narrowed.isUnion() && !narrowedBroad && narrowedText !== declaredText && narrowedText !== "never") {
+              const mapped = mapType(narrowedText) ?? (/^[A-Z]\w*$/.test(narrowedText) ? narrowedText : null);
+              if (mapped !== null && mapped !== "object" && mapped !== "object?") {
+                // noise gate (increment-5 audit, measured): when the use sits
+                // as the operand of the reference's OWN cast to the same type,
+                // that cast already restates the proof — injecting inside it
+                // doubles the cast ((double)(double)v! in the first emission).
+                // The mirror restates once, exactly where the reference does.
+                let noiseProbe: import("ts-morph").Node | undefined = parent;
+                while (noiseProbe !== undefined && noiseProbe.getKind() === SyntaxKind.ParenthesizedExpression) noiseProbe = noiseProbe.getParent();
+                if (noiseProbe !== undefined && noiseProbe.getKind() === SyntaxKind.AsExpression) {
+                  const aeTypeNode = (noiseProbe as import("ts-morph").AsExpression).getTypeNode();
+                  if (aeTypeNode !== undefined) {
+                    const aeText = aeTypeNode.getText();
+                    const aeMapped = mapType(aeText) ?? (/^[A-Z]\w*$/.test(aeText) ? aeText : null);
+                    if (aeMapped === mapped) return ident(csIdent(resolveIdent(ctx, name)));
+                  }
+                }
+                const nonNullableTarget = !mapped.endsWith("?");
+                const operand: CsExpr = nonNullableTarget
+                  ? { kind: "nullforgive", operand: ident(csIdent(resolveIdent(ctx, name))) } as CsExpr
+                  : ident(csIdent(resolveIdent(ctx, name)));
+                return { kind: "cast", typeName: mapped, expr: operand } as CsExpr;
+              }
+            }
+          }
         }
       }
     }

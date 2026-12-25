@@ -709,6 +709,13 @@ export function mapType(typeText: string): string | null {
         if (elem.startsWith("(") && elem.endsWith(")") && elem.includes(" | ")) {
           return "global::System.Collections.Generic.List<object?>";
         }
+        // round-15 W-F increment-5 — the bare array form composes the ratified
+        // mappings: the element mirror is the element's own mapping, any/unknown
+        // elements follow the unknown doctrine (object?). Array.isArray narrowing
+        // answers `any[]` at the checker — unmapped here, the narrowing cast
+        // mirror had no target (ColumnPgIo Select(value, ...) measured hole).
+        const elemMirror = mapType(elem) ?? (elem === "any" || elem === "unknown" ? "object?" : null);
+        if (elemMirror !== null) return `global::System.Collections.Generic.List<${elemMirror}>`;
       }
       if (t.startsWith("Array<") && t.endsWith(">")) {
         const inner = mapType(t.slice(6, -1).trim());

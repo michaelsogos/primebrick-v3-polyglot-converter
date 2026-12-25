@@ -149,7 +149,18 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
       break;
     case "assign": text = `${emitExpr(e.target)} ${e.op} ${emitExpr(e.value)}`; break;
     case "is": text = `${emitExpr(e.expr, 10)} is ${e.pattern}`; break;
-    case "cast": text = `(${e.typeName})${emitExpr(e.expr, 13)}`; break;
+    case "cast": {
+      // round-15 W-F increment-5 — idempotent same-type cast collapse. The
+      // narrowing mirror and the pre-existing member-access/call-boundary
+      // cast machinery independently restate the SAME reference proof at the
+      // same site ((T)(T)x measured in the first incr-5 emission — valid but
+      // noise). (T)(T)x ≡ (T)x universally — collapse at emission time, so
+      // the noise can never print regardless of which machinery layered it.
+      let castOperand = e.expr;
+      while (castOperand.kind === "cast" && castOperand.typeName === e.typeName) castOperand = castOperand.expr;
+      text = `(${e.typeName})${emitExpr(castOperand, 13)}`;
+      break;
+    }
     case "listinit": text = `[${e.items.map((i) => emitExpr(i)).join(", ")}]`; break;
     case "newarray": text = e.elementType.length === 0
       ? `new[] { ${e.items.map((i) => emitExpr(i)).join(", ")} }` // implicitly typed — homogeneous element inference
