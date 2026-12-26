@@ -30,7 +30,7 @@ import { emitStatements } from "./csharp-emit.js";
 import { convertStatements, typeNodeToCs } from "./convert-stmt.js";
 import { ConversionUnsupported } from "./convert-expr.js";
 import { csIdent, pascal, resolveTypeViaChecker } from "./transpile.js";
-import { buildCtx, type ConversionExtras } from "./convert-module.js";
+import { buildCtx, inferUnannotatedReturnCs, type ConversionExtras } from "./convert-module.js";
 
 export interface ClassConversionResult {
   /** The namespace-level class text — verbatim pipeline-owned. */
@@ -310,7 +310,7 @@ function convertMethod(
   // verbatim (Promise<X> → Task<X>); async is the modifier layer.
   let ret: string;
   try {
-    ret = method.getReturnTypeNode() === undefined ? "void" : annotationToCs(method.getReturnTypeNode());
+    ret = method.getReturnTypeNode() === undefined ? inferUnannotatedReturnCs(method) : annotationToCs(method.getReturnTypeNode());
   } catch (e) {
     throw new ConversionUnsupported(`return type of ${name}`, (e as Error).message);
   }

@@ -21,7 +21,7 @@ import { convertStatements } from "./convert-stmt.js";
 import { ConversionUnsupported, convertExpr, type ConversionContext, registerParamNumKinds } from "./convert-expr.js";
 import { emitExpr } from "./csharp-emit.js";
 import { typeNodeToCs } from "./convert-stmt.js";
-import { pascal, csIdent, resolveTypeViaChecker, resolveStructuralText } from "./transpile.js";
+import { pascal, csIdent, resolveTypeViaChecker, resolveStructuralText, normalizeTypeText } from "./transpile.js";
 
 export interface ConvertedFunction {
   readonly name: string;
@@ -274,10 +274,59 @@ function paramTypeCs(p: import("ts-morph").ParameterDeclaration): string {
   return cs;
 }
 
+/** checker-inferred return resolution for unannotated functions/methods —
+ *  round-15 W-F increment-10. TypeScript inference is language semantics,
+ *  not an implementation detail: a function whose body returns values IS
+ *  value-returning in the reference, and emitting void is a lie that breaks
+ *  the definition itself (CS0127) and cascades at every use site (CS0815
+ *  void-assign, CS1579 foreach-over-void — four probe sites measured). The
+ *  pattern is already ratified in the codebase — arrowConstSignature
+ *  resolves `arrow.getReturnType()` — this generalizes it to the two
+ *  paths that still hardcoded `?? "void"`. The inference print resolves
+ *  through the same normalization + type table as annotations; the fallback
+ *  is object? — never void-broken — because the evaporation doctrine
+ *  (unknown ≡ object?) is the ratified degradation and the member stays
+ *  emitted. Genuine voids infer void — zero diff by construction. */
+export function inferUnannotatedReturnCs(fn: FunctionDeclaration | import("ts-morph").MethodDeclaration): string {
+  const raw = fn.getReturnType().getText(fn);
+  if (raw === "void" || raw === "undefined" || raw === "never") return "void";
+  // import-qualification strip — the checker print qualifies cross-package
+  // symbols with resolution-mode noise (measured in incr-7/9); the type
+  // tables key on bare names.
+  const stripped = raw.replace(/import\("[^"]*"(?:,\s*\{[^}]*\})?\)\./g, "").replace(/import\("[^"]*"\)\./g, "");
+  const normalized = normalizeTypeText(stripped);
+  // inner ` | undefined` residues — the checker print renders optional
+  // members explicitly (`uniques?: X | undefined`) while the frame keys
+  // carry the annotation form. Depth-aware by construction: the TOP-LEVEL
+  // undefined union is the nullability signal typeNodeToCs converts to `?`
+  // — stripping it would lie — while inside-braces occurrences are print
+  // noise. Same measured doctrine as the incr-7 indexed-access resolution.
+  let depth = 0;
+  let out = "";
+  let i = 0;
+  while (i < normalized.length) {
+    const ch = normalized[i]!;
+    if (ch === "{" || ch === "(" || ch === "[") depth++;
+    else if (ch === "}" || ch === ")" || ch === "]") depth--;
+    if (depth > 0 && normalized.startsWith(" | undefined", i)) {
+      i += " | undefined".length;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  try {
+    return typeNodeToCs(out);
+  } catch (e) {
+    if (e instanceof ConversionUnsupported) return "object?";
+    throw e;
+  }
+}
+
 export function internalSignature(fn: FunctionDeclaration): string {
   const parms = fn.getParameters().map((p) => `${paramTypeCs(p)} ${csIdent(p.getName())}`).join(", ");
   const retNode = fn.getReturnTypeNode();
-  const ret = retNode === undefined ? "void" : annotationToCs(retNode);
+  const ret = retNode === undefined ? inferUnannotatedReturnCs(fn) : annotationToCs(retNode);
   const asyncModifier = fn.isAsync() ? "async " : "";
   return `internal static ${asyncModifier}${ret} ${pascal(fn.getName() ?? "<anon>")}(${parms})`;
 }
