@@ -2268,6 +2268,26 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         // materialization on every receiver shape, exact either way.
         const recv = convertExpr(scanRecvNode, ctx);
         const filtered = call(member(ident("global::System.Linq.Enumerable"), "Where"), [recv, ...args.map((a, ai) => ai === 0 ? coerceScanPredicate(a as Expression, convertExpr(a, ctx)) : convertExpr(a, ctx))]);
+        // round-15 W-F increment-11 — type-predicate narrowing mirror: the
+        // filter arrow's declared predicate `(u): u is T` is an author-written
+        // type proof — after the filter TypeScript types the elements T and
+        // every use site consumes them as T. LINQ Where carries no narrowing,
+        // so the mirror materializes the proof as Enumerable.Cast<T> AFTER the
+        // Where — it can never throw because the filter already enforced the
+        // type (exactly the trust level the reference claims); a Cast before
+        // the filter would be a semantics inversion, never emitted.
+        const predArrow = args[0];
+        if (predArrow !== undefined && predArrow.getKind() === SyntaxKind.ArrowFunction) {
+          const predRtn = (predArrow as import("ts-morph").ArrowFunction).getReturnTypeNode();
+          if (predRtn !== undefined && predRtn.getKind() === SyntaxKind.TypePredicate) {
+            const predTypeText = (predRtn as import("ts-morph").TypePredicateNode).getTypeNode()?.getText();
+            const mappedPred = predTypeText !== undefined ? mapType(predTypeText) ?? resolveFallback(predTypeText) : null;
+            if (mappedPred !== null && mappedPred !== undefined) {
+              const casted = call(member(ident("global::System.Linq.Enumerable"), `Cast<${mappedPred}>`), [filtered]);
+              return call(member(ident("global::System.Linq.Enumerable"), "ToList"), [casted]);
+            }
+          }
+        }
         return call(member(ident("global::System.Linq.Enumerable"), "ToList"), [filtered]);
       }
       if (methodName === "map" && isArrayTyped(recvNode)) {
@@ -2744,7 +2764,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         const anno = decl && (decl as import("ts-morph").ParameterDeclaration).getTypeNode?.()?.getText();
         if (anno) operandText = anno;
       }
-      const operandIsObjectish = /^(unknown|any|object)(|$)/.test(operandText) || /^object\??$/.test(operandText);
+      const operandIsObjectish = /^(unknown|any|object)(|$)/.test(operandText) || /^object\??$/.test(operandText) || operandText === "{}"; // `{}` — non-nullish-unknown dopo le guardie null/undefined: zero informazione di tipo oltre non-null, objectish per costruzione (round-15 W-F incr-11, probe-misurato su `v as bigint` repository.ts:202/308)
       const targetIsConcrete = targetMapped.startsWith("global::System.") || targetMapped.startsWith("global::PrimeBrick.") || /^(string|double|int|bool|long)(\?)?$/.test(targetMapped);
       if (operandIsObjectish && targetIsConcrete) {
         return { kind: "cast", typeName: targetMapped, expr: convertExpr(ae.getExpression(), ctx) };
