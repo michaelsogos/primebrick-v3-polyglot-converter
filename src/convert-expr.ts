@@ -904,6 +904,48 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         const isExpr: CsExpr = { kind: "is", expr: convertExpr(otherNode, ctx), pattern: lit };
         return strictEq ? isExpr : { kind: "un", op: "!", operand: isExpr, postfix: false };
       }
+      // round-15 W-F increment-6 — strict equality over an evaporated
+      // operand and a string literal. TS `===` is a VALUE question: true
+      // iff the operand IS that string, false for every other type. The
+      // naive `==` mirror on an object-typed operand is C# REFERENCE
+      // equality — the mirror would answer false even when the operand
+      // carries exactly that string (semantically wrong even where it
+      // compiles — the worst mirror class, increment-6 TIC). The exact
+      // mirror is the constant pattern: Object.Equals value semantics,
+      // false for null and every other type, never a throw. Gate: fire
+      // only when the checker does NOT answer a statically-string type
+      // for the other operand — where it does, plain == is already the
+      // exact mirror and the mechanism never adds noise.
+      const strLitNode = rightNode.getKind() === SyntaxKind.StringLiteral ? rightNode
+        : leftNode.getKind() === SyntaxKind.StringLiteral ? leftNode : null;
+      if (strLitNode !== null) {
+        const otherNode = strLitNode === leftNode ? rightNode : leftNode;
+        // statically-string detection is STRUCTURAL, never textual: the
+        // checker may answer an alias name (`SequenceReviveUnit`) or narrow
+        // union constituents differently across sibling sites of the same
+        // expression — text parsing cannot see through either (measured in
+        // the first incr-6 emission: asymmetric mirrors inside one ||).
+        // String-literal unions are statically string too: `"key" | "val"`
+        // mirrors to a string-typed carrier field where plain == is already
+        // exact. Heterogeneous unions (JsType: literals + constructors)
+        // keep a non-string constituent, so the gate still fires exactly
+        // where the evaporation lives.
+        const otherType = otherNode.getType();
+        const stringishType = (t: import("ts-morph").Type): boolean => {
+          if (t.isString() || t.isStringLiteral()) return true;
+          const flags = t.getFlags();
+          if ((flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !== 0) return true;
+          return false;
+        };
+        const staticallyString = otherType.isUnion()
+          ? otherType.getUnionTypes().every(stringishType)
+          : stringishType(otherType);
+        if (!staticallyString) {
+          const litValue = (strLitNode as import("ts-morph").StringLiteral).getLiteralValue();
+          const isExpr: CsExpr = { kind: "is", expr: convertExpr(otherNode, ctx), pattern: JSON.stringify(litValue) };
+          return strictEq ? isExpr : { kind: "un", op: "!", operand: isExpr, postfix: false };
+        }
+      }
     }
 
     // `key in record` — the dictionary membership test. Exact mirror for
