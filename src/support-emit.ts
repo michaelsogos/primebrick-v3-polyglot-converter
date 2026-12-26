@@ -1745,7 +1745,29 @@ export function analyzeUnionMembers(alias: import("ts-morph").TypeAliasDeclarati
         const sibParams = sibling.getTypeParameters().map((tp) => tp.getName());
         substitution = new Map();
         for (let si = 0; si < sibParams.length; si++) {
-          if (caseArgs[si] !== undefined) substitution.set(sibParams[si]!, caseArgs[si]!);
+          if (caseArgs[si] !== undefined) {
+            let arg = caseArgs[si]!;
+            // round-15 W-F increment-9 — string-constraint fill at substitution
+            // time: an evaporated argument (`any`/`unknown`) in a position whose
+            // constraint is string-ish fills `string` exactly, never object? —
+            // keys are always strings at runtime in this codebase (the ratified
+            // PropertyKey collapse, same doctrine as the W-F generic-carrier
+            // positions registry). Measured: GroupByOperand inlines the
+            // FieldRef<any, any> case and `key` flattened to object? while the
+            // K constraint (`keyof TEntity & string`) guarantees string-ness —
+            // QueryBuilder.cs:805 CS1503 census. The constraint is a static
+            // fact of the sibling declaration — type-directed, never a guess.
+            if (arg === "any" || arg === "unknown") {
+              const cnode = sibling.getTypeParameters()[si]?.getConstraint();
+              const stringish = cnode !== undefined && (
+                cnode.getKind() === SyntaxKind.StringKeyword
+                || (cnode.getKind() === SyntaxKind.IntersectionType
+                  && (cnode as import("ts-morph").IntersectionTypeNode).getTypeNodes().some((cn) => cn.getKind() === SyntaxKind.StringKeyword))
+              );
+              if (stringish) arg = "string";
+            }
+            substitution.set(sibParams[si]!, arg);
+          }
         }
       }
     } else {

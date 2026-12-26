@@ -1588,7 +1588,7 @@
         {
           "name": "applyWriteOnlyAuditDelta",
           "status": "unresolved",
-          "detail": "unsupported construct: type annotation '{ old: unknown; new: unknown }' — not in the internal type table"
+          "detail": "unsupported construct: type annotation 'readonly string[]' — not in the internal type table"
         },
         {
           "name": "remapReturningRow",
@@ -1621,7 +1621,7 @@
         {
           "name": "Repository",
           "status": "unresolved",
-          "detail": "instance-class emitted with 51 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent body: unsupported construct: bare call 'entityApiName(...)'; bulkBegin: unsupported construct: return type of bulkBegin; assertBulkAlive body: unsupported construct: Date.now(...); obliviateRows: unsupported construct: parameter 'targets' of obliviateRows; fleDecryptPorts: unsupported construct: return type of fle"
+          "detail": "instance-class emitted with 51 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent body: unsupported construct: bare call 'entityApiName(...)'; bulkBegin body: unsupported construct: client.query(...); assertBulkAlive body: unsupported construct: Date.now(...); obliviateRows body: unsupported construct: this.db.query(...); fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; b"
         },
         {
           "name": "Queryable",
