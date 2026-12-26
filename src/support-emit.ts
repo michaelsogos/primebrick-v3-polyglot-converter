@@ -2170,5 +2170,14 @@ public static class RegexExec
         var m = re.Match(input);
         return m.Success ? m : null;
     }
+
+    /// <summary>match-indexer mirror — JS match[n] capture-group access. Exact participation semantics: null match, out-of-range index, or a NONPARTICIPATING group yield null (JS undefined — the ?? fall-through trigger); bare Groups[n].Value would yield empty-string for nonparticipating groups and never fall through — the measured silent behavioral lie. A participating empty capture yields empty-string exactly like JS.</summary>
+    public static string? MatchGroup(this global::System.Text.RegularExpressions.Match? m, int n)
+    {
+        if (m is null) return null;
+        if (n < 0 || n >= m.Groups.Count) return null;
+        var g = m.Groups[n];
+        return g.Success ? g.Value : null;
+    }
 }
 `;

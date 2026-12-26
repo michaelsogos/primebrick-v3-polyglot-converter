@@ -44,6 +44,7 @@ export type CsExpr =
   | { readonly kind: "dictinit"; readonly entries: readonly (readonly [string, CsExpr])[]; readonly valueType?: string } // new Dictionary<string,object?> { ["k"] = v } — record-frame materialization; valueType narrows when the target annotation is exact (Record<string,string> et al.)
   | { readonly kind: "lambda"; readonly parameters: readonly string[]; readonly body?: CsExpr; readonly bodyStmts?: readonly CsStmt[] }
   | { readonly kind: "spread"; readonly operand: CsExpr } // `.. x` inside collection expressions — the C# 12 exact mirror of TS spread
+  | { readonly kind: "switchexpr"; readonly expr: CsExpr; readonly arms: readonly (readonly [CsExpr | null, CsExpr])[] } // x switch { pat => v, _ => d } — null pattern is the discard arm (the exact JS undefined-for-unknown-key mirror at keyof-indexing sites)
   | { readonly kind: "await"; readonly operand: CsExpr }; // await x — the exact mirror over Task
 
 /** C# operator precedence — the emission contract for parenthesization. */
@@ -57,6 +58,7 @@ function precOf(e: CsExpr): number {
   switch (e.kind) {
     case "assign": return 0;
     case "ternary": return 1;
+    case "switchexpr": return 1; // ternary-level — parenthesized whenever nested, the switch-expression grammar never binds tighter
     case "bin": return PREC[e.op] ?? 11;
     case "is": return 9;
     case "un": return 13;
@@ -187,6 +189,11 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
       break;
     }
     case "spread": text = `.. ${emitExpr(e.operand)}`; break;
+    case "switchexpr": {
+      const body = e.arms.map(([pat, v]) => `${pat === null ? "_" : emitExpr(pat)} => ${emitExpr(v)}`).join(", ");
+      text = `${emitExpr(e.expr, 14)} switch { ${body} }`;
+      break;
+    }
     case "await": text = `await ${emitExpr(e.operand, 13)}`; break;
     case "lambda": {
       const ps = e.parameters.length === 1 ? e.parameters[0]! : `(${e.parameters.join(", ")})`;

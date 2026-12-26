@@ -1469,10 +1469,35 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       return { kind: "index", obj: { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject", expr: recv }, index: idx };
     }
     // regex match indexing — JS match arrays index capture groups (`m[0]` is
-    // the full match); the .NET Match mirror is Groups[N].Value — same
-    // positional contract, 0 inclusive.
-    if ((recvText === "RegExpMatchArray" || recvText === "RegExpExecArray" || recvText === "Match") && isNumberTyped(idxNode)) {
-      return member({ kind: "index", obj: member(recv, "Groups"), index: idx }, "Value");
+    // the full match). The .NET Match mirror rides the MatchGroup shim —
+    // exact participation semantics: a nonparticipating group is undefined
+    // in JS (triggers ?? fall-through) but empty-string in .NET (never
+    // triggers) — bare Groups[N].Value is the measured silent behavioral
+    // lie. The detection strips null/undefined union constituents first:
+    // exec types `RegExpExecArray | null` in the reference, and the exact-
+    // text test never matched the union (the increment-8 census family —
+    // eq[1]/bare[1] emitted as bare indexing on Match, which has no indexer).
+    {
+      const recvNonNullTexts = recvType.isUnion()
+        ? recvType.getUnionTypes()
+            .filter((u) => (u.getFlags() & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) === 0)
+            .map((u) => u.getText())
+        : [recvText];
+      const isMatchRecv = recvNonNullTexts.length === 1
+        && (recvNonNullTexts[0] === "RegExpMatchArray" || recvNonNullTexts[0] === "RegExpExecArray" || recvNonNullTexts[0] === "Match");
+      if (isMatchRecv && isNumberTyped(idxNode)) {
+        const accessCall = call(member(recv, "MatchGroup"), [idx]);
+        // TS-static-nullability mirror, same doctrine as the record-index
+        // read: without noUncheckedIndexedAccess TS types the bare index
+        // access as NON-nullable string — the reference's own static claim
+        // is "present", the exact mirror is the null-forgiveness (compiles
+        // like TS, throws like TS). Optional-chained access types nullable
+        // in the reference itself — the shim's honest string? passes through.
+        if (!node.getType().isNullable()) {
+          return { kind: "nullforgive", operand: accessCall } as CsExpr;
+        }
+        return accessCall;
+      }
     }
     // lookup-table indexing — Record<string, X> receivers are Dictionaries in
     // the mirror. TS object-index is missing-key-tolerant BY CONSTRUCTION:
@@ -1556,6 +1581,73 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // charCodeAt: in-range is the contract, the mirror may throw).
     if (isStringTyped(recvNode) && isNumberTyped(idxNode)) {
       return call(member(recv, "Substring"), [idx, { kind: "raw", text: "1" }]);
+    }
+    // keyof-indexing — obj[key] where the key type is a union of string
+    // literals that all name members of the receiver type (the SequenceSezToken
+    // census family: `spec[slot]` over the SequenceRowSpec carrier). Legal TS —
+    // the index type is a key subtype, the access type-checks — illegal C#:
+    // nominal carriers have no indexer. The mirror resolves the literal union
+    // at the use site into a switch expression over the carrier members; the
+    // discard arm is null, the exact JS undefined-for-unknown-key semantics
+    // (statically dead in both worlds — the key type admits no other value).
+    // Bounded to members whose types are all nullable/reference-shaped: the
+    // null discard arm must unify — heterogeneous/value-type shapes fall
+    // through loud, never a silent approximation.
+    {
+      const idxType = idxNode.getType();
+      const idxConstituents = idxType.isUnion() ? idxType.getUnionTypes() : [idxType];
+      const keyLits: string[] = [];
+      let allStringLits = idxConstituents.length > 0;
+      for (const c of idxConstituents) {
+        if ((c.getFlags() & ts.TypeFlags.StringLiteral) === 0) { allStringLits = false; break; }
+        keyLits.push(c.getText().replace(/^"|"$/g, ""));
+      }
+      if (allStringLits && keyLits.length > 0 && !isNumberTyped(idxNode)) {
+        const recvProps = new Set(recvType.getProperties().map((p) => p.getName()));
+        const allMembers = keyLits.every((lit) => recvProps.has(lit));
+        if (allMembers) {
+          // nullability gate — every indexed member must carry null/undefined
+          // in its declared type (the sez-slot shape: string | null), so the
+          // null discard arm unifies exactly like the reference union.
+          const nullableMembers = keyLits.every((lit) => {
+            const sym = recvType.getProperties().find((p) => p.getName() === lit);
+            if (!sym) return false;
+            const decl = sym.getDeclarations()[0];
+            const mt = decl ? sym.getTypeAtLocation(decl) : undefined;
+            if (!mt) return false;
+            if (mt.isNullable()) return true;
+            const f = mt.getFlags();
+            return (f & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0 || mt.isObject() || (f & ts.TypeFlags.String) !== 0;
+          });
+          if (nullableMembers) {
+            const arms: (readonly [CsExpr | null, CsExpr])[] = keyLits.map((lit) => [
+              { kind: "str", value: lit } as CsExpr,
+              member(recv, lit),
+            ] as const);
+            arms.push([null, { kind: "raw", text: "null" }]);
+            return { kind: "switchexpr", expr: idx, arms } as CsExpr;
+          }
+        }
+      }
+    }
+    // type-parameter receivers — generic instance indexing (`instance[key]`
+    // over `T extends object`, the hydrate read-path family): the type
+    // parameter erases to object in the mirror world, exactly like the
+    // unknown-shaped receivers above — the tree-index conversion IS the
+    // mirror, symmetric with the write-path record conversion the reference
+    // itself carries as an explicit as-cast.
+    if (recvType.isTypeParameter()) {
+      // null-forgiveness inside the cast, symmetric with the write path the
+      // as-cast machinery already emits ((T)instance!): the reference type
+      // parameter is constrained non-nullable (`T extends object`) — TS's
+      // own static claim is present, the forgiveness is the exact mirror
+      // (compiles like TS, throws like TS). Bare object? cast unforgiven
+      // measured CS8600+CS8602 at the hydrate read site.
+      const forgivenRecv: CsExpr = { kind: "nullforgive", operand: recv };
+      if (isNumberTyped(idxNode)) {
+        return { kind: "index", obj: { kind: "cast", typeName: "global::System.Collections.Generic.List<object?>", expr: forgivenRecv }, index: idx };
+      }
+      return { kind: "index", obj: { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject", expr: forgivenRecv }, index: idx };
     }
     return { kind: "index", obj: recv, index: idx };
   }

@@ -1602,7 +1602,6 @@ ${bodyText}    }
   // — loud by construction, same doctrine as the assembly-support family.
   if (scanText.includes("IntlDateTime")) supportTypes.push(INTL_PART_TYPE);
   if (scanText.includes("JsDate.")) supportTypes.push(JS_DATE_TYPE);
-  if (scanText.includes(".Exec(")) supportTypes.push(REGEX_EXEC_TYPE);
   // assembly-local support ownership — the second consumer arrived in
   // CS-W03 batch-12 (EntityDecorators joins Repository inside dal-cs, both
   // scan Spread/MapAccess): per-target scan-driven emission duplicates the
@@ -1621,6 +1620,16 @@ ${bodyText}    }
     // types.ts): assembly-level support emits whole, consumers reference
     // same-assembly. The type is small and behaviorally inert when unused.
     supportTypes.push(LIST_CHAIN_TYPE);
+    // REGEX_EXEC assembly-level exactly like MAP_ACCESS — measured defect
+    // round-15 W-F incr-8: the scan-driven per-module emission orphaned the
+    // consumers TWICE over. The MatchGroup consumer (entity-decorators)
+    // never scans `.Exec(` — capture indexing converts where the exec call
+    // itself never appears — and the scanning owner (repository) sits
+    // OUTSIDE the compile perimeter under the transitional exclusions, so
+    // the chain compile lost the shim while the probe (all files in) masked
+    // the hole. The owner cannot scan what only its consumers use — the
+    // established doctrine — unconditional ownership, inert when unused.
+    supportTypes.push(REGEX_EXEC_TYPE);
     // the doc text carries the wire-contract literal "TypeError: <message>" —
     // raw angle brackets are malformed XML inside the doc comment (the
     // batch-10 CS1570 family) — escape at emission exactly like the frames.
