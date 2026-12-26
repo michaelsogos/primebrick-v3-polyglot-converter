@@ -399,6 +399,20 @@ function isNumberTyped(node: Node): boolean {
   return (node.getType().getFlags() & (ts.TypeFlags.Number | ts.TypeFlags.NumberLiteral)) !== 0 || typeText(node) === "number";
 }
 
+/** round-15 W-F increment-12 — string truthiness mirrors. JavaScript
+ * truthiness of strings: empty is falsy, null/undefined are the same
+ * absence — `string.IsNullOrEmpty` is the exact mirror in both shapes (for
+ * the non-nullable string the null disjunct is dead code, never diverging;
+ * for `string | undefined` it covers both absences). The positive test
+ * wraps the negation around the call; the negation absorbs it directly —
+ * never a double negation, that would invert the reference semantics. */
+function stringTruthinessPositive(cs: CsExpr): CsExpr {
+  return { kind: "un", op: "!", operand: call(member(ident("global::System.String"), "IsNullOrEmpty"), [cs]), postfix: false };
+}
+function stringTruthinessNegation(cs: CsExpr): CsExpr {
+  return call(member(ident("global::System.String"), "IsNullOrEmpty"), [cs]);
+}
+
 function isArrayTyped(node: Node): boolean {
   const t = node.getType();
   if (t.isArray() || t.isTuple() || typeText(node).endsWith("[]")) return true;
@@ -470,6 +484,9 @@ export function coerceBoolean(expr: Node, cs: CsExpr): CsExpr {
     return { kind: "is", expr: cs, pattern: "true" };
   }
   if (isReferenceShaped(expr)) return { kind: "is", expr: cs, pattern: "not null" };
+  // string truthiness — the declared idiom family completion (round-15 W-F
+  // incr-12): empty/null/undefined are the same absence, IsNullOrEmpty exact.
+  if (isStringTyped(expr)) return stringTruthinessPositive(cs);
   // union types containing boolean literals (narrowed flags elements etc.)
   if (expr.getType().isUnion() && expr.getType().getUnionTypes().every((t) => (t.getFlags() & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral)) !== 0)) return cs;
   throw new ConversionUnsupported(`truthiness coercion of ${typeText(expr)}`, "only number/boolean truthiness is a declared idiom");
@@ -1157,6 +1174,11 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // !x on number truthiness — boolean context coercion through negation.
       if (isNumberTyped(pe.getOperand())) {
         return { kind: "un", op: "!", operand: bin("!=", convertExpr(pe.getOperand(), ctx), raw("0")), postfix: false };
+      }
+      // !x on string truthiness — the negation absorbs into IsNullOrEmpty
+      // exactly: empty/null/undefined are the same absence in the reference.
+      if (isStringTyped(pe.getOperand())) {
+        return stringTruthinessNegation(operand);
       }
       return { kind: "un", op: "!", operand, postfix: false };
     }
@@ -3166,6 +3188,11 @@ export function convertCondition(node: Expression | Node, ctx: ConversionContext
           if (isReferenceShaped(inner)) {
             return { kind: "is", expr: convertExpr(inner, ctx), pattern: "null" };
           }
+          // string truthiness negation — `!s` where s is string(-nullable):
+          // the absence test absorbs the negation, exactly.
+          if (isStringTyped(inner)) {
+            return stringTruthinessNegation(convertExpr(inner, ctx));
+          }
           // call/property shapes returning boolean — pass through plain.
           return { kind: "un", op: "!", operand: convertExpr(inner, ctx), postfix: false };
         }
@@ -3182,6 +3209,10 @@ export function convertCondition(node: Expression | Node, ctx: ConversionContext
     if (isNumberTyped(node)) return bin("!=", cs, raw("0"));
     if (isPairTupleShaped(node)) return { kind: "is", expr: member(cs, "Key"), pattern: "not null" };
     if (isReferenceShaped(node)) return { kind: "is", expr: cs, pattern: "not null" };
+    // string truthiness — empty is the absence the reference tests; null and
+    // undefined collapse into the same absence. Exact for both the plain and
+    // the nullable-union shape (IsNullOrEmpty covers both, never diverging).
+    if (isStringTyped(node)) return stringTruthinessPositive(cs);
     return cs;
   }
   return convertExpr(node, ctx);
