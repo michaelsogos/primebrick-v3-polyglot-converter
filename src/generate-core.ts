@@ -118,6 +118,43 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   const sf = project.createSourceFile(sourcePath, sourceText, { overwrite: true });
   const analysis = analyzeModule(sf);
 
+  // NOTE — ordering invariant: the rename MUST precede every type-object capture
+  // (the frame-shape scan below): ts-morph's language-service rename rewrites the
+  // AST and the checker re-interns every type object — objects captured before
+  // the mutation are stale references that never identity-match at use sites
+  // (measured empirically round-15 W-F increment-7: pre-rename scan===use true,
+  // post-rename the same node yields a different object).
+
+  // member-type collision renames — a method whose PascalCase mirror collides
+  // with a type name visible in the module poisons every type reference inside
+  // the class: C# simple-name resolution finds the member group before any
+  // type, and a method group is never a type (the round-15 W-B census family —
+  // sequenceRowSpec ×18 CS0246). The rename runs on the in-memory AST through
+  // ts-morph's language-service rename, so definition and every call site move
+  // together exactly; the suffix is the mechanical disambiguator, documented,
+  // never semantic invention.
+  const moduleTypeNames = new Set(
+    [
+      ...analysis.interfaces.map((i) => i.getName()),
+      ...analysis.typeAliases.map((a) => a.getName()),
+      ...analysis.classes.map((c) => c.getName() ?? ""),
+    ].filter((n) => n.length > 0),
+  );
+  for (const cls of analysis.classes) {
+    for (const m of cls.getMethods()) {
+      const mn = m.getName();
+      if (!mn) continue;
+      if (moduleTypeNames.has(pascal(mn))) {
+        let candidate = `${mn}Method`;
+        while (moduleTypeNames.has(pascal(candidate)) || cls.getMethods().some((sib) => sib.getName() === candidate)) {
+          candidate = `${candidate}x`;
+        }
+        m.rename(candidate);
+      }
+    }
+  }
+
+
   // string-literal union alias registration — the module-local structural
   // knowledge the type tables consume (transpile.registerStringUnionAliases).
   // Same detection predicate as the coverage loop below: union type alias
@@ -386,6 +423,14 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
           for (const part of (node as import("ts-morph").UnionTypeNode).getTypeNodes()) {
             if (part.getKind() === SyntaxKind.TypeLiteral) literals.push(part as import("ts-morph").TypeLiteralNode);
           }
+        } else if (node.getKind() === SyntaxKind.ArrayType) {
+          // array-of-literal composition — `{…}[]` is the shape of the
+          // uniqueConflictGroups return (the measured increment-7 census):
+          // the element literal is the registrable shape; the array layer
+          // composes at the mapping tables exactly like every other element
+          // type (mapType strips `[]` and recurses into the same registry).
+          const el = (node as import("ts-morph").ArrayTypeNode).getElementTypeNode();
+          if (el.getKind() === SyntaxKind.TypeLiteral) literals.push(el as import("ts-morph").TypeLiteralNode);
         }
         for (const lit of literals) {
           const normalized = normalizeTypeText(lit.getText());
@@ -400,7 +445,30 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
             const ps = m as import("ts-morph").PropertySignature;
             const tn = ps.getTypeNode();
             if (!tn) { dataShape = false; break; }
-            members.push({ name: ps.getName(), typeText: tn.getText(), optional: ps.hasQuestionToken() });
+            // round-15 W-F increment-7 — indexed-access member types carry
+            // the checker expansion, never the opaque node text. The node
+            // text `EntityPersistenceMeta["columns"][string][]` has no
+            // table mapping by construction (the indexed-access family);
+            // the checker print IS the column shape — the megaframe keys
+            // are probe-exact against it once import-qualification and the
+            // optional-position undefined residue strip (both measured).
+            // Detection is by node kind — failure-driven tables never enter
+            // the decision (mapDalMemberType never throws by contract).
+            let memberText = tn.getText();
+            {
+              const hasIndexedAccess = (n: import("ts-morph").TypeNode): boolean => {
+                if (n.getKind() === SyntaxKind.IndexedAccessType) return true;
+                if (n.getKind() === SyntaxKind.ArrayType) return hasIndexedAccess((n as import("ts-morph").ArrayTypeNode).getElementTypeNode());
+                return false;
+              };
+              if (hasIndexedAccess(tn)) {
+                const printed = tn.getType().getText(tn)
+                  .replace(/import\("[^"]*"(?:,\s*\{[^}]*\})?\)\./g, "")
+                  .replace(/import\("[^"]*"\)\./g, "");
+                memberText = normalizeTypeText(printed).replace(/ \| undefined/g, "").replace(/;\s+\}/g, " }");
+              }
+            }
+            members.push({ name: ps.getName(), typeText: memberText, optional: ps.hasQuestionToken() });
           }
           if (!dataShape) continue;
           // round-15 W-D — ownership vs identity split. The interned type
@@ -466,6 +534,24 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
           const mtn = mps.getTypeNode();
           if (!mtn) continue;
           considerTypeNode(mtn, `${alias.getName()}${pascal(mps.getName())}Frame`);
+        }
+      }
+      // round-15 W-F increment-7 — class-method signatures scan. The scan
+      // covered module functions and type-alias members only, so a shape
+      // appearing ONLY in a class-method signature never registered a
+      // carrier: annotationToCs threw loud on the type literal and the
+      // method was silently absent from the emitted class while its call
+      // sites kept referencing it — the measured method-placement root
+      // (Repository.uniqueConflictGroups/emitEntityEvent, 20/59 census
+      // sites counting the phantom inference cascade). Same positions as
+      // the module functions (return + parameters), same naming doctrine.
+      for (const cls of analysis.classes) {
+        for (const meth of cls.getMethods()) {
+          const methName = pascal(meth.getName() ?? "anonymous");
+          considerTypeNode(meth.getReturnTypeNode(), `${methName}Frame`);
+          for (const param of meth.getParameters()) {
+            considerTypeNode(param.getTypeNode(), `${methName}${pascal(param.getName())}Frame`);
+          }
         }
       }
       registerFrameShapeCarriers(frameEntries);
@@ -972,34 +1058,6 @@ ${bodyText}    }
     }
   }
 
-  // member-type collision renames — a method whose PascalCase mirror collides
-  // with a type name visible in the module poisons every type reference inside
-  // the class: C# simple-name resolution finds the member group before any
-  // type, and a method group is never a type (the round-15 W-B census family —
-  // sequenceRowSpec ×18 CS0246). The rename runs on the in-memory AST through
-  // ts-morph's language-service rename, so definition and every call site move
-  // together exactly; the suffix is the mechanical disambiguator, documented,
-  // never semantic invention.
-  const moduleTypeNames = new Set(
-    [
-      ...analysis.interfaces.map((i) => i.getName()),
-      ...analysis.typeAliases.map((a) => a.getName()),
-      ...analysis.classes.map((c) => c.getName() ?? ""),
-    ].filter((n) => n.length > 0),
-  );
-  for (const cls of analysis.classes) {
-    for (const m of cls.getMethods()) {
-      const mn = m.getName();
-      if (!mn) continue;
-      if (moduleTypeNames.has(pascal(mn))) {
-        let candidate = `${mn}Method`;
-        while (moduleTypeNames.has(pascal(candidate)) || cls.getMethods().some((sib) => sib.getName() === candidate)) {
-          candidate = `${candidate}x`;
-        }
-        m.rename(candidate);
-      }
-    }
-  }
 
   // error classes — the contract errors convert through the bounded idiom;
   // deviation is loud in coverage, never approximated.

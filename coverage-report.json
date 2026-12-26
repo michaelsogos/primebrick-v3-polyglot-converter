@@ -1621,7 +1621,7 @@
         {
           "name": "Repository",
           "status": "unresolved",
-          "detail": "instance-class emitted with 55 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent: unsupported construct: parameter 'evt' of emitEntityEvent; bulkBegin: unsupported construct: return type of bulkBegin; assertBulkAlive body: unsupported construct: Date.now(...); obliviateRows: unsupported construct: parameter 'targets' of obliviateRows; fleDecryptPorts: unsupported construct: return type of fleD"
+          "detail": "instance-class emitted with 51 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent body: unsupported construct: bare call 'entityApiName(...)'; bulkBegin: unsupported construct: return type of bulkBegin; assertBulkAlive body: unsupported construct: Date.now(...); obliviateRows: unsupported construct: parameter 'targets' of obliviateRows; fleDecryptPorts: unsupported construct: return type of fle"
         },
         {
           "name": "Queryable",
