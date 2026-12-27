@@ -35,7 +35,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { dockerPath } from "./ws-docker.js";
+import { dockerPath, specRunArgs } from "./ws-docker.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DAL_CS = path.resolve(root, "..", "primebrick-v3-dal-cs");
@@ -94,7 +94,7 @@ function harvestParseErrorsUncached(): Harvest {
     const result = spawnSync(
       "docker",
       [
-        "run", "--rm",
+        ...specRunArgs("census-dal-syntax"),
         "-v", "D:/git/primebrick:/ws",
         "-v", "primebrick-nuget-cache:/nuget-cache",
         "-w", dockerPath(DAL_CS),

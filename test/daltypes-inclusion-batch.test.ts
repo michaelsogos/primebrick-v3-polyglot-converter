@@ -31,7 +31,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { loadManifest } from "../src/shared.js";
 import { generateAll } from "../src/generate-core.js";
-import { dockerPath } from "./ws-docker.js";
+import { dockerPath, specRunArgs } from "./ws-docker.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DAL_CS = path.resolve(root, "..", "primebrick-v3-dal-cs");
@@ -42,7 +42,7 @@ function chainGate(): { output: string; green: boolean } {
   const result = spawnSync(
     "docker",
     [
-      "run", "--rm",
+      ...specRunArgs("chain-dal-daltypes"),
       "-v", "D:/git/primebrick:/ws",
       "-v", "primebrick-nuget-cache:/nuget-cache",
       "-w", dockerPath(DAL_CS),

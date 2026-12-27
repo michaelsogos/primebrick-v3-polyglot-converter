@@ -27,3 +27,18 @@ export function dockerPath(hostAbs: string): string {
 
 /** the standard full-workspace mount argument pair for chain gates. */
 export const WS_MOUNT = ["-v", `${HOST_WS}:/ws`] as const;
+
+/** the ARC naming doctrine for non-brick containers (user-ratified 2026-12-27):
+ *  spec/test executors carry the `spec-<what>-cs` name and the compose-project
+ *  label of the specs group — never a docker-assigned random name, never the
+ *  brick group. A collision fails loud at launch: leftover debris surfaces,
+ *  never hides behind a fresh random name. */
+export const SPEC_GROUP_LABEL = "com.docker.compose.project=prime-bricks-specs";
+
+/** the doctrine-compliant opening of a `docker run` argument vector —
+ *  spread first, then append mounts/workdir/image/command. The slug must
+ *  identify the measurement (`chain-dal`, `probe-core`, ...) — uniqueness
+ *  across concurrently running specs is the caller's design duty. */
+export function specRunArgs(slug: string): string[] {
+  return ["run", "--rm", "--name", `spec-${slug}-cs`, "--label", SPEC_GROUP_LABEL];
+}

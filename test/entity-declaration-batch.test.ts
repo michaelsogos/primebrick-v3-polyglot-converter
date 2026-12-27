@@ -36,7 +36,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { dockerPath } from "./ws-docker.js";
+import { dockerPath, specRunArgs } from "./ws-docker.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WS = path.resolve(root, "..");
@@ -60,7 +60,7 @@ function runChain(): { output: string; green: boolean } {
   const result = spawnSync(
     "docker",
     [
-      "run", "--rm",
+      ...specRunArgs("chain-dal-entdecl"),
       "-v", "D:/git/primebrick:/ws",
       "-v", "primebrick-nuget-cache:/nuget-cache",
       "-w", dockerPath(DAL_CS),
@@ -162,7 +162,7 @@ describe("entity declaration in C# — the batch-12 end-user result", () => {
     const csRun = spawnSync(
       "docker",
       [
-        "run", "--rm", "-i", "--network", "host",
+        ...specRunArgs("oracle-entdecl"), "-i", "--network", "host",
         "-v", `${FABRIC}:/ws/primebrick-v3-fabric-spec:ro`,
         "-v", `${CORE_CS_REPO}:/ws/primebrick-v3-core-cs:ro`,
         "-v", `${SDK_CS_REPO}:/ws/primebrick-v3-sdk-cs:ro`,
