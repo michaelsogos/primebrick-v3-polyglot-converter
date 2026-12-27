@@ -129,8 +129,13 @@ export function validateManifest(raw: unknown): ManifestValidation {
             if (typeof sv !== "string" || !/^([a-z][a-z0-9_]*|[A-Z][A-Za-z0-9]*|[A-Z][A-Z0-9_]*)$/.test(sv as string))
               errors.push(`targets[${i}].symbols['${sk}'] must be a rust item name (snake_case fn, PascalCase type or UPPER_SNAKE const)`);
           } else {
-            if (typeof sv !== "string" || !/^[A-Z][A-Za-z0-9]*(\.[A-Z][A-Za-z0-9]*)+$/.test(sv as string))
-              errors.push(`targets[${i}].symbols['${sk}'] must be dotted PascalCase ClassName.MemberName`);
+            // round-15 W-E — the bare-PascalCase form is the TYPE placement:
+            // namespace-level converted types (the error-class family —
+            // ValidationError et al. emit as namespace-level classes, never
+            // static-class members) carry no member segment. The dotted form
+            // stays the member-placement exactness. Both forms strict.
+            if (typeof sv !== "string" || !/^[A-Z][A-Za-z0-9]*(\.[A-Z][A-Za-z0-9]*)*$/.test(sv as string))
+              errors.push(`targets[${i}].symbols['${sk}'] must be PascalCase — bare TypeName or dotted ClassName.MemberName`);
           }
         }
       }

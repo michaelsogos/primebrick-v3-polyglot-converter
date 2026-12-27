@@ -27,8 +27,10 @@ export type CsExpr =
   | { readonly kind: "member"; readonly obj: CsExpr; readonly name: string }
   | { readonly kind: "condmember"; readonly obj: CsExpr; readonly name: string } // x?.y — TS null-conditional exact mirror
   | { readonly kind: "index"; readonly obj: CsExpr; readonly index: CsExpr }
+  | { readonly kind: "condindex"; readonly obj: CsExpr; readonly index: CsExpr } // x?.[k] — TS null-conditional element access exact mirror
   | { readonly kind: "call"; readonly target: CsExpr; readonly args: readonly CsExpr[] }
   | { readonly kind: "new"; readonly typeName: string; readonly args: readonly CsExpr[] }
+  | { readonly kind: "arraynew"; readonly typeName: string; readonly len: CsExpr }
   | { readonly kind: "newtarget"; readonly args: readonly CsExpr[] } // target-typed new()
   | { readonly kind: "bin"; readonly op: string; readonly left: CsExpr; readonly right: CsExpr }
   | { readonly kind: "un"; readonly op: string; readonly operand: CsExpr; readonly postfix: boolean }
@@ -37,11 +39,13 @@ export type CsExpr =
   | { readonly kind: "is"; readonly expr: CsExpr; readonly pattern: string }
   | { readonly kind: "cast"; readonly typeName: string; readonly expr: CsExpr }
   | { readonly kind: "listinit"; readonly items: readonly CsExpr[] } // [a, b] collection expression
+  | { readonly kind: "newarray"; readonly elementType: string; readonly items: readonly CsExpr[] } // new T[] { a, b } — target-explicit, compiles in inference-dead positions (foreach et al. — the CS9176 family)
   | { readonly kind: "objinit"; readonly typeName: string; readonly entries: readonly (readonly [string, CsExpr])[] } // new T { Key = v }
   | { readonly kind: "extobjinit"; readonly entries: readonly (readonly [string, CsExpr])[] } // new ExtJsonObject { ["k"] = v } — tree materialization
-  | { readonly kind: "dictinit"; readonly entries: readonly (readonly [string, CsExpr])[] } // new Dictionary<string,object?> { ["k"] = v } — record-frame materialization
+  | { readonly kind: "dictinit"; readonly entries: readonly (readonly [string, CsExpr])[]; readonly valueType?: string } // new Dictionary<string,object?> { ["k"] = v } — record-frame materialization; valueType narrows when the target annotation is exact (Record<string,string> et al.)
   | { readonly kind: "lambda"; readonly parameters: readonly string[]; readonly body?: CsExpr; readonly bodyStmts?: readonly CsStmt[] }
   | { readonly kind: "spread"; readonly operand: CsExpr } // `.. x` inside collection expressions — the C# 12 exact mirror of TS spread
+  | { readonly kind: "switchexpr"; readonly expr: CsExpr; readonly arms: readonly (readonly [CsExpr | null, CsExpr])[] } // x switch { pat => v, _ => d } — null pattern is the discard arm (the exact JS undefined-for-unknown-key mirror at keyof-indexing sites)
   | { readonly kind: "await"; readonly operand: CsExpr }; // await x — the exact mirror over Task
 
 /** C# operator precedence — the emission contract for parenthesization. */
@@ -55,6 +59,7 @@ function precOf(e: CsExpr): number {
   switch (e.kind) {
     case "assign": return 0;
     case "ternary": return 1;
+    case "switchexpr": return 1; // ternary-level — parenthesized whenever nested, the switch-expression grammar never binds tighter
     case "bin": return PREC[e.op] ?? 11;
     case "is": return 9;
     case "un": return 13;
@@ -128,9 +133,11 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
     case "member": text = `${emitExpr(e.obj, 14)}.${csMember(e.name)}`; break;
     case "condmember": text = `${emitExpr(e.obj, 14)}?.${csMember(e.name)}`; break;
     case "index": text = `${emitExpr(e.obj, 14)}[${emitExpr(e.index)}]`; break;
+    case "condindex": text = `${emitExpr(e.obj, 14)}?[${emitExpr(e.index)}]`; break;
     case "call": text = `${emitExpr(e.target, 14)}(${e.args.map((a) => emitExpr(a)).join(", ")})`; break;
     case "new": text = `new ${e.typeName}(${e.args.map((a) => emitExpr(a)).join(", ")})`; break;
     case "newtarget": text = `new(${e.args.map((a) => emitExpr(a)).join(", ")})`; break;
+    case "arraynew": text = `new ${e.typeName}[${emitExpr(e.len)}]`; break;
     case "bin": {
       const p = PREC[e.op] ?? 11;
       const l = emitExpr(e.left, p);
@@ -146,8 +153,22 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
       break;
     case "assign": text = `${emitExpr(e.target)} ${e.op} ${emitExpr(e.value)}`; break;
     case "is": text = `${emitExpr(e.expr, 10)} is ${e.pattern}`; break;
-    case "cast": text = `(${e.typeName})${emitExpr(e.expr, 13)}`; break;
+    case "cast": {
+      // round-15 W-F increment-5 — idempotent same-type cast collapse. The
+      // narrowing mirror and the pre-existing member-access/call-boundary
+      // cast machinery independently restate the SAME reference proof at the
+      // same site ((T)(T)x measured in the first incr-5 emission — valid but
+      // noise). (T)(T)x ≡ (T)x universally — collapse at emission time, so
+      // the noise can never print regardless of which machinery layered it.
+      let castOperand = e.expr;
+      while (castOperand.kind === "cast" && castOperand.typeName === e.typeName) castOperand = castOperand.expr;
+      text = `(${e.typeName})${emitExpr(castOperand, 13)}`;
+      break;
+    }
     case "listinit": text = `[${e.items.map((i) => emitExpr(i)).join(", ")}]`; break;
+    case "newarray": text = e.elementType.length === 0
+      ? `new[] { ${e.items.map((i) => emitExpr(i)).join(", ")} }` // implicitly typed — homogeneous element inference
+      : `new ${e.elementType}[] { ${e.items.map((i) => emitExpr(i)).join(", ")} }`; break;
     case "objinit": {
       const body = e.entries.map(([k, v]) => `${csMember(k)} = ${emitExpr(v)}`).join(", ");
       text = `new ${e.typeName} { ${body} }`;
@@ -155,15 +176,26 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
     }
     case "dictinit": {
       const body = e.entries.map(([k, v]) => `[${JSON.stringify(k)}] = ${emitExpr(v)}`).join(", ");
-      text = `new global::System.Collections.Generic.Dictionary<string, object?> { ${body} }`;
+      text = `new global::System.Collections.Generic.Dictionary<string, ${e.valueType ?? "object?"}> { ${body} }`;
       break;
     }
     case "extobjinit": {
+      if (e.entries.length === 0) {
+        // the empty tree literal — `new T { }` is valid but noisy; the bare
+        // construction is the same object with the honest shape.
+        text = "new global::PrimeBrick.Core.ExtJsonObject()";
+        break;
+      }
       const body = e.entries.map(([k, v]) => `[${JSON.stringify(k)}] = ${emitExpr(v)}`).join(", ");
       text = `new global::PrimeBrick.Core.ExtJsonObject { ${body} }`;
       break;
     }
     case "spread": text = `.. ${emitExpr(e.operand)}`; break;
+    case "switchexpr": {
+      const body = e.arms.map(([pat, v]) => `${pat === null ? "_" : emitExpr(pat)} => ${emitExpr(v)}`).join(", ");
+      text = `${emitExpr(e.expr, 14)} switch { ${body} }`;
+      break;
+    }
     case "await": text = `await ${emitExpr(e.operand, 13)}`; break;
     case "lambda": {
       const ps = e.parameters.length === 1 ? e.parameters[0]! : `(${e.parameters.join(", ")})`;

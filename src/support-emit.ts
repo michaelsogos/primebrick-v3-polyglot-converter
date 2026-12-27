@@ -7,7 +7,7 @@
  */
 import type { InterfaceDeclaration } from "ts-morph";
 import { SyntaxKind } from "ts-morph";
-import { csIdent, mapType } from "./transpile.js";
+import { csIdent, mapType, isStringUnionAlias, aliasedTypeMirror, frameShapeCarrier, genericCarrierStringParamPositions } from "./transpile.js";
 import { COLUMN_META_SHAPE } from "./megaframe-keys.js";
 
 /** the ordered object node — the ratified value-model type (public API). */
@@ -126,7 +126,7 @@ export const ENGINE_HELPERS = `    private static object? __MaterializeNative(st
 `;
 
 /** the mutation-box idiom support — { i: number } counters (private). */
-export const INT_BOX_TYPE = `    private sealed class IntBox
+export const INT_BOX_TYPE = `    internal sealed class IntBox
     {
         public int i; // verbatim member — the mutation box mirrors a TS { i } frame, never renames
     }
@@ -142,7 +142,7 @@ export const INT_BOX_TYPE = `    private sealed class IntBox
  */
 export function convertInterfaceToClass(iface: InterfaceDeclaration): string {
   const lines: string[] = [];
-  lines.push(`    private sealed class ${iface.getName()}\n    {\n`);
+  lines.push(`    internal sealed class ${iface.getName()}\n    {\n`);
   for (const prop of iface.getProperties()) {
     const name = prop.getName();
     const fieldName = name; // verbatim — D-CS5 niente rename: carrier data members never rename
@@ -155,8 +155,49 @@ export function convertInterfaceToClass(iface: InterfaceDeclaration): string {
 }
 
 
+/**
+ * INTERNAL interface carrier conversion — non-exported object-shaped
+ * interfaces (MatchCondition/SequenceRowSpec in repository): zero exported
+ * presence, yet the converted machinery types its rows through them. Same
+ * carrier idiom as the internal type aliases — flat mutable-field class,
+ * verbatim member names (D-CS5), member types through the module mapper.
+ * Demand-driven: conversion happens only for names the emission scan
+ * already references — dead carriers impossible by construction.
+ */
+export function convertInternalInterfaceCarrier(
+  iface: import("ts-morph").InterfaceDeclaration,
+  memberMapper: (typeText: string, optional: boolean) => string = mapPublicMemberType,
+): string {
+  const name = iface.getName();
+  const lines: string[] = [];
+  const jsdoc = iface.getJsDocs()[0]?.getDescription().trim();
+  if (jsdoc) {
+    lines.push("/// <summary>");
+    for (const l of jsdoc.split("\n")) {
+      const clean = l.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      if (clean) lines.push(`/// ${clean}`);
+    }
+    lines.push("/// </summary>");
+  } else {
+    lines.push(`/// <summary>Carrier converted from the reference internal interface ${name}.</summary>`);
+  }
+  lines.push(`public sealed class ${name}\n{\n`);
+  for (const prop of iface.getProperties()) {
+    const propName = prop.getName();
+    const typeText = prop.getTypeNode()?.getText() ?? "unknown";
+    const optional = prop.hasQuestionToken();
+    const mapped = memberMapper(typeText, optional);
+    const needsNullForgiving = !optional && isReferenceMapped(mapped) && !mapped.endsWith("?");
+    const zeroInit = needsNullForgiving ? " = null!;" : ";";
+    lines.push(`    /// <summary>Wire field ${propName}.</summary>\n`);
+    lines.push(`    public ${mapped} ${propName}${zeroInit}\n`);
+  }
+  lines.push("}\n");
+  return lines.join("\n");
+}
+
 /** reference-type test on a mapped C# type — drives the = null! carrier idiom. */
-function isReferenceMapped(mapped: string): boolean {
+export function isReferenceMapped(mapped: string): boolean {
   const base = mapped.replace(/\?$/, "");
   return !["bool", "int", "double", "long", "global::System.Numerics.BigInteger", "global::System.Numerics.BigInteger?", "global::System.DateTimeOffset", "global::System.DateTimeOffset?", "global::System.DateTime"].includes(base);
 }
@@ -211,12 +252,60 @@ export function convertPublicInterface(
     lines.push(`    /// <summary>Wire field ${name}.</summary>\n`);
     lines.push(`    public ${mapped} ${csIdent(fieldName)}${needsNullForgiving ? " = null!;" : ";"}\n`);
   }
+  // mixed-carrier members — method signatures on a data shape. In the
+  // reference these are function-valued slots in practice: object literals
+  // assign closures, consumers invoke them as values (the SequenceTokenSpec
+  // catalog family — measured usage). The honest mirror is a delegate-typed
+  // field, never an interface method: the carrier stays a data shape and
+  // construction sites assign lambdas exactly like the reference object
+  // literals do. void-returning members mirror System.Action, value-returning
+  // System.Func — the C# delegate taxonomy is the exact mirror of the JS
+  // function-value taxonomy.
+  for (const memberItem of iface.getMembers()) {
+    if (memberItem.getKind() !== SyntaxKind.MethodSignature) continue;
+    const method = memberItem as import("ts-morph").MethodSignature;
+    const mname = method.getName();
+    const returnText = method.getReturnTypeNode()?.getText() ?? "void";
+    const paramTypes: string[] = [];
+    for (const param of method.getParameters()) {
+      paramTypes.push(memberMapper(param.getTypeNode()?.getText() ?? "unknown", param.hasQuestionToken()));
+    }
+    let delegateType: string;
+    if (returnText === "void") {
+      delegateType = paramTypes.length === 0 ? "global::System.Action" : `global::System.Action<${paramTypes.join(", ")}>`;
+    } else {
+      const csReturn = memberMapper(returnText, false).replace(/\?$/, "");
+      const allArgs = [...paramTypes, csReturn];
+      delegateType = `global::System.Func<${allArgs.join(", ")}>`;
+    }
+    const mJsdoc = method.getJsDocs()[0]?.getDescription().trim();
+    if (mJsdoc) {
+      lines.push(`    /// <summary>`);
+      for (const jl of mJsdoc.split("\n")) {
+        const clean = jl.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        if (clean) lines.push(`    /// ${clean}`);
+      }
+      lines.push(`    /// </summary>`);
+    } else {
+      lines.push(`    /// <summary>Function-valued field ${mname} — the reference method signature is a function-value slot in practice; the delegate field is the exact mirror.</summary>`);
+    }
+    lines.push(`    public ${delegateType} ${csIdent(mname)} = null!;\n`);
+  }
   lines.push("}\n");
   return lines.join("\n");
 }
 
-function mapPublicMemberType(typeText: string, optional: boolean): string {
+export function mapPublicMemberType(typeText: string, optional: boolean): string {
   const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
+  // transparent-alias mirrors — same doctrine as the dal-side mapper (never
+  // a parallel table): compile-time-only aliases erase in member positions
+  // exactly like in standalone type positions.
+  const pm = aliasedTypeMirror(t);
+  if (pm !== undefined) return optional && !pm.endsWith("?") && pm !== "object?" ? pm + "?" : pm;
+  // inline string-literal unions — same collapse as the dal-side rule and the
+  // registered-alias family: the member position carries string exactly (the
+  // ext-json Scope discriminator, round-15 W-A consolidation).
+  if (/^"[^"]*"(\s*\|\s*"[^"]*")+$/.test(t)) return optional ? "string?" : "string";
   switch (t) {
     case "string": return optional ? "string?" : "string";
     case "number": return optional ? "double?" : "double";
@@ -225,7 +314,7 @@ function mapPublicMemberType(typeText: string, optional: boolean): string {
     case "any": return "object?";
     case "unknown[]": return optional ? "global::System.Collections.Generic.List<object?>?" : "global::System.Collections.Generic.List<object?>";
     case "string[]": return "global::System.Collections.Generic.List<string>";
-    case "ReadonlySet<string>": case "Set<string>": return "OrderedSet<string>";
+    case "ReadonlySet<string>": case "Set<string>": return optional ? "OrderedSet<string>?" : "OrderedSet<string>";
     case "{ tableSchema?: string; tableName?: string }": return "EntitySchemaMeta";
     case "{ entity?: string; schema?: string; allowed?: string[] }": return optional ? "SchemaDomainViolationDetails?" : "SchemaDomainViolationDetails";
     case "{ as: string; sql: string }": return optional ? "AsSqlFrame?" : "AsSqlFrame";
@@ -283,15 +372,46 @@ function mapPublicMemberType(typeText: string, optional: boolean): string {
       }
       // generic applications on converted carriers — verbatim head, args recursive.
       const gapp = t.match(/^([A-Z]\w*)<(.+)>$/);
-      if (gapp && !t.startsWith("Record<") && !t.startsWith("Array<") && !t.startsWith("ReadonlyArray<") && !t.startsWith("Promise<") && !t.startsWith("Map<") && !t.startsWith("Set<")) {
-        const gargs = (gapp[2] ?? "").split(",").map((a) => {
+      if (gapp && !t.startsWith("Record<") && !t.startsWith("Array<") && !t.startsWith("ReadonlyArray<") && !t.startsWith("Promise<") && !t.startsWith("Map<") && !t.startsWith("Set<") && !["NonNullable", "Partial", "Required", "Pick", "Omit", "Readonly", "ReturnType"].includes(gapp[1] ?? "")) {
+        // round-15 W-F — string-constraint fill: an evaporated argument in a
+        // string-constrained position fills `string` exactly (keys are always
+        // strings at runtime — the ratified collapse), never object? whose
+        // lost string-ness cascades argument mismatches at every consumer.
+        // depth-aware argument split — nested applications carry commas.
+        const stringParams = genericCarrierStringParamPositions(gapp[1] ?? "");
+        const rawArgs = gapp[2] ?? "";
+        const argTexts: string[] = [];
+        let adepth = 0; let acur = "";
+        for (const ch of rawArgs) {
+          if (ch === "<") adepth++;
+          else if (ch === ">") adepth--;
+          if (ch === "," && adepth === 0) { argTexts.push(acur); acur = ""; } else acur += ch;
+        }
+        argTexts.push(acur);
+        const gargs = argTexts.map((a, ai) => {
           const inner = a.trim();
-          if (inner === "any" || inner === "unknown") return "object?";
+          if (inner === "any" || inner === "unknown") return stringParams?.[ai] === true ? "string" : "object?";
           if (/^T[A-Z]?\w*$/.test(inner)) return inner;
           return mapPublicMemberType(inner, false);
         });
         const applied = gapp[1] + "<" + gargs.join(", ") + ">";
         return optional ? applied + "?" : applied;
+      }
+      // generalized-table delegation BEFORE the verbatim passthrough — one
+      // type system, never two tables (the ratified unification doctrine,
+      // completed): uppercase-led names that carry a ratified row in the
+      // generalized table (Date → DateTimeOffset, Function → System.Type,
+      // registered string-literal union aliases → string) must resolve
+      // there — the verbatim passthrough below is only for converted
+      // carriers, which the generalized table passes through identically,
+      // so no legitimate carrier resolution changes. The Sequence.cs
+      // compile census spoke: Date/SequenceSezToken et al. leaked verbatim
+      // through this branch exactly because the lookup stopped below it.
+      {
+        const generalizedEarly = mapType(t);
+        if (generalizedEarly !== null && generalizedEarly !== "object?" && generalizedEarly !== t) {
+          return optional && !generalizedEarly.endsWith("?") ? generalizedEarly + "?" : generalizedEarly;
+        }
       }
       // converted carriers by name — interfaces/type-aliases emit same-named classes.
       if (/^[A-Z]\w*$/.test(t)) return optional ? t + "?" : t;
@@ -325,10 +445,20 @@ function mapPublicMemberType(typeText: string, optional: boolean): string {
  * (the C# type name IS the name — the reference assignment is JS-engine
  * theater). Deviation from the shape is loud: never approximated.
  */
-export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): string {
+export function convertErrorClass(cls: import("ts-morph").ClassDeclaration, extendedClassNames?: ReadonlySet<string>): string {
   const name = cls.getName() ?? "<anon>";
   const ext = cls.getExtends()?.getText();
-  if (ext !== "Error") throw new Error(`class ${name} extends ${ext ?? "nothing"} — the error-class idiom covers extends Error only`);
+  // round-15 W-E — the hierarchy extension. The idiom historically covered
+  // `extends Error` only; the dal error module is a multi-level hierarchy
+  // (abstract DalError extends Error; ValidationError extends DalError;
+  // PageSizeExceeded/ReasonOrphaning extend ValidationError). The family
+  // naming convention IS the domain boundary — every member ends in Error —
+  // so the extends clause resolves: Error maps to System.Exception, anything
+  // else in the family passes verbatim (same-namespace converted classes).
+  const isErrorFamily = ext !== undefined && (ext === "Error" || /^[A-Z]\w*Error$/.test(ext));
+  if (!isErrorFamily) throw new Error(`class ${name} extends ${ext ?? "nothing"} — the error-class idiom covers the Error family only`);
+  const csBase = ext === "Error" ? "global::System.Exception" : ext!;
+  const isAbstract = cls.isAbstract();
   const ctors = cls.getConstructors();
   if (ctors.length !== 1) throw new Error(`class ${name} has ${ctors.length} constructors — the idiom covers exactly one`);
   const ctor = ctors[0]!;
@@ -344,22 +474,55 @@ export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): str
       csType: mapPublicMemberType(typeText, optional),
     };
   });
-  // readonly instance fields with literal initializers (`readonly code =
-  // "X"`) — get-only initialized properties, semantically exact.
-  const readonlyFields: { readonly name: string; readonly csType: string; readonly initText: string }[] = [];
+  // readonly instance fields — three bounded shapes (round-15 W-E):
+  //  1. abstract members (`abstract readonly code: string`) — the abstract
+  //     base contract, emitted abstract, never initialized;
+  //  2. literal/member-access initializers (`readonly code = "X"` /
+  //     `= DalErrorCodes.ERR02`) — get-only initialized properties, the
+  //     member-access form referencing the converted data-object const
+  //     verbatim (same-namespace static class, zero indirection);
+  //  3. initializer-less fields assigned in the ctor body (`readonly detail?
+  //     : unknown` + `this.detail = detail`) — get-only properties with the
+  //     assignment mirrored in the constructor, the exact reference shape.
+  // `code` on a non-Error base is the hierarchy override — ValidationError
+  // narrows it deliberately (the wire-precision doctrine documented in the
+  // reference), leaves introduce their own leaf-specific fields plainly.
+  const readonlyFields: { readonly name: string; readonly csType: string; readonly initText: string | null; readonly isAbstractMember: boolean; readonly isOverride: boolean }[] = [];
   for (const prop of cls.getProperties()) {
     if (!prop.isReadonly()) throw new Error(`class ${name} instance property '${prop.getName()}' is not readonly — the error-class idiom covers readonly data only`);
+    const propName = prop.getName();
+    const isAbstractMember = prop.hasModifier(SyntaxKind.AbstractKeyword);
+    const isOverride = ext !== "Error" && propName === "code" && !isAbstractMember;
     const init = prop.getInitializer();
-    if (!init || init.getKind() !== SyntaxKind.StringLiteral) throw new Error(`class ${name} readonly property '${prop.getName()}' initializer outside the literal table`);
-    readonlyFields.push({
-      name: prop.getName(),
-      csType: "string",
-      initText: (init as import("ts-morph").StringLiteral).getLiteralValue(),
-    });
+    if (isAbstractMember) {
+      if (init) throw new Error(`class ${name} abstract property '${propName}' carries an initializer — outside the abstract-contract shape`);
+      readonlyFields.push({ name: propName, csType: mapPublicMemberType(prop.getTypeNode()?.getText() ?? "string", false), initText: null, isAbstractMember: true, isOverride: false });
+      continue;
+    }
+    if (init === undefined) {
+      // initializer-less — the ctor body must assign it (validated in the
+      // body-shape pass below); the type annotation carries the nullability.
+      readonlyFields.push({ name: propName, csType: mapPublicMemberType(prop.getTypeNode()?.getText() ?? "unknown", prop.hasQuestionToken()), initText: null, isAbstractMember: false, isOverride });
+      continue;
+    }
+    if (init.getKind() === SyntaxKind.StringLiteral) {
+      readonlyFields.push({ name: propName, csType: "string", initText: `"${(init as import("ts-morph").StringLiteral).getLiteralValue().replace(/"/g, '\\"')}"`, isAbstractMember: false, isOverride });
+      continue;
+    }
+    if (init.getKind() === SyntaxKind.PropertyAccessExpression) {
+      // member-access initializer — the data-object const reference passes
+      // verbatim: same-namespace converted static class, direct const access.
+      readonlyFields.push({ name: propName, csType: "string", initText: init.getText(), isAbstractMember: false, isOverride });
+      continue;
+    }
+    throw new Error(`class ${name} readonly property '${propName}' initializer outside the literal table`);
   }
   // the body shape contract: exactly super(...) + optional this.name = …
+  // (dropped by design) + optional this.X = param field assignments (the
+  // initializer-less readonly field shape — detail in the census family).
   const bodyStmts = (ctor.getBodyOrThrow() as import("ts-morph").Block).getStatements();
   let superArgText: string | null = null;
+  const ctorFieldAssignments: { readonly fieldName: string; readonly paramName: string }[] = [];
   for (const st of bodyStmts) {
     const text = st.getText().replace(/\s+/g, " ").trim();
     if (text.startsWith("super(")) {
@@ -369,7 +532,12 @@ export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): str
     } else if (/^this\.name\s*=/.test(text)) {
       // dropped by design — see the module doc above.
     } else {
-      throw new Error(`class ${name} ctor statement '${text.slice(0, 50)}' outside the error-class shape (super + this.name only)`);
+      const assignMatch = text.match(/^this\.(\w+)\s*=\s*(\w+);?$/);
+      if (assignMatch && readonlyFields.some((f) => f.name === assignMatch[1] && f.initText === null && !f.isAbstractMember) && params.some((pp) => pp.name === assignMatch[2])) {
+        ctorFieldAssignments.push({ fieldName: assignMatch[1]!, paramName: assignMatch[2]! });
+      } else {
+        throw new Error(`class ${name} ctor statement '${text.slice(0, 50)}' outside the error-class shape (super + this.name + field assignment only)`);
+      }
     }
   }
   if (superArgText === null) throw new Error(`class ${name} ctor never calls super — outside the error-class shape`);
@@ -395,14 +563,29 @@ export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): str
 
   const paramList = params.map((p) => `${p.csType} ${p.name}${p.optional ? " = null" : ""}`).join(", ");
   const assignments = params.filter((p) => p.isParamProperty);
+  // round-15 W-E — sealed only for hierarchy leaves: a class another family
+  // member extends must stay open (ValidationError is the measured case);
+  // the abstract base emits abstract.
+  const isExtended = extendedClassNames?.has(name) === true;
+  const classModifier = isAbstract ? "abstract " : isExtended ? "" : "sealed ";
   const lines: string[] = [];
   lines.push(`/// <summary>Contract error converted from the reference class ${name} — message text is byte-exact wire contract.</summary>`);
-  lines.push(`public sealed class ${name} : global::System.Exception`);
+  lines.push(`public ${classModifier}class ${name} : ${csBase}`);
   lines.push("{");
   for (const f of readonlyFields) {
     const fieldName = f.name; // verbatim — contract-error fields never rename
-    lines.push(`    /// <summary>The stable machine-readable failure code.</summary>`);
-    lines.push(`    public ${f.csType} ${fieldName} { get; } = "${f.initText.replace(/"/g, '\\"')}";`);
+    lines.push(fieldName === "code"
+      ? `    /// <summary>The stable machine-readable failure code.</summary>`
+      : `    /// <summary>Structured details carried by the violation.</summary>`);
+    if (f.isAbstractMember) {
+      lines.push(`    public abstract ${f.csType} ${fieldName} { get; }`);
+    } else {
+      const overrideKw = f.isOverride ? "override " : "";
+      // the property declaration is self-terminating without an initializer —
+      // the trailing semicolon belongs to the initializer form only.
+      if (f.initText !== null) lines.push(`    public ${overrideKw}${f.csType} ${fieldName} { get; } = ${f.initText};`);
+      else lines.push(`    public ${overrideKw}${f.csType} ${fieldName} { get; }`);
+    }
   }
   for (const pp of assignments) {
     const propName = pp.name; // verbatim — contract-error details never rename
@@ -410,7 +593,7 @@ export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): str
     lines.push(`    public ${pp.csType} ${propName} { get; }`);
   }
   lines.push(`    /// <summary>Creates the error with its contractual message.</summary>`);
-  if (assignments.length === 0) {
+  if (assignments.length === 0 && ctorFieldAssignments.length === 0) {
     lines.push(`    public ${name}(${paramList}) : base(${messageExpr}) { }`);
   } else {
     lines.push(`    public ${name}(${paramList}) : base(${messageExpr})`);
@@ -418,6 +601,9 @@ export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): str
     for (const pp of assignments) {
       const propName = pp.name; // verbatim — contract-error details never rename
       lines.push(`        this.${propName} = ${pp.name};`);
+    }
+    for (const fa of ctorFieldAssignments) {
+      lines.push(`        this.${fa.fieldName} = ${fa.paramName};`);
     }
     lines.push("    }");
   }
@@ -440,9 +626,9 @@ export function convertErrorClass(cls: import("ts-morph").ClassDeclaration): str
 export const MAP_ACCESS_TYPE = `/// <summary>Missing-key-tolerant dictionary access — the JS Map.get/undefined collapse mirror.</summary>
 public static class MapAccess
 {
-    /// <summary>Get the value or null/default when the key is absent — the exact Map.get mirror.</summary>
-    public static V? MapGetOrNull<K, V>(this global::System.Collections.Generic.Dictionary<K, V> map, K key) where K : notnull
-        => map.TryGetValue(key, out var v) ? v : default;
+    /// <summary>Get the value or null/default when the key is absent — the exact Map.get mirror. The receiver itself is null-tolerant: a null map mirrors the undefined receiver of the reference's ?. chains — absence propagates as absence, never a throw.</summary>
+    public static V? MapGetOrNull<K, V>(this global::System.Collections.Generic.Dictionary<K, V>? map, K key) where K : notnull
+        => map is not null && map.TryGetValue(key, out var v) ? v : default;
     /// <summary>Set and return the map — the exact JS Map.set chain mirror (set returns the map for chaining; the C# indexer assignment yields the value, never the receiver).</summary>
     public static global::System.Collections.Generic.Dictionary<K, V> MapSetChain<K, V>(this global::System.Collections.Generic.Dictionary<K, V> map, K key, V value) where K : notnull
     {
@@ -460,6 +646,84 @@ public static class ListChain
     {
         list.Sort(comparison);
         return list;
+    }
+}
+`;
+
+export const JS_DATE_TYPE = `/// <summary>JS Date arithmetic primitives — the mutation/rollover semantics TypeScript dates carry and DateTimeOffset deliberately does not. Every function mirrors the exact ECMAScript spec behavior inside the representable envelope: rollover normalization (Jan 31 + 1 month overflows into March — NEVER the .NET AddMonths clamp), month indexing 0-based, year 0-99 mapping to 19xx. Pure integer arithmetic in long — no float anywhere, so no precision drift at epoch-ms magnitudes.</summary>
+public static class JsDate
+{
+    /// <summary>Date.UTC mirror — epoch milliseconds from civil components with the full JS rollover semantics: out-of-range months/days/times carry into their neighbors exactly like the reference runtime. Month is zero-based exactly like JavaScript.</summary>
+    public static long UtcMs(int y, int mo, int d = 1, int h = 0, int mi = 0, int s = 0, int ms = 0)
+    {
+        if (y >= 0 && y <= 99) y += 1900; // the JS legacy year rule — Date.UTC(99,…) is 1999, never year 99
+        long totalMonths = (long)y * 12 + mo;
+        long nm = totalMonths % 12;
+        long ny = totalMonths / 12;
+        if (nm < 0) { nm += 12; ny -= 1; } // floor-consistent carry — negative months borrow exactly like JS
+        var dayOne = new global::System.DateTimeOffset((int)ny, (int)nm + 1, 1, 0, 0, 0, global::System.TimeSpan.Zero);
+        return dayOne.ToUnixTimeMilliseconds()
+            + (long)(d - 1) * 86400000L
+            + (long)h * 3600000L
+            + (long)mi * 60000L
+            + (long)s * 1000L
+            + ms;
+    }
+
+    /// <summary>new Date(string) mirror — parse an RFC3339 instant or yield null on impossible input. The JS constructor never throws: invalid input yields an invalid-date object whose every epoch read is NaN; DateTimeOffset cannot represent invalid dates, so null IS the honest mirror of the invalid state — the reference's validators depend on it (they turn null into descriptive construction errors; a throwing mirror would escape as an unhandled FormatException, the worst kind of inversion). Probe-verified in the pinned container: invariant TryParse recognizes every RFC3339 shape (Z, explicit offsets, fractional seconds, omitted seconds) and rejects exactly the impossible dates JS rejects (Feb 30, month 99). Lenient outside the RFC3339 envelope — the reference gates input through RFC3339_RE before construction, so leniency is unobservable in practice.</summary>
+    public static global::System.DateTimeOffset? ParseOrNull(string s)
+        => global::System.DateTimeOffset.TryParse(s, global::System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.None, out var v) ? v : null;
+
+    /// <summary>setUTCDate mirror — replace the UTC day component with rollover normalization and return the new instant (the mirror is immutable-valued: the caller reassigns, exactly what the mutation meant).</summary>
+    public static global::System.DateTimeOffset WithUtcDay(global::System.DateTimeOffset instant, int day)
+        => global::System.DateTimeOffset.FromUnixTimeMilliseconds(UtcMs(instant.Year, instant.Month - 1, day, instant.Hour, instant.Minute, instant.Second, instant.Millisecond));
+
+    /// <summary>setUTCMonth mirror — replace the UTC month component (zero-based exactly like JavaScript) with rollover normalization: Jan 31 plus one month overflows into early March, the reference semantics the revive machine depends on.</summary>
+    public static global::System.DateTimeOffset WithUtcMonth(global::System.DateTimeOffset instant, int monthZeroBased)
+        => global::System.DateTimeOffset.FromUnixTimeMilliseconds(UtcMs(instant.Year, monthZeroBased, instant.Day, instant.Hour, instant.Minute, instant.Second, instant.Millisecond));
+
+    /// <summary>setUTCFullYear mirror — replace the UTC year component with rollover normalization (Feb 29 onto a non-leap year overflows into Mar 1, exactly like the reference runtime).</summary>
+    public static global::System.DateTimeOffset WithUtcYear(global::System.DateTimeOffset instant, int year)
+        => global::System.DateTimeOffset.FromUnixTimeMilliseconds(UtcMs(year, instant.Month - 1, instant.Day, instant.Hour, instant.Minute, instant.Second, instant.Millisecond));
+
+    /// <summary>getTime mirror — epoch milliseconds. Instants are UTC-aware end-to-end, so the offset is always zero and the extraction is exact.</summary>
+    public static long EpochMs(global::System.DateTimeOffset instant) => instant.ToUnixTimeMilliseconds();
+
+    /// <summary>getUTCMonth mirror — the zero-based month index exactly like JavaScript (January is 0). The reference compensates with +1 at every feeding site; preserving the zero-based value keeps every downstream arithmetic byte-exact.</summary>
+    public static int UtcMonthZeroBased(global::System.DateTimeOffset instant) => instant.Month - 1;
+
+    /// <summary>getUTCDay mirror — the zero-based weekday index exactly like JavaScript (Sunday is 0) — DayOfWeek's numeric values coincide exactly.</summary>
+    public static int UtcDayOfWeek(global::System.DateTimeOffset instant) => (int)instant.DayOfWeek;
+}
+`;
+
+export const INTL_PART_TYPE = `/// <summary>One typed fragment of a civil-time extraction — the Intl.DateTimeFormatPart mirror: type/value string pair exactly like the platform shape (the reference consumption is stringly-typed by construction).</summary>
+public sealed class IntlPart
+{
+    /// <summary>The part type name — the Intl vocabulary (year/month/day/hour/minute/second).</summary>
+    public string type = "";
+    /// <summary>The formatted part value — invariant numeric text (the reference re-parses every extraction through Number(), so the exact padding is value-preserving and never contractual).</summary>
+    public string value = "";
+}
+
+/// <summary>Civil-time extraction of an instant in an IANA zone — the Intl.DateTimeFormat platform-primitive mirror. Byte-exactness is a platform fact, probe-verified: TimeZoneInfo on Linux reads the same IANA tzdata ICU carries, and the dense randomized probe (200 instants 2020-2040 x 3 zones, DST boundaries included) measured zero divergence in the operational envelope.</summary>
+public static class IntlDateTime
+{
+    /// <summary>Extract the civil parts of <paramref name="instant"/> in <paramref name="timeZone"/> (IANA id) — the bounded en-CA/numeric/h23 shape the reference constructs: year, month, day, hour (0-23), minute, second.</summary>
+    public static global::System.Collections.Generic.List<IntlPart> FormatToParts(global::System.DateTimeOffset instant, string timeZone)
+    {
+        var tz = global::System.TimeZoneInfo.FindSystemTimeZoneById(timeZone);
+        var local = global::System.TimeZoneInfo.ConvertTime(instant, tz);
+        string Inv(int n) => n.ToString(global::System.Globalization.CultureInfo.InvariantCulture);
+        return new global::System.Collections.Generic.List<IntlPart>
+        {
+            new IntlPart { type = "year", value = Inv(local.Year) },
+            new IntlPart { type = "month", value = Inv(local.Month) },
+            new IntlPart { type = "day", value = Inv(local.Day) },
+            new IntlPart { type = "hour", value = Inv(local.Hour) },
+            new IntlPart { type = "minute", value = Inv(local.Minute) },
+            new IntlPart { type = "second", value = Inv(local.Second) },
+        };
     }
 }
 `;
@@ -518,13 +782,13 @@ public class TypeError : global::System.Exception
 export const SPREAD_TYPE = `/// <summary>JS object-spread merge semantics over record frames — later operands override, insertion positions hold (copy + in-place index assignment).</summary>
 public static class Spread
 {
-    /// <summary>Merge two record frames — the exact {...a, ...b} mirror.</summary>
-    public static global::System.Collections.Generic.Dictionary<string, object?> Merge(
-        global::System.Collections.Generic.Dictionary<string, object?> first,
-        global::System.Collections.Generic.Dictionary<string, object?> second)
+    /// <summary>Merge two record frames — the exact {...a, ...b} mirror. Generic in the value type: statically typed string-dictionaries merge string-valued (the data-object-const partitions family), the tree-domain callers unify object? exactly like before. Null operands mirror the JS spread-of-undefined no-op exactly.</summary>
+    public static global::System.Collections.Generic.Dictionary<string, V> Merge<V>(
+        global::System.Collections.Generic.Dictionary<string, V>? first,
+        global::System.Collections.Generic.Dictionary<string, V>? second)
     {
-        var merged = new global::System.Collections.Generic.Dictionary<string, object?>(first);
-        foreach (var kv in second) merged[kv.Key] = kv.Value;
+        var merged = first is null ? new global::System.Collections.Generic.Dictionary<string, V>() : new global::System.Collections.Generic.Dictionary<string, V>(first);
+        if (second is not null) foreach (var kv in second) merged[kv.Key] = kv.Value;
         return merged;
     }
 
@@ -1340,7 +1604,27 @@ export function convertTypeAliasCarrier(
     if (!lit || refs.length !== 1) {
       throw new Error(`type alias ${name} intersection outside the bounded shape (one reference + one literal)`);
     }
-    const refText = (refs[0]?.getText() ?? "").replace(/<[^>]*>$/, "");
+    const rawRefText = (refs[0]?.getText() ?? "").trim();
+    // Omit<Iface, "keys"> & TypeLiteral — the compile-time subtraction is
+    // pure type theater over the SAME flat field set: the carrier flattens
+    // to the interface members minus the omitted keys plus the literal
+    // members (which re-type the omitted positions exactly — the round-15
+    // SequenceRowSpecRaw family: pattern arrives text, exits parsed, the
+    // raw phase carries the string exactly like the reference).
+    const omitMatch = /^Omit<(\w+),\s*([^>]+)>$/.exec(rawRefText);
+    if (omitMatch) {
+      const iface = alias.getSourceFile().getInterface(omitMatch[1]!);
+      if (!iface) {
+        throw new Error(`type alias ${name} Omit reference '${omitMatch[1]}' is not an interface sibling in the module`);
+      }
+      const omitKeys = new Set(
+        omitMatch[2]!.split("|").map((s) => s.trim().replace(/^"|"$/g, "")).filter((s) => s.length > 0),
+      );
+      const kept = iface.getProperties().filter((pr) => !omitKeys.has(pr.getName()));
+      extraMembers = [...kept, ...(lit as import("ts-morph").TypeLiteralNode).getMembers()];
+      literal = lit as import("ts-morph").TypeLiteralNode;
+    } else {
+    const refText = rawRefText.replace(/<[^>]*>$/, "");
     const sibling = alias.getSourceFile().getTypeAlias(refText);
     const siblingNode = sibling?.getTypeNode();
     if (!siblingNode || siblingNode.getKind() !== SyntaxKind.TypeLiteral) {
@@ -1348,6 +1632,7 @@ export function convertTypeAliasCarrier(
     }
     extraMembers = [...(siblingNode as import("ts-morph").TypeLiteralNode).getMembers(), ...(lit as import("ts-morph").TypeLiteralNode).getMembers()];
     literal = lit as import("ts-morph").TypeLiteralNode;
+    }
   } else if (!typeNode || typeNode.getKind() !== SyntaxKind.TypeLiteral) {
     throw new Error(`type alias ${name} is not an object literal shape — outside the carrier idiom`);
   } else {
@@ -1414,18 +1699,24 @@ export function convertTypeAliasCarrier(
  * target is itself an object-literal alias (members inlined, generic args
  * stripped — GroupByOperand's FieldRef case). Anything else loud.
  */
-export function convertUnionFlattenedCarrier(
-  alias: import("ts-morph").TypeAliasDeclaration,
-  memberMapper: (typeText: string, optional: boolean) => string = mapPublicMemberType,
-): string {
+export interface UnionMemberMerge { types: Set<string>; inCases: number; question: boolean }
+export interface UnionAnalysis {
+  readonly merged: Map<string, UnionMemberMerge>;
+  readonly order: readonly string[];
+  readonly caseCount: number;
+}
+
+/** the union-case member merge — the single analysis feeding BOTH the carrier
+ *  emission AND the round-7 nullability registry (never two tables: the same
+ *  merge decides what the carrier carries and what the extraction asserts). */
+export function analyzeUnionMembers(alias: import("ts-morph").TypeAliasDeclaration): UnionAnalysis {
   const name = alias.getName();
   const typeNode = alias.getTypeNode();
   if (!typeNode || typeNode.getKind() !== SyntaxKind.UnionType) {
     throw new Error(`union carrier ${name} is not a union type`);
   }
   const cases = (typeNode as import("ts-morph").UnionTypeNode).getTypeNodes();
-  interface Merged { types: Set<string>; inCases: number; question: boolean }
-  const merged = new Map<string, Merged>();
+  const merged = new Map<string, UnionMemberMerge>();
   const order: string[] = [];
   let caseCount = 0;
   for (const c of cases) {
@@ -1454,7 +1745,29 @@ export function convertUnionFlattenedCarrier(
         const sibParams = sibling.getTypeParameters().map((tp) => tp.getName());
         substitution = new Map();
         for (let si = 0; si < sibParams.length; si++) {
-          if (caseArgs[si] !== undefined) substitution.set(sibParams[si]!, caseArgs[si]!);
+          if (caseArgs[si] !== undefined) {
+            let arg = caseArgs[si]!;
+            // round-15 W-F increment-9 — string-constraint fill at substitution
+            // time: an evaporated argument (`any`/`unknown`) in a position whose
+            // constraint is string-ish fills `string` exactly, never object? —
+            // keys are always strings at runtime in this codebase (the ratified
+            // PropertyKey collapse, same doctrine as the W-F generic-carrier
+            // positions registry). Measured: GroupByOperand inlines the
+            // FieldRef<any, any> case and `key` flattened to object? while the
+            // K constraint (`keyof TEntity & string`) guarantees string-ness —
+            // QueryBuilder.cs:805 CS1503 census. The constraint is a static
+            // fact of the sibling declaration — type-directed, never a guess.
+            if (arg === "any" || arg === "unknown") {
+              const cnode = sibling.getTypeParameters()[si]?.getConstraint();
+              const stringish = cnode !== undefined && (
+                cnode.getKind() === SyntaxKind.StringKeyword
+                || (cnode.getKind() === SyntaxKind.IntersectionType
+                  && (cnode as import("ts-morph").IntersectionTypeNode).getTypeNodes().some((cn) => cn.getKind() === SyntaxKind.StringKeyword))
+              );
+              if (stringish) arg = "string";
+            }
+            substitution.set(sibParams[si]!, arg);
+          }
         }
       }
     } else {
@@ -1482,6 +1795,15 @@ export function convertUnionFlattenedCarrier(
       }
     }
   }
+  return { merged, order, caseCount };
+}
+
+export function convertUnionFlattenedCarrier(
+  alias: import("ts-morph").TypeAliasDeclaration,
+  memberMapper: (typeText: string, optional: boolean) => string = mapPublicMemberType,
+): string {
+  const name = alias.getName();
+  const { merged, order, caseCount } = analyzeUnionMembers(alias);
   const lines: string[] = [];
   const jsdoc = alias.getJsDocs()[0]?.getDescription().trim();
   if (jsdoc) {
@@ -1507,9 +1829,11 @@ export function convertUnionFlattenedCarrier(
     if (distinctTypes.length === 1) {
       const tt = distinctTypes[0]!;
       mapped = /^".*"$/.test(tt) ? "string" : memberMapper(tt, true).replace(/\?$/, "");
-    } else if (distinctTypes.every((tt) => /^".*"$/.test(tt))) {
-      // differing string literals across cases (the kind discriminator) — the
-      // tag is a string at runtime in every case: widen, never flatten to object.
+    } else if (distinctTypes.every((tt) => /^".*"$/.test(tt) || isStringUnionAlias(tt))) {
+      // differing string literals across cases (the kind discriminator) — or
+      // distinct string-literal-union ALIASES whose members are all strings at
+      // runtime (the date-token/time-token family — round-5 M4): the value is
+      // a string in every case either way — widen, never flatten to object.
       mapped = "string";
     } else {
       mapped = "object?";
@@ -1545,6 +1869,21 @@ export function convertUnionFlattenedCarrier(
 export function mapDalMemberType(typeText: string, optional: boolean): string {
   const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
   const opt = (x: string) => (optional && !x.endsWith("?") && x !== "object?" ? x + "?" : x);
+  // transparent-alias mirrors apply in member positions exactly like in
+  // standalone type positions — the alias is compile-time-only regardless
+  // of where it appears (the round-15 W-B SequencePattern family: the
+  // cross-assembly qualified owner reaches carrier members through the
+  // same registry, never a parallel table).
+  const dm = aliasedTypeMirror(t);
+  if (dm !== undefined) return opt(dm);
+  // inline string-literal unions — same collapse as the registered-alias
+  // family: the member position carries string exactly (the ext-json Scope
+  // discriminator shape measured in the round-15 W-A census).
+  if (/^"[^"]*"(\s*\|\s*"[^"]*")+$/.test(t)) return opt("string");
+  // JS Set iteration order is contractual — OrderedSet everywhere (the
+  // primitive interface mapper carried this case; the internal-interface
+  // carrier consolidation round-15 W-A generalizes it here).
+  if (t === "Set<string>") return opt("OrderedSet<string>");
   switch (t) {
     case "string": return opt("string");
     case "number": return opt("int");
@@ -1601,6 +1940,17 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
     if (elem.startsWith("(") && elem.endsWith(")") && elem.includes(" | ")) {
       return opt("global::System.Collections.Generic.List<object?>");
     }
+  }
+  // the generalized oracle precedes the verbatim passthrough — union
+  // aliases, transparent type mirrors, Required/Partial compositions all
+  // resolve through the SAME registry chain the generalized table consults
+  // (never two tables): a member typed SequenceReviveUnit is a string, one
+  // typed by a transparent alias carries the expansion mirror — verbatim
+  // emission of those names is a type that does not exist (the round-4
+  // frame-carrier census family).
+  {
+    const generalizedHit = mapType(t);
+    if (generalizedHit !== null && generalizedHit !== t) return opt(generalizedHit);
   }
   if (/^[A-Z]\w*$/.test(importStripped)) return opt(importStripped);
   // Omit<X, keys> — compile-time-only field subtraction with zero runtime
@@ -1699,6 +2049,20 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
   if (t === "{ name: string; order: number }") return opt("UniqueMembershipFrame");
   if (t === "{ duration: string }") return opt("RetentionOptsFrame");
   if (t === "{ target: () => EntityClass; opts: ForeignKeyOptions }") return opt("ForeignKeyRegistrationFrame");
+  // dynamic frame-registry lookup (round-15 W-D) — nested inline object
+  // shapes materialize as their own carriers exactly like the signature-
+  // position family (the SelectQueryInput.vectorOrder/lexical census: members
+  // of converted type-alias literals whose shapes fell to object? and forced
+  // the tree-probe cast at every access — CS0030/CS1061 cascade). The text
+  // is already whitespace/comment-normalized at function entry identically
+  // to the registry keys — the lookup is the SAME registry the construction
+  // sites consult, never a parallel table. MUST precede the union collapse:
+  // frame shapes carry inline literal unions (op: "<=>" | …) that would
+  // otherwise hit the `" | "` fallthrough first.
+  if (t.startsWith("{")) {
+    const dynFrame = frameShapeCarrier(t);
+    if (dynFrame !== undefined) return opt(dynFrame.carrierName);
+  }
   // Record<string, frame> recursion — the indexed-access-resolved columns
   // meta is the family head: typed dictionaries, never object? collapse.
   if (t.startsWith("Record<string, {") && t.endsWith("}>")) {
@@ -1814,3 +2178,28 @@ export function convertPortInterface(iface: import("ts-morph").InterfaceDeclarat
   lines.push("}\n");
   return lines.join("\n");
 }
+
+/** Regex exec mirror — scan-gated support: JS re.exec(text) returns null on
+ *  no-match; Regex.Match NEVER returns null (it returns an unsuccessful
+ *  Match), so the direct map would invert the no-match semantics silently.
+ *  Emitted scan-driven, dead support impossible by construction. */
+export const REGEX_EXEC_TYPE = `/// <summary>Regex exec mirror — JS exec semantics: null on no-match, never an unsuccessful-Match object (the unsuccessful Match would flow through the reference's null checks as a truthy value, silently inverting every no-match path).</summary>
+public static class RegexExec
+{
+    /// <summary>exec mirror — the match on success, null on no-match exactly like JavaScript.</summary>
+    public static global::System.Text.RegularExpressions.Match? Exec(this global::System.Text.RegularExpressions.Regex re, string input)
+    {
+        var m = re.Match(input);
+        return m.Success ? m : null;
+    }
+
+    /// <summary>match-indexer mirror — JS match[n] capture-group access. Exact participation semantics: null match, out-of-range index, or a NONPARTICIPATING group yield null (JS undefined — the ?? fall-through trigger); bare Groups[n].Value would yield empty-string for nonparticipating groups and never fall through — the measured silent behavioral lie. A participating empty capture yields empty-string exactly like JS.</summary>
+    public static string? MatchGroup(this global::System.Text.RegularExpressions.Match? m, int n)
+    {
+        if (m is null) return null;
+        if (n < 0 || n >= m.Groups.Count) return null;
+        var g = m.Groups[n];
+        return g.Success ? g.Value : null;
+    }
+}
+`;

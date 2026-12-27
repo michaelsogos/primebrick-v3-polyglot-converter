@@ -52,6 +52,242 @@
       ]
     },
     {
+      "source": "src/sequence.ts",
+      "targetFile": "src/PrimeBrick.Core/Generated/Sequence.cs",
+      "symbols": [
+        {
+          "name": "dateParts",
+          "status": "converted"
+        },
+        {
+          "name": "renderDateToken",
+          "status": "converted"
+        },
+        {
+          "name": "renderTimeToken",
+          "status": "converted"
+        },
+        {
+          "name": "renderCounter",
+          "status": "converted"
+        },
+        {
+          "name": "parseInstantLiteral",
+          "status": "converted"
+        },
+        {
+          "name": "wallToInstant",
+          "status": "converted"
+        },
+        {
+          "name": "isoWeekParts",
+          "status": "converted"
+        },
+        {
+          "name": "tokenCtx",
+          "status": "converted"
+        },
+        {
+          "name": "parseSequencePattern",
+          "status": "converted"
+        },
+        {
+          "name": "validateSequencePartitions",
+          "status": "converted"
+        },
+        {
+          "name": "sequencePartitionKey",
+          "status": "converted"
+        },
+        {
+          "name": "derivePeriodKey",
+          "status": "converted"
+        },
+        {
+          "name": "parseReviveInterval",
+          "status": "converted"
+        },
+        {
+          "name": "parseReviveSpec",
+          "status": "converted"
+        },
+        {
+          "name": "parseGraceSpec",
+          "status": "converted"
+        },
+        {
+          "name": "reviveAdvanceSpec",
+          "status": "converted"
+        },
+        {
+          "name": "reviveAddInterval",
+          "status": "converted"
+        },
+        {
+          "name": "reviveExpireAt",
+          "status": "converted"
+        },
+        {
+          "name": "derivePeriodLabel",
+          "status": "converted"
+        },
+        {
+          "name": "renderSequenceValue",
+          "status": "converted"
+        },
+        {
+          "name": "renderSequenceRange",
+          "status": "converted"
+        },
+        {
+          "name": "sequencePreview",
+          "status": "converted"
+        },
+        {
+          "name": "sequenceTokenCatalog",
+          "status": "converted"
+        },
+        {
+          "name": "usedSequenceTokens",
+          "status": "converted"
+        },
+        {
+          "name": "removeSequenceToken",
+          "status": "converted"
+        },
+        {
+          "name": "SequencePattern",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "SequenceTokenContext",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "SequenceTokenSpec",
+          "status": "converted",
+          "detail": "mixed carrier — data fields plus delegate-typed function-valued members (the exact mirror of the reference function-value slots)"
+        },
+        {
+          "name": "SequenceDecl",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "SequenceDirectiveContext",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "SequenceDateToken",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "SequenceTimeToken",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "SequenceSezToken",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "SequencePeriodKind",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "SequenceSegment",
+          "status": "converted",
+          "detail": "discriminated-union flattened carrier — case fields nullable, kind tag verbatim (behaviorally exact); compile-time case precision coverage-noted"
+        },
+        {
+          "name": "SequencePartitions",
+          "status": "converted",
+          "detail": "transparent type-level composition — positions resolve to the expansion mirror (global::System.Collections.Generic.Dictionary<string, string>); zero runtime presence in the reference, zero emission"
+        },
+        {
+          "name": "SequenceReviveUnit",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "ReviveSpec",
+          "status": "converted",
+          "detail": "discriminated-union flattened carrier — case fields nullable, kind tag verbatim (behaviorally exact); compile-time case precision coverage-noted"
+        },
+        {
+          "name": "SequenceDirective",
+          "status": "converted",
+          "detail": "discriminated-union flattened carrier — case fields nullable, kind tag verbatim (behaviorally exact); compile-time case precision coverage-noted"
+        },
+        {
+          "name": "DEFAULT_COUNTER_WIDTH",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "MAX_COUNTER_WIDTH",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "DATE_TOKENS",
+          "status": "converted",
+          "detail": "deterministic data set — ordered-set emission"
+        },
+        {
+          "name": "TIME_TOKENS",
+          "status": "converted",
+          "detail": "deterministic data set — ordered-set emission"
+        },
+        {
+          "name": "SEZ_TOKENS",
+          "status": "converted",
+          "detail": "deterministic data set — ordered-set emission"
+        },
+        {
+          "name": "PERIOD_ORDER",
+          "status": "converted",
+          "detail": "deterministic data array — List<string> emission"
+        },
+        {
+          "name": "SEZ_JOIN",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "pad2",
+          "status": "converted",
+          "detail": "arrow-function const — internal static method conversion"
+        },
+        {
+          "name": "SEQUENCE_REVIVE_UNITS",
+          "status": "converted",
+          "detail": "deterministic data array — List<string> emission"
+        },
+        {
+          "name": "LABEL_SHAPES",
+          "status": "converted",
+          "detail": "deterministic array of uniform object literals — element frame + typed list emission"
+        },
+        {
+          "name": "sequenceTokenExampleDefaults",
+          "status": "converted",
+          "detail": "deterministic data object — typed static-class emission"
+        },
+        {
+          "name": "TOKEN_EXAMPLE_DEFAULTS",
+          "status": "converted",
+          "detail": "identifier alias of a data-object const — forwarding static class"
+        }
+      ]
+    },
+    {
       "source": "src/nats/message-envelope.ts",
       "targetFile": "src/PrimeBrick.Sdk/Generated/MessageEnvelope.cs",
       "symbols": [
@@ -201,119 +437,6 @@
           "name": "PLATFORM_SHARED_TABLES",
           "status": "converted",
           "detail": "deterministic data set — ordered-set emission"
-        }
-      ]
-    },
-    {
-      "source": "src/repository/repository.ts",
-      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/Repository.cs",
-      "symbols": [
-        {
-          "name": "resolveReasonSets",
-          "status": "converted"
-        },
-        {
-          "name": "escapeLiteral",
-          "status": "converted"
-        },
-        {
-          "name": "findPkColumn",
-          "status": "converted"
-        },
-        {
-          "name": "hasSurrogateId",
-          "status": "converted"
-        },
-        {
-          "name": "assertUuidV7Value",
-          "status": "unresolved",
-          "detail": "unsupported construct: String(unknown) — non-string operand stringification is a conversion decision — the identity covers string operands exactly"
-        },
-        {
-          "name": "auditEntityId",
-          "status": "converted"
-        },
-        {
-          "name": "entityUpdatedAt",
-          "status": "unresolved",
-          "detail": "unsupported construct: type annotation '{ columns: Record<string, { auditableType?: unknown; sqlName: string }> }' — not in the internal type table"
-        },
-        {
-          "name": "identityWhere",
-          "status": "converted"
-        },
-        {
-          "name": "identitySelfExclusion",
-          "status": "converted"
-        },
-        {
-          "name": "findVersionColumn",
-          "status": "converted"
-        },
-        {
-          "name": "extractVersion",
-          "status": "converted"
-        },
-        {
-          "name": "disambiguateZeroRows",
-          "status": "converted"
-        },
-        {
-          "name": "assertWriteActor",
-          "status": "converted"
-        },
-        {
-          "name": "applyWriteOnlyAuditDelta",
-          "status": "unresolved",
-          "detail": "unsupported construct: type annotation '{ old: unknown; new: unknown }' — not in the internal type table"
-        },
-        {
-          "name": "remapReturningRow",
-          "status": "converted"
-        },
-        {
-          "name": "autoBatchSize",
-          "status": "converted"
-        },
-        {
-          "name": "eventSafeRecord",
-          "status": "converted"
-        },
-        {
-          "name": "isAuditableEntity",
-          "status": "converted"
-        },
-        {
-          "name": "buildReturningClause",
-          "status": "converted"
-        },
-        {
-          "name": "pickReturningRow",
-          "status": "converted"
-        },
-        {
-          "name": "finalizeReturningRow",
-          "status": "converted"
-        },
-        {
-          "name": "Repository",
-          "status": "unresolved",
-          "detail": "instance-class emitted with 38 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent: unsupported construct: parameter 'evt' of emitEntityEvent; bulkBegin: unsupported construct: return type of bulkBegin; obliviateRows: unsupported construct: parameter 'targets' of obliviateRows; fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findById: unsupported construct: parameter 'id'"
-        },
-        {
-          "name": "Queryable",
-          "status": "excluded",
-          "detail": "driver-boundary seam â€” hand-written native shell per the ratified MG2 design (recording fake in testee, Npgsql thin shell live); the generated references resolve to the shell type verbatim"
-        },
-        {
-          "name": "REPO_INTERNAL",
-          "status": "converted",
-          "detail": "unique-symbol construction token — static readonly object, reference-identity gate"
-        },
-        {
-          "name": "noopLogger",
-          "status": "excluded",
-          "detail": "LoggerPort engine-port binding â€” the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
         }
       ]
     },
@@ -470,6 +593,118 @@
           "name": "ENTITY_EVENT_SCHEMA",
           "status": "excluded",
           "detail": "wire-documentation JSON-schema document — consumed only through the barrel re-export (index.ts) by the downstream endpoints layer; nothing inside the dal runtime perimeter reads it. Conversion belongs to the endpoints-layer era, never hand-copied here."
+        }
+      ]
+    },
+    {
+      "source": "src/errors/error-codes.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DalErrorCodes.cs",
+      "symbols": [
+        {
+          "name": "DalErrorCode",
+          "status": "converted",
+          "detail": "string-literal union — type positions map to string (behaviorally exact mirror); compile-time exhaustiveness precision loss measured"
+        },
+        {
+          "name": "DalErrorCodes",
+          "status": "converted",
+          "detail": "deterministic data object — typed static-class emission"
+        }
+      ]
+    },
+    {
+      "source": "src/errors/errors.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DalErrors.cs",
+      "symbols": [
+        {
+          "name": "DalError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "NotFoundError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "MultipleRowsError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "SequenceNotFoundError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "UnknownColumnError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "FleSecuredQueryError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "ValidationError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "PageSizeExceededError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "ReasonOrphaningError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "MissingVersionError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "RecordVanishedError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "OptimisticLockError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "DuplicateRecordError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "DeletedRecordConflictError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "PageOutOfRangeError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "BulkTimeoutError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "MatchSelectorError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "IdentityConflictError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
         }
       ]
     },
@@ -1013,6 +1248,395 @@
           "name": "EntityTypeWarning",
           "status": "converted",
           "detail": "type-alias carrier — mutable-field class"
+        }
+      ]
+    },
+    {
+      "source": "src/types/uuid.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DalUuid.cs",
+      "symbols": [
+        {
+          "name": "isUUID",
+          "status": "converted"
+        },
+        {
+          "name": "toUUID",
+          "status": "converted"
+        },
+        {
+          "name": "isUuidV7",
+          "status": "converted"
+        },
+        {
+          "name": "toUuidV7",
+          "status": "converted"
+        },
+        {
+          "name": "newUuidV7",
+          "status": "fragment",
+          "detail": "T3 fragment woven — ledger hash 1c2ee1d9df47b024 — platform-native semantic mirror: the TS body hand-builds an RFC 9562 section 5"
+        },
+        {
+          "name": "trustedUUID",
+          "status": "converted"
+        },
+        {
+          "name": "UUID",
+          "status": "converted",
+          "detail": "transparent type-level composition — positions resolve to the expansion mirror (string); zero runtime presence in the reference, zero emission"
+        },
+        {
+          "name": "uuidBrand",
+          "status": "excluded",
+          "detail": "declare-only compile-time phantom — zero runtime existence even in the reference (brand-key artifact); the brand type erases to its primitive"
+        }
+      ]
+    },
+    {
+      "source": "src/meta/column-pg-io.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/ColumnPgIo.cs",
+      "symbols": [
+        {
+          "name": "isDecimalColumn",
+          "status": "converted"
+        },
+        {
+          "name": "arrayElementStorageType",
+          "status": "converted"
+        },
+        {
+          "name": "isBigintArrayColumn",
+          "status": "converted"
+        },
+        {
+          "name": "isDecimalArrayColumn",
+          "status": "converted"
+        },
+        {
+          "name": "decimalArrayElement",
+          "status": "converted"
+        },
+        {
+          "name": "bigintArrayElement",
+          "status": "converted"
+        },
+        {
+          "name": "isVectorColumn",
+          "status": "converted"
+        },
+        {
+          "name": "propKeyToSqlName",
+          "status": "converted"
+        },
+        {
+          "name": "columnHintsFromMetaColumn",
+          "status": "converted"
+        },
+        {
+          "name": "effectivePgStorageType",
+          "status": "converted"
+        },
+        {
+          "name": "isLogicalJsDateColumn",
+          "status": "converted"
+        },
+        {
+          "name": "acceptsDalNow",
+          "status": "converted"
+        },
+        {
+          "name": "jsValueToPgParam",
+          "status": "converted"
+        },
+        {
+          "name": "pgValueToJsValue",
+          "status": "fragment",
+          "detail": "T3 fragment woven — ledger hash 3895a1811930cdcf — reflection-revival seam: the constructor-revive branch probes statics dynamically (typeof cls"
+        },
+        {
+          "name": "entityDateToApiIso",
+          "status": "converted"
+        },
+        {
+          "name": "hydrateEntityDateFieldsFromJson",
+          "status": "converted"
+        },
+        {
+          "name": "hydrateEntityRow",
+          "status": "converted"
+        },
+        {
+          "name": "hydrateEntityRows",
+          "status": "converted"
+        },
+        {
+          "name": "ColumnPgPersistenceHints",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "DalNow",
+          "status": "converted",
+          "detail": "transparent type-level composition — positions resolve to the expansion mirror (object); zero runtime presence in the reference, zero emission"
+        },
+        {
+          "name": "DAL_NOW",
+          "status": "converted",
+          "detail": "unique-symbol construction token — static readonly object, reference-identity gate"
+        },
+        {
+          "name": "DAL_NOW_SQL",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "propKeyToSqlNameCache",
+          "status": "converted",
+          "detail": "registration-store seam — constructor-keyed metadata; weak keys unobservable for eternal type keys, strong Dictionary mirror"
+        }
+      ]
+    },
+    {
+      "source": "src/query/query-builder.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/QueryBuilder.cs",
+      "symbols": [
+        {
+          "name": "assertValidIdentPart",
+          "status": "converted"
+        },
+        {
+          "name": "fleSecuredCols",
+          "status": "converted"
+        },
+        {
+          "name": "fleIsSecuredRef",
+          "status": "converted"
+        },
+        {
+          "name": "fleAssertNoSecuredQueryRefs",
+          "status": "converted",
+          "detail": "T2-closures restructuring — state-bearing private class"
+        },
+        {
+          "name": "qTable",
+          "status": "converted"
+        },
+        {
+          "name": "qCol",
+          "status": "converted"
+        },
+        {
+          "name": "qQualifiedField",
+          "status": "converted"
+        },
+        {
+          "name": "hasDeletedAtColumn",
+          "status": "converted"
+        },
+        {
+          "name": "toVectorLiteral",
+          "status": "converted"
+        },
+        {
+          "name": "renderExprOperand",
+          "status": "converted"
+        },
+        {
+          "name": "renderProjection",
+          "status": "converted"
+        },
+        {
+          "name": "renderJoins",
+          "status": "converted"
+        },
+        {
+          "name": "likeNeedsTextCast",
+          "status": "converted"
+        },
+        {
+          "name": "renderFilterExpr",
+          "status": "converted"
+        },
+        {
+          "name": "renderWhere",
+          "status": "converted"
+        },
+        {
+          "name": "renderOrderBy",
+          "status": "converted"
+        },
+        {
+          "name": "renderGroupBy",
+          "status": "converted"
+        },
+        {
+          "name": "renderHaving",
+          "status": "converted"
+        },
+        {
+          "name": "quoteIdent",
+          "status": "converted"
+        },
+        {
+          "name": "buildSelectQuery",
+          "status": "converted"
+        },
+        {
+          "name": "buildVectorSearchQuery",
+          "status": "converted"
+        },
+        {
+          "name": "SqlQuery",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "SelectQueryInput",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "VectorHybridInput",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "FLE_ALIAS",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "VECTOR_OPS",
+          "status": "converted",
+          "detail": "deterministic data set — ordered-set emission"
+        },
+        {
+          "name": "ParamWriter",
+          "status": "converted",
+          "detail": "internal class demand-driven — 1 members"
+        }
+      ]
+    },
+    {
+      "source": "src/query/streaming.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/QueryStreaming.cs",
+      "symbols": [
+        {
+          "name": "createStream",
+          "status": "excluded",
+          "detail": "engine-seam class-B: the module is a pg-query-stream driver adapter end-to-end — pool/client lifecycle, async-iterable cursor, zero portable logic. The mirror world streams through NpgsqlDataReader machinery that shares no shape with the pg driver API — the streaming shell lands with the Npgsql driver implementation work, outside conversion scope (round-14 wave-3 conversion decision, user-flagged in the session report)"
+        }
+      ]
+    },
+    {
+      "source": "src/repository/repository.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/Repository.cs",
+      "symbols": [
+        {
+          "name": "resolveReasonSets",
+          "status": "converted"
+        },
+        {
+          "name": "escapeLiteral",
+          "status": "converted"
+        },
+        {
+          "name": "findPkColumn",
+          "status": "converted"
+        },
+        {
+          "name": "hasSurrogateId",
+          "status": "converted"
+        },
+        {
+          "name": "assertUuidV7Value",
+          "status": "converted"
+        },
+        {
+          "name": "auditEntityId",
+          "status": "converted"
+        },
+        {
+          "name": "entityUpdatedAt",
+          "status": "converted"
+        },
+        {
+          "name": "identityWhere",
+          "status": "converted"
+        },
+        {
+          "name": "identitySelfExclusion",
+          "status": "converted"
+        },
+        {
+          "name": "findVersionColumn",
+          "status": "converted"
+        },
+        {
+          "name": "extractVersion",
+          "status": "converted"
+        },
+        {
+          "name": "disambiguateZeroRows",
+          "status": "unresolved",
+          "detail": "unsupported construct: db.query(...) — member call on library-domained surface (type 'import(\"/ws/_lanes/cs/primebrick-dal-v3/src/repository/repos') — engine/library methods convert through the idiom tables or not at all; verbatim passthrough is the fail-open lie"
+        },
+        {
+          "name": "assertWriteActor",
+          "status": "converted"
+        },
+        {
+          "name": "applyWriteOnlyAuditDelta",
+          "status": "unresolved",
+          "detail": "unsupported construct: type annotation 'readonly string[]' — not in the internal type table"
+        },
+        {
+          "name": "remapReturningRow",
+          "status": "converted"
+        },
+        {
+          "name": "autoBatchSize",
+          "status": "converted"
+        },
+        {
+          "name": "eventSafeRecord",
+          "status": "converted"
+        },
+        {
+          "name": "isAuditableEntity",
+          "status": "converted"
+        },
+        {
+          "name": "buildReturningClause",
+          "status": "converted"
+        },
+        {
+          "name": "pickReturningRow",
+          "status": "converted"
+        },
+        {
+          "name": "finalizeReturningRow",
+          "status": "converted"
+        },
+        {
+          "name": "Repository",
+          "status": "unresolved",
+          "detail": "instance-class emitted with 51 unresolved member(s) — static 'SEQ_SPEC_COLS': static field initializer conversion pending; emitEntityEvent body: unsupported construct: bare call 'entityApiName(...)'; bulkBegin body: unsupported construct: client.query(...); assertBulkAlive body: unsupported construct: Date.now(...); obliviateRows body: unsupported construct: this.db.query(...); fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; b"
+        },
+        {
+          "name": "Queryable",
+          "status": "excluded",
+          "detail": "driver-boundary seam â€” hand-written native shell per the ratified MG2 design (recording fake in testee, Npgsql thin shell live); the generated references resolve to the shell type verbatim"
+        },
+        {
+          "name": "REPO_INTERNAL",
+          "status": "converted",
+          "detail": "unique-symbol construction token — static readonly object, reference-identity gate"
+        },
+        {
+          "name": "noopLogger",
+          "status": "excluded",
+          "detail": "LoggerPort engine-port binding â€” the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
         }
       ]
     }

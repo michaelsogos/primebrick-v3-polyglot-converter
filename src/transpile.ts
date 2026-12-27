@@ -48,6 +48,11 @@ export interface ModuleConst {
   /** mutable module state (`let`) — converts to a static backing field,
    *  never a const: the module-state idiom of schema-domain et al. */
   readonly isMutable: boolean;
+  /** exported consts are the module's public data surface — visibility mirrors. */
+  readonly isExported: boolean;
+  /** the declaration node — arrow-function const conversion needs the live
+   *  node for body conversion; data-only consumers never touch it. */
+  readonly declNode: import("ts-morph").VariableDeclaration;
   /** verbatim initializer text for the deterministic-data table when the
    *  shape is covered there (Set-of-literals et al.). */
   readonly initializerText?: string | undefined;
@@ -59,6 +64,11 @@ export interface ModuleConst {
   readonly literalText?: string | undefined;
   /** verbatim literal value for string consts — deterministic data emission. */
   readonly stringLiteralText?: string | undefined;
+  /** string elements for deterministic-data array literals — extracted
+   *  structurally at analysis time: homogeneous string literals only.
+   *  Absent when ANY element breaks the shape — the array stays loud
+   *  (LABEL_SHAPES object elements et al.), never parsed out of raw text. */
+  readonly arrayLiteralStrings?: readonly string[] | undefined;
   /** lookup-table entries for deterministic-data object literals — extracted
    *  structurally at analysis time: string-literal keys, values either string
    *  literals or arrays of string literals, homogeneous per table. Absent
@@ -111,6 +121,20 @@ function extractLookupEntries(init: import("ts-morph").Expression | undefined): 
   return entries.length > 0 ? entries : undefined;
 }
 
+/** structural extraction of deterministic-data string arrays — array
+ *  literals whose every element is a string literal. Returns undefined when
+ *  any element steps outside the shape: non-string arrays never convert
+ *  from raw text. */
+function extractArrayLiteralStrings(init: import("ts-morph").Expression | undefined): readonly string[] | undefined {
+  if (!init || init.getKind() !== SyntaxKind.ArrayLiteralExpression) return undefined;
+  const items: string[] = [];
+  for (const el of (init as import("ts-morph").ArrayLiteralExpression).getElements()) {
+    if (el.getKind() !== SyntaxKind.StringLiteral) return undefined;
+    items.push((el as import("ts-morph").StringLiteral).getLiteralValue());
+  }
+  return items.length > 0 ? items : undefined;
+}
+
 export function analyzeModule(sf: SourceFile): ModuleAnalysis {
   const exportedFunctions: FunctionDeclaration[] = [];
   const internalFunctions: FunctionDeclaration[] = [];
@@ -139,6 +163,13 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
     // never silently dropped — the coverage gate measures them unresolved.
     if (ta.isExported()) typeAliases.push(ta);
     else if (ta.getTypeNode()?.getKind() === SyntaxKind.TypeLiteral) internalTypeAliases.push(ta);
+    // intersection aliases join the internal-carrier family (round-15 W-B —
+    // the SequenceRowSpecRaw Omit-intersection): the carrier conversion owns
+    // the bounded shapes (sibling-literal intersections, Omit & literal) and
+    // stays loud on anything else. Brand-intersections never reach emission
+    // — the erasure mirror resolves every position first, the demand gate
+    // never fires on a name no emission text references.
+    else if (ta.getTypeNode()?.getKind() === SyntaxKind.IntersectionType) internalTypeAliases.push(ta);
   }
   for (const cls of sf.getClasses()) classes.push(cls);
   for (const vs of sf.getVariableStatements()) {
@@ -153,6 +184,8 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
         typeText: decl.getTypeNode()?.getText(),
         initializerKind: init?.getKindName() ?? "none",
         isMutable: vs.getDeclarationKind() === "let",
+        isExported: vs.isExported(),
+        declNode: decl,
         initializerText: initText || undefined,
         isRegex,
         regexPattern: isRegex ? initText.replace(/^\/(.*)\/[a-z]*$/, "$1") : undefined,
@@ -164,6 +197,7 @@ export function analyzeModule(sf: SourceFile): ModuleAnalysis {
         literalText: init?.getKind() === SyntaxKind.NumericLiteral ? initText : undefined,
         stringLiteralText: init?.getKind() === SyntaxKind.StringLiteral
           ? (init as import("ts-morph").StringLiteral).getLiteralValue() : undefined,
+        arrayLiteralStrings: extractArrayLiteralStrings(init),
         lookupEntries: extractLookupEntries(init),
       });
     }
@@ -280,10 +314,177 @@ export const FRAME_SHAPES: readonly (readonly [string, string])[] = [
 ];
 const FRAME_MAP: ReadonlyMap<string, string> = new Map(FRAME_SHAPES);
 
+// string-literal union alias registry — the module-local knowledge of which
+// uppercase-led names are string-literal union aliases. Those aliases have
+// zero runtime presence even in the reference (they ARE strings): type
+// positions mirror as string per the batch-6 ratified doctrine, and a
+// verbatim emission of the alias NAME is a type that does not exist in the
+// mirror world (the Sequence.cs compile census spoke — CS0246 x7). The
+// registry is module-local structural knowledge, never a hardcoded name
+// list: generate-core populates it from the target module's own analysis at
+// conversion start, resetting per target — conversion is strictly
+// sequential, so the registry is deterministic. Cross-module alias
+// resolution arrives with the owner-mechanism round (the cross-assembly
+// type resolution design); until then cross-module aliases keep the legacy
+// curated list in the member mapper.
+const stringUnionAliases = new Set<string>();
+
+/** Reset and populate the registry for the target about to convert. */
+export function registerStringUnionAliases(names: readonly string[]): void {
+  stringUnionAliases.clear();
+  for (const n of names) stringUnionAliases.add(n);
+}
+
+/** Is the exact uppercase-led type name a registered string-literal union alias? */
+// the canonical type-shape normalization — ONE function, consumed by the
+// type tables, the frame-carrier prescan, and the contextual-type lookup
+// alike: keys and lookups converge by construction, never by parallel
+// reimplementation.
+export function normalizeTypeText(typeText: string): string {
+  return typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
+}
+
+export function isStringUnionAlias(name: string): boolean {
+  return stringUnionAliases.has(name);
+}
+
+// transparent type-alias mirror registry — aliases that are pure type-level
+// compositions (never unions, never object-literal carriers: those families
+// have their own conversion paths and EMIT types). When the alias expansion
+// fully resolves through the generalized table, the alias name in type
+// positions resolves to the same mirror — the alias itself emits nothing,
+// exactly like the union aliases. generate-core populates per-target.
+// anonymous-shape frame carrier registry — type literals in signature
+// positions materialize as carriers (round-4 ratified machinery). Keyed by
+// the whitespace/comment-normalized shape text exactly as the type tables
+// normalize it. Registration is failure-driven BY CONSTRUCTION: shapes the
+// tables already map (the hardcoded curated carriers et al.) never register,
+// so already-converting modules emit zero new carriers — zero regression
+// surface. Dedup is structural: the same shape in two positions (the
+// parseReviveInterval/reviveAdvanceSpec shared return) materializes exactly
+// one carrier — required for correctness, never just elegance: distinct
+// carrier types for the same shape would fail cross-assignments inside the
+// converted bodies.
+export interface FrameShapeMember {
+  readonly name: string;
+  readonly typeText: string;
+  readonly optional: boolean;
+}
+export interface FrameShapeEntry {
+  readonly carrierName: string;
+  readonly members: readonly FrameShapeMember[];
+}
+const frameShapeCarriers = new Map<string, FrameShapeEntry>();
+/** round-15 W-D — assembly-scoped frame ownership. The registry accumulates
+ *  across every module of a conversion run (one run = one assembly): the
+ *  same inline shape declared independently in two modules (the measured
+ *  VectorSearchOptions.lexical / VectorHybridInput.lexical family — values
+ *  flow directly between the positions, so two distinct carrier types would
+ *  break the assignment) resolves to ONE carrier owned by the first module
+ *  to register it. First-wins: a shape already registered keeps its first
+ *  contextual name — deterministic because conversion order is deterministic.
+ *  Reset happens once per run in generateAll, never per module. */
+export function resetFrameShapeCarriers(): void {
+  frameShapeCarriers.clear();
+}
+export function registerFrameShapeCarriers(entries: readonly (readonly [string, FrameShapeEntry])[]): void {
+  for (const [k, v] of entries) {
+    if (!frameShapeCarriers.has(k)) frameShapeCarriers.set(k, v);
+  }
+}
+/** collision oracle for carrier naming — a fresh contextual name must never
+ *  shadow an already-taken one (different shape, same derived name). */
+export function frameCarrierNameInUse(name: string): boolean {
+  for (const entry of frameShapeCarriers.values()) {
+    if (entry.carrierName === name) return true;
+  }
+  return false;
+}
+export function frameShapeCarrier(shapeText: string): FrameShapeEntry | undefined {
+  return frameShapeCarriers.get(shapeText);
+}
+/** enumeration over the registered frame shapes — the round-6 narrowing
+ *  resolves carrier-name → members through the SAME registry, never a
+ *  second table. */
+export function registeredFrameShapes(): readonly FrameShapeEntry[] {
+  return [...frameShapeCarriers.values()];
+}
+
+/** round-15 W-F — generic-carrier string-constrained type-parameter positions.
+ *  Carrier name → per-position booleans (aligned with the declaration's type
+ *  parameter order): true when the constraint is string-ish (the `string`
+ *  intrinsic or an intersection containing it — `K extends keyof TEntity &
+ *  string`). Keys are always strings at runtime in this codebase (the
+ *  ratified PropertyKey collapse), so an evaporated argument (`any`/`unknown`)
+ *  in a string-constrained position fills `string` exactly — never `object?`,
+ *  whose lost string-ness cascades argument-mismatch errors at every consumer.
+ *  Assembly-scoped like the frame shapes: same carrier, same facts, first
+ *  registration wins; reset once per run. */
+const genericCarrierStringParams = new Map<string, readonly boolean[]>();
+export function resetGenericCarrierStringParams(): void {
+  genericCarrierStringParams.clear();
+  genericCarrierNotnullParams.clear();
+}
+
+/** round-15 W-F increment-15 W2 — parallel notnull-constraint registry.
+ *  `TEntity extends object` (the WriteOptions census family) mirrors as C#
+ *  `where TEntity : notnull` — an any/unknown type argument erased to object?
+ *  violates the constraint (CS8714) where TS admits it exactly because any is
+ *  oblivious. The exact mirror of the obliviousness is dynamic: nullability-
+ *  oblivious, constraint-satisfying, never a lie about the value domain. */
+const genericCarrierNotnullParams = new Map<string, readonly boolean[]>();
+export function registerGenericCarrierNotnullParams(entries: readonly (readonly [string, readonly boolean[]])[]): void {
+  for (const [k, v] of entries) {
+    if (!genericCarrierNotnullParams.has(k)) genericCarrierNotnullParams.set(k, v);
+  }
+}
+export function genericCarrierNotnullParamPositions(name: string): readonly boolean[] | undefined {
+  return genericCarrierNotnullParams.get(name);
+}
+export function registerGenericCarrierStringParams(entries: readonly (readonly [string, readonly boolean[]])[]): void {
+  for (const [k, v] of entries) {
+    if (!genericCarrierStringParams.has(k)) genericCarrierStringParams.set(k, v);
+  }
+}
+/** the string-constraint positions of a registered generic carrier, or
+ *  undefined when the carrier is not generic-registered (never a guess —
+ *  absence means no fill, the conservative direction). */
+export function genericCarrierStringParamPositions(name: string): readonly boolean[] | undefined {
+  return genericCarrierStringParams.get(name);
+}
+
+const aliasedTypeMirrors = new Map<string, string>();
+
+/** Reset and populate the transparent-alias mirrors for the target about to convert. */
+export function registerAliasedTypeMirrors(entries: ReadonlyMap<string, string>): void {
+  aliasedTypeMirrors.clear();
+  for (const [k, v] of entries) aliasedTypeMirrors.set(k, v);
+}
+
+/** The registered mirror of a transparent alias name, when one exists. */
+export function aliasedTypeMirror(name: string): string | undefined {
+  return aliasedTypeMirrors.get(name);
+}
+
 export function mapType(typeText: string): string | null {
   const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
   const frameHitEarly = FRAME_MAP.get(t);
   if (frameHitEarly !== undefined) return frameHitEarly;
+  // anonymous-shape frame carriers — the round-4 registry. One oracle for
+  // every table, the doctrine the member-access machinery already declares:
+  // "never two tables" — the same hit drives signature positions, exported
+  // return positions (the §6.4 path), and carrier member-access detection.
+  const anonFrameHit = frameShapeCarrier(t);
+  if (anonFrameHit !== undefined) return anonFrameHit.carrierName;
+  // string-literal union aliases — type positions are string (batch-6
+  // ratified). Must precede every uppercase-led verbatim passthrough: the
+  // alias never emits a type, so verbatim is always wrong.
+  if (stringUnionAliases.has(t)) return "string";
+  // decimal package type-owner — `@primebrick/decimal`'s Decimal class is
+  // the TS reference of the sibling-native BigDecimal (the pinned
+  // ProjectReference port). One oracle entry drives signature positions,
+  // instanceof constructor tests, and alias expansion — never two tables.
+  if (t === "Decimal") return "global::PrimeBrick.Decimal.BigDecimal";
   switch (t) {
     case "string": return "string";
     case "boolean": return "bool";
@@ -295,6 +496,7 @@ export function mapType(typeText: string): string | null {
     case "string[]": return "global::System.Collections.Generic.List<string>";
     case "bigint": return "global::System.Numerics.BigInteger";
     case "Date": return "global::System.DateTimeOffset"; // the ratified instant mirror (type-mapping shell precedent — always UTC)
+    case "RegExp": return "global::System.Text.RegularExpressions.Regex"; // the compiled-pattern mirror — regex literals already materialize as Regex fields (round-4 machinery)
     case "Buffer": return "byte[]";
     case "Uint8Array": return "byte[]"; // Web Crypto byte buffer — same byte[] mirror as Buffer (R.26 node-purge era)
     case "Function": return "global::System.Type"; // class constructors as values — the EntityClass mirror (System.Type design, batch-6 ledgered)
@@ -305,7 +507,17 @@ export function mapType(typeText: string): string | null {
     case "EntityEventsConfig | undefined": return "object?";
 
     case "Record<string, string>": return "global::System.Collections.Generic.Dictionary<string, string>";
-    case "Record<string, unknown>": return "global::System.Collections.Generic.Dictionary<string, object?>";
+    // round-15 W-F increment-3 — the conversion-identity unification: the
+    // tree collapse wins over the naked dictionary in EVERY position,
+    // signatures included. The bodies' doctrine was already ratified
+    // (convert-stmt Record-fold: the indexer/GetOrNull machinery is
+    // load-bearing) and insertion order is observable reference behavior —
+    // it feeds the generated SQL column order, the byte-exact oracle would
+    // measure any divergence. Two mappers disagreeing about what one
+    // reference type IS was the CS0029 census family: a tree-typed local
+    // initialized from a naked-dictionary literal, the inverted return.
+    case "Record<string, unknown>": return "global::PrimeBrick.Core.ExtJsonObject";
+    case "Record<string, any>": return "global::PrimeBrick.Core.ExtJsonObject";
     case "Buffer | null": return "byte[]?";
     case "Uint8Array | null": return "byte[]?";
     case "ReadonlySet<string>": case "Set<string>": return "OrderedSet<string>";
@@ -355,6 +567,44 @@ export function mapType(typeText: string): string | null {
         const el = mapType(t.slice(4, -1).trim()) ?? "object?";
         return `OrderedSet<${el}>`;
       }
+      // transparent type-alias mirrors — module-local structural knowledge,
+      // same registry doctrine as the union aliases: the alias is a pure
+      // type-level composition whose expansion fully maps (Partial<Record>
+      // et al.) — zero runtime presence, positions resolve to the expansion
+      // mirror. MUST precede the uppercase-verbatim passthrough exactly like
+      // the union check: the alias emits no type, verbatim is always a lie
+      // (the SequencePartitions census family).
+      if (aliasedTypeMirrors.has(t)) return aliasedTypeMirrors.get(t)!;
+      // Partial<Record<K, V>> — presence-optional keys over a record. The
+      // runtime semantics IS the record: key lookup may miss, and a
+      // Dictionary carries exactly that — Partial is compile-time theater
+      // over the keyspace, never a runtime shape. Bounded exactly to the
+      // Record composition: Partial of anything else stays loud (frame
+      // member optionality is semantics, never theater).
+      if (t.startsWith("Partial<Record<") && t.endsWith(">>")) {
+        const partialInner = mapType(t.slice("Partial<".length, -1));
+        if (partialInner !== null) return partialInner;
+      }
+      // Partial<X-carrier> — optional-member version of a converted carrier.
+      // The wire-carrier mirror ALREADY models every optional member as a
+      // nullable field: a sparsely-populated carrier IS the exact runtime
+      // shape of the reference partial. Bounded to uppercase-led carrier
+      // names — Partial of anything else stays loud.
+      if (t.startsWith("Partial<") && t.endsWith(">")) {
+        const pcInner = t.slice("Partial<".length, -1).trim();
+        if (/^[A-Z]\w*$/.test(pcInner) && !["Record", "Map", "Set", "Array", "Promise"].includes(pcInner)) return pcInner;
+      }
+      // Required<aliased-composition> — the utility strips member
+      // optionality, pure compile-time theater over the runtime shape: a
+      // fully-populated record IS the same dictionary, a fully-populated
+      // carrier IS the same carrier. Bounded exactly to transparent-alias
+      // inners (the Required<Partial<Record>> chain — the tokenCtx
+      // partitions member); anything else stays loud.
+      if (t.startsWith("Required<") && t.endsWith(">")) {
+        const reqInner = t.slice("Required<".length, -1).trim();
+        const reqAliased = aliasedTypeMirrors.get(reqInner);
+        if (reqAliased !== undefined) return reqAliased;
+      }
       // Record<K, V> recursion — the batch-12 indexed-access family
       // (EntityPersistenceMeta["columns"] → Record<string, {meta shape}>):
       // verbatim re-emission is a type that does not exist in the mirror
@@ -373,7 +623,18 @@ export function mapType(typeText: string): string | null {
         if (rcommaAt > 0) {
           const rawVal = recArgs.slice(rcommaAt + 1).trim();
           if (rawVal === "unknown" || rawVal === "any") return "global::PrimeBrick.Core.ExtJsonObject";
-          const rk = mapType(recArgs.slice(0, rcommaAt).trim()) ?? "object?";
+          // Record keys are strings at runtime by ECMAScript construction —
+          // every key type TS admits (string subtypes, union literals,
+          // branded strings, numbers) coerces to the string keyspace; the
+          // only exception is an exactly-symbol key (never a Record shape
+          // in the measured reference). Collapsing the key mirror to string
+          // is therefore EXACT, never a bet — same doctrine as the keyof
+          // erasure below (the round-15 W-B SequenceSezToken census family:
+          // the cross-module union alias is invisible to the importing
+          // module, and verbatim passthrough emits a type that does not
+          // exist in the mirror world).
+          const rawKey = recArgs.slice(0, rcommaAt).trim();
+          const rk = rawKey === "symbol" ? (mapType(rawKey) ?? "object?") : "string";
           const rv = mapType(rawVal) ?? "object?";
           return `global::System.Collections.Generic.Dictionary<${rk}, ${rv}>`;
         }
@@ -403,11 +664,45 @@ export function mapType(typeText: string): string | null {
       // paths (structural print) produce the evaluated shape instead.
       const carrierGapp = t.match(/^([A-Z]\w*)<(.+)>$/);
       if (carrierGapp && !t.startsWith("Array<") && !t.startsWith("Record<") && !t.startsWith("Promise<") && !t.startsWith("ReadonlyArray<") && !t.startsWith("Map<") && !t.startsWith("Set<")
-        && !["NonNullable", "Partial", "Required", "Pick", "Omit", "Readonly"].includes(carrierGapp[1]!)) {
+        && !["NonNullable", "Partial", "Required", "Pick", "Omit", "Readonly", "ReturnType", "Parameters", "ConstructorParameters", "InstanceType", "Awaited", "ThisType", "OmitThisParameter", "ThisParameterType", "Exclude", "Extract"].includes(carrierGapp[1]!)) {
         const head = carrierGapp[1];
-        const args = (carrierGapp[2] ?? "").split(",").map((a) => {
+        // round-15 W-F — depth-aware argument split (nested applications carry
+        // commas) + string-constraint fill: an evaporated argument in a
+        // string-constrained position fills string exactly (keys are always
+        // strings at runtime — the ratified collapse), never object? whose
+        // lost string-ness cascades argument mismatches at every consumer —
+        // and whose invariance mismatch against the filled positions breaks
+        // the perimeter (the QueryDsl.cs factory-signature family measured).
+        const cStringParams = genericCarrierStringParamPositions(head ?? "");
+        const cRawArgs = carrierGapp[2] ?? "";
+        const cArgTexts: string[] = [];
+        let cdepth = 0; let ccur = "";
+        for (const ch of cRawArgs) {
+          if (ch === "<") cdepth++;
+          else if (ch === ">") cdepth--;
+          if (ch === "," && cdepth === 0) { cArgTexts.push(ccur); ccur = ""; } else ccur += ch;
+        }
+        cArgTexts.push(ccur);
+        const args = cArgTexts.map((a, ai) => {
           const inner = a.trim();
-          if (inner === "any" || inner === "unknown") return "object?";
+          // any/unknown in type-argument position erases to object? — the
+          // uniform non-null experiment (round-15 W-B) is REVERTED: the
+          // nullability annotation is compile-time-only, but Roslyn treats
+          // object vs object? mismatches across positions as CS8619 errors
+          // in this assembly's configuration, and a uniform object erasure
+          // clashed against the object? positions the rest of the pipeline
+          // produces (the QueryDsl perimeter regression measured). The
+          // constraint-satisfying cases resolve through the union-collapse
+          // machinery instead — the exact path, never the erasure hack.
+          if (inner === "any" || inner === "unknown") {
+            if (cStringParams?.[ai] === true) return "string";
+            // W2 — the notnull-constrained position: object? violates the
+            // constraint (CS8714 — the WriteOptions<any> census family) where
+            // TS admits any exactly because it is oblivious. dynamic is the
+            // obliviousness mirror — constraint-satisfying by construction.
+            if (genericCarrierNotnullParamPositions(head ?? "")?.[ai] === true) return "dynamic";
+            return "object?";
+          }
           if (inner === "TEntity" || inner === "TResult" || /^T[A-Z]\w*$/.test(inner)) return inner;
           return mapType(inner) ?? "object?";
         });
@@ -439,6 +734,13 @@ export function mapType(typeText: string): string | null {
         if (elem.startsWith("(") && elem.endsWith(")") && elem.includes(" | ")) {
           return "global::System.Collections.Generic.List<object?>";
         }
+        // round-15 W-F increment-5 — the bare array form composes the ratified
+        // mappings: the element mirror is the element's own mapping, any/unknown
+        // elements follow the unknown doctrine (object?). Array.isArray narrowing
+        // answers `any[]` at the checker — unmapped here, the narrowing cast
+        // mirror had no target (ColumnPgIo Select(value, ...) measured hole).
+        const elemMirror = mapType(elem) ?? (elem === "any" || elem === "unknown" ? "object?" : null);
+        if (elemMirror !== null) return `global::System.Collections.Generic.List<${elemMirror}>`;
       }
       if (t.startsWith("Array<") && t.endsWith(">")) {
         const inner = mapType(t.slice(6, -1).trim());

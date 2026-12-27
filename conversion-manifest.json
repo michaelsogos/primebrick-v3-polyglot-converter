@@ -15,6 +15,37 @@
       "orderedSetOwner": true
     },
     {
+      "source": "src/sequence.ts",
+      "referenceRepo": "core",
+      "targetNamespace": "PrimeBrick.Core",
+      "targetFile": "src/PrimeBrick.Core/Generated/Sequence.cs",
+      "targetRepo": "core-cs",
+      "symbols": {
+        "parseSequencePattern": "SequenceMeta.ParseSequencePattern",
+        "validateSequencePartitions": "SequenceMeta.ValidateSequencePartitions",
+        "sequencePartitionKey": "SequenceMeta.SequencePartitionKey",
+        "derivePeriodKey": "SequenceMeta.DerivePeriodKey",
+        "parseReviveInterval": "SequenceMeta.ParseReviveInterval",
+        "parseReviveSpec": "SequenceMeta.ParseReviveSpec",
+        "parseGraceSpec": "SequenceMeta.ParseGraceSpec",
+        "reviveAdvanceSpec": "SequenceMeta.ReviveAdvanceSpec",
+        "reviveAddInterval": "SequenceMeta.ReviveAddInterval",
+        "reviveExpireAt": "SequenceMeta.ReviveExpireAt",
+        "derivePeriodLabel": "SequenceMeta.DerivePeriodLabel",
+        "renderSequenceValue": "SequenceMeta.RenderSequenceValue",
+        "renderSequenceRange": "SequenceMeta.RenderSequenceRange",
+        "sequencePreview": "SequenceMeta.SequencePreview",
+        "sequenceTokenCatalog": "SequenceMeta.SequenceTokenCatalog",
+        "usedSequenceTokens": "SequenceMeta.UsedSequenceTokens",
+        "removeSequenceToken": "SequenceMeta.RemoveSequenceToken"
+      },
+      "frameExclusions": [
+        "SequenceDecl"
+      ],
+      "memberSemantics": "internal",
+      "assemblySupportOwner": true
+    },
+    {
       "source": "src/nats/message-envelope.ts",
       "referenceRepo": "sdk",
       "targetNamespace": "PrimeBrick.Sdk",
@@ -59,24 +90,6 @@
       "orderedSetOwner": true
     },
     {
-      "source": "src/repository/repository.ts",
-      "referenceRepo": "dal",
-      "targetNamespace": "PrimeBrick.Dal.Pg",
-      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/Repository.cs",
-      "targetRepo": "dal-cs",
-      "symbols": {
-        "eventSafeRecord": "RepositoryOps.EventSafeRecord",
-        "isAuditableEntity": "RepositoryOps.IsAuditableEntity",
-        "buildReturningClause": "RepositoryOps.BuildReturningClause",
-        "pickReturningRow": "RepositoryOps.PickReturningRow",
-        "finalizeReturningRow": "RepositoryOps.FinalizeReturningRow"
-      },
-      "exclusions": {
-        "Queryable": "driver-boundary seam \u00e2\u20ac\u201d hand-written native shell per the ratified MG2 design (recording fake in testee, Npgsql thin shell live); the generated references resolve to the shell type verbatim",
-        "noopLogger": "LoggerPort engine-port binding \u00e2\u20ac\u201d the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
-      }
-    },
-    {
       "source": "src/types/types.ts",
       "referenceRepo": "dal",
       "targetNamespace": "PrimeBrick.Dal.Pg",
@@ -102,6 +115,45 @@
       }
     },
     {
+      "source": "src/errors/error-codes.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DalErrorCodes.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "DalErrorCodes": "DalErrorCodes"
+      },
+      "memberSemantics": "internal"
+    },
+    {
+      "source": "src/errors/errors.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DalErrors.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "DalError": "DalError",
+        "NotFoundError": "NotFoundError",
+        "MultipleRowsError": "MultipleRowsError",
+        "SequenceNotFoundError": "SequenceNotFoundError",
+        "UnknownColumnError": "UnknownColumnError",
+        "FleSecuredQueryError": "FleSecuredQueryError",
+        "ValidationError": "ValidationError",
+        "PageSizeExceededError": "PageSizeExceededError",
+        "ReasonOrphaningError": "ReasonOrphaningError",
+        "MissingVersionError": "MissingVersionError",
+        "RecordVanishedError": "RecordVanishedError",
+        "OptimisticLockError": "OptimisticLockError",
+        "DuplicateRecordError": "DuplicateRecordError",
+        "DeletedRecordConflictError": "DeletedRecordConflictError",
+        "PageOutOfRangeError": "PageOutOfRangeError",
+        "BulkTimeoutError": "BulkTimeoutError",
+        "MatchSelectorError": "MatchSelectorError",
+        "IdentityConflictError": "IdentityConflictError"
+      },
+      "memberSemantics": "internal"
+    },
+    {
       "source": "src/query/dsl.ts",
       "referenceRepo": "dal",
       "targetNamespace": "PrimeBrick.Dal.Pg",
@@ -117,7 +169,9 @@
       "targetNamespace": "PrimeBrick.Dal.Pg",
       "targetFile": "src/PrimeBrick.Dal.Pg/Generated/EntityDecorators.cs",
       "memberSemantics": "internal",
-    "frameExclusions": ["EntitySchemaMeta"],
+      "frameExclusions": [
+        "EntitySchemaMeta"
+      ],
       "targetRepo": "dal-cs",
       "symbols": {
         "syncImplicitEntityColumns": "EntityDecorators.SyncImplicitEntityColumns",
@@ -188,8 +242,85 @@
         "columnTypeWarnings": "EntityTsToPg.ColumnTypeWarnings"
       },
       "exclusions": {
-        "JsType": "value-space union (codec-name strings | class constructors) — the runtime values flow through untouched as object? in every member position exactly like the reference; typeof-discrimination converts to the System.Type test verbatim. The exhaustiveness precision loss is compile-time-only even in the reference, coverage-noted here.",
-        "JsTypeCtor": "constructor-signature intersection of the JsType union — class constructors as values are System.Type in the mirror (the EntityClass design); positions collapse to object? with the same coverage note"
+        "JsType": "value-space union (codec-name strings | class constructors) \u2014 the runtime values flow through untouched as object? in every member position exactly like the reference; typeof-discrimination converts to the System.Type test verbatim. The exhaustiveness precision loss is compile-time-only even in the reference, coverage-noted here.",
+        "JsTypeCtor": "constructor-signature intersection of the JsType union \u2014 class constructors as values are System.Type in the mirror (the EntityClass design); positions collapse to object? with the same coverage note"
+      }
+    },
+    {
+      "source": "src/types/uuid.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DalUuid.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "isUUID": "Uuid.IsUUID",
+        "toUUID": "Uuid.ToUUID",
+        "isUuidV7": "Uuid.IsUuidV7",
+        "toUuidV7": "Uuid.ToUuidV7",
+        "newUuidV7": "Uuid.NewUuidV7",
+        "trustedUUID": "Uuid.TrustedUUID"
+      }
+    },
+    {
+      "source": "src/meta/column-pg-io.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/ColumnPgIo.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "columnHintsFromMetaColumn": "ColumnPgIo.ColumnHintsFromMetaColumn",
+        "effectivePgStorageType": "ColumnPgIo.EffectivePgStorageType",
+        "isLogicalJsDateColumn": "ColumnPgIo.IsLogicalJsDateColumn",
+        "acceptsDalNow": "ColumnPgIo.AcceptsDalNow",
+        "jsValueToPgParam": "ColumnPgIo.JsValueToPgParam",
+        "pgValueToJsValue": "ColumnPgIo.PgValueToJsValue",
+        "entityDateToApiIso": "ColumnPgIo.EntityDateToApiIso",
+        "hydrateEntityDateFieldsFromJson": "ColumnPgIo.HydrateEntityDateFieldsFromJson",
+        "hydrateEntityRow": "ColumnPgIo.HydrateEntityRow",
+        "hydrateEntityRows": "ColumnPgIo.HydrateEntityRows",
+        "DAL_NOW": "ColumnPgIo.DalNow",
+        "DAL_NOW_SQL": "ColumnPgIo.DalNowSql"
+      }
+    },
+    {
+      "source": "src/query/query-builder.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/QueryBuilder.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "quoteIdent": "QueryBuilder.QuoteIdent",
+        "buildSelectQuery": "QueryBuilder.BuildSelectQuery",
+        "buildVectorSearchQuery": "QueryBuilder.BuildVectorSearchQuery"
+      }
+    },
+    {
+      "source": "src/query/streaming.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/QueryStreaming.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {},
+      "exclusions": {
+        "createStream": "engine-seam class-B: the module is a pg-query-stream driver adapter end-to-end \u2014 pool/client lifecycle, async-iterable cursor, zero portable logic. The mirror world streams through NpgsqlDataReader machinery that shares no shape with the pg driver API \u2014 the streaming shell lands with the Npgsql driver implementation work, outside conversion scope (round-14 wave-3 conversion decision, user-flagged in the session report)"
+      }
+    },
+    {
+      "source": "src/repository/repository.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/Repository.cs",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "eventSafeRecord": "RepositoryOps.EventSafeRecord",
+        "isAuditableEntity": "RepositoryOps.IsAuditableEntity",
+        "buildReturningClause": "RepositoryOps.BuildReturningClause",
+        "pickReturningRow": "RepositoryOps.PickReturningRow",
+        "finalizeReturningRow": "RepositoryOps.FinalizeReturningRow"
+      },
+      "exclusions": {
+        "Queryable": "driver-boundary seam \u00e2\u20ac\u201d hand-written native shell per the ratified MG2 design (recording fake in testee, Npgsql thin shell live); the generated references resolve to the shell type verbatim",
+        "noopLogger": "LoggerPort engine-port binding \u00e2\u20ac\u201d the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
       }
     },
     {
@@ -226,16 +357,16 @@
         "use time::OffsetDateTime;"
       ],
       "exclusions": {
-        "validateStrict": "semantics woven inside the extJsonParse T3 fragment — the rust direct-parse architecture restructures the reference validator as a nested fn of the parse item itself (byte-exact error positions preserved); no standalone item exists because nothing else consumes it",
-        "bigintWalk": "dropped by architecture, honestly accounted: the walk exists only to re-type the JavaScript-engine materialization — the rust direct parse types each token at scan time, so the positional flags/walk alignment mechanism has no counterpart; the typing RULES are ported verbatim inside the fragment",
-        "Scope": "scanner-state shape internal to the validateStrict port — nested inside the parse item, never a module-level type",
-        "BSLASH": "byte literal inlined at the two scan sites inside the fragment — a two-use one-character constant adds indirection without information",
-        "QUOTE": "byte literal inlined at the scan sites inside the fragment — same motivation as BSLASH",
-        "INT_TOKEN": "the reference regex is rewritten as the hand-written is_plain_integer matcher inside the fragment — no regex crate is admitted in the rust lane dependency register",
-        "NUM_LITERAL": "the reference regex is rewritten as the hand-written num_literal_valid matcher inside the fragment — same no-regex admission constraint",
-        "jsonBigInstance": "host-engine serialization binding — no json-bigint engine exists in rust; the fragment serializer writes digits directly",
-        "rawJSON": "host-engine feature detection — no JSON.rawJSON exists outside JavaScript engines",
-        "hasRawJSON": "host-engine feature detection — same as rawJSON"
+        "validateStrict": "semantics woven inside the extJsonParse T3 fragment \u2014 the rust direct-parse architecture restructures the reference validator as a nested fn of the parse item itself (byte-exact error positions preserved); no standalone item exists because nothing else consumes it",
+        "bigintWalk": "dropped by architecture, honestly accounted: the walk exists only to re-type the JavaScript-engine materialization \u2014 the rust direct parse types each token at scan time, so the positional flags/walk alignment mechanism has no counterpart; the typing RULES are ported verbatim inside the fragment",
+        "Scope": "scanner-state shape internal to the validateStrict port \u2014 nested inside the parse item, never a module-level type",
+        "BSLASH": "byte literal inlined at the two scan sites inside the fragment \u2014 a two-use one-character constant adds indirection without information",
+        "QUOTE": "byte literal inlined at the scan sites inside the fragment \u2014 same motivation as BSLASH",
+        "INT_TOKEN": "the reference regex is rewritten as the hand-written is_plain_integer matcher inside the fragment \u2014 no regex crate is admitted in the rust lane dependency register",
+        "NUM_LITERAL": "the reference regex is rewritten as the hand-written num_literal_valid matcher inside the fragment \u2014 same no-regex admission constraint",
+        "jsonBigInstance": "host-engine serialization binding \u2014 no json-bigint engine exists in rust; the fragment serializer writes digits directly",
+        "rawJSON": "host-engine feature detection \u2014 no JSON.rawJSON exists outside JavaScript engines",
+        "hasRawJSON": "host-engine feature detection \u2014 same as rawJSON"
       }
     },
     {

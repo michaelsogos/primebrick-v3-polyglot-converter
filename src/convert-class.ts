@@ -24,12 +24,13 @@
  * class emission still happens, exactly like function-level seams.
  */
 import type { ClassDeclaration, MethodDeclaration, ParameterDeclaration, TypeNode } from "ts-morph";
+import { SyntaxKind } from "ts-morph";
 import type { CsStmt } from "./csharp-emit.js";
-import { emitStatements } from "./csharp-emit.js";
+import { emitStatements, emitExpr } from "./csharp-emit.js";
 import { convertStatements, typeNodeToCs } from "./convert-stmt.js";
-import { ConversionUnsupported } from "./convert-expr.js";
+import { ConversionUnsupported, convertExpr } from "./convert-expr.js";
 import { csIdent, pascal, resolveTypeViaChecker } from "./transpile.js";
-import { buildCtx, type ConversionExtras } from "./convert-module.js";
+import { buildCtx, inferUnannotatedReturnCs, type ConversionExtras } from "./convert-module.js";
 
 export interface ClassConversionResult {
   /** The namespace-level class text — verbatim pipeline-owned. */
@@ -42,6 +43,22 @@ export interface ClassConversionResult {
 /** annotation → C# type with checker fallback — same rule as internalSignature. */
 function annotationToCs(typeNode: TypeNode | undefined): string {
   const text = typeNode?.getText() ?? "unknown";
+  // union assignability collapse — A|B where either member is assignable to
+  // the other IS the wider member exactly: the union admits precisely the
+  // values the wider type admits (the round-15 W-B WriteOptions<TEntity> |
+  // AuditableWriteOptions<TEntity> census — the intersection subtype IS-A
+  // base, the union is compile-time refinement over the same domain).
+  // Checker-proven through isAssignableTo, never textual; null/undefined
+  // unions never collapse (neither direction assigns), literal unions never
+  // collapse — the rule fires exactly on the subtype family.
+  if (typeNode && typeNode.getKind() === SyntaxKind.UnionType) {
+    const unionParts = (typeNode as import("ts-morph").UnionTypeNode).getTypeNodes();
+    if (unionParts.length === 2) {
+      const [pa, pb] = unionParts;
+      if (pa!.getType().isAssignableTo(pb!.getType())) return annotationToCs(pb);
+      if (pb!.getType().isAssignableTo(pa!.getType())) return annotationToCs(pa);
+    }
+  }
   // typeof-token type query — `typeof REPO_INTERNAL` is the identity-token
   // type; the converted token is object-typed, so the parameter is object.
   if (/^typeof [A-Z][A-Z0-9_]*$/.test(text)) return "object";
@@ -198,8 +215,22 @@ export function convertInstanceClass(
     }
     const optional = prop.hasQuestionToken();
     const csType = optional && !typeText.endsWith("?") && !["double", "int", "bool", "long"].some((v) => typeText.startsWith(v)) ? `${typeText}?` : typeText;
+    // round-15 W-F increment-14 C8 — the authored property initializer is
+    // reference code, never boilerplate: `values: unknown[] = []` carries
+    // construction semantics (the ParamWriter census family — the drop
+    // produced a never-assigned field, CS0649/CS8618). Conversion failure
+    // records the honest unresolved member, never a silent drop.
+    let initText = "";
+    const propInit = prop.getInitializer();
+    if (propInit !== undefined) {
+      try {
+        initText = ` = ${emitExpr(convertExpr(propInit, buildCtx(internalNames, moduleConsts, new Set(), interfaceNames, extras)))}`;
+      } catch (e) {
+        unresolvedMembers.push({ name: `field '${name}' initializer`, reason: (e as Error).message });
+      }
+    }
     out.push(`    /// <summary>Instance field converted from the reference property.</summary>\n`);
-    out.push(`    internal ${csType} ${name};\n`);
+    out.push(`    internal ${csType} ${name}${initText};\n`);
   }
   // static readonly properties (SEQ_SPEC_COLS et al.) — bounded emission:
   // the initializer conversion is a member-level concern, counted honest.
@@ -293,7 +324,7 @@ function convertMethod(
   // verbatim (Promise<X> → Task<X>); async is the modifier layer.
   let ret: string;
   try {
-    ret = method.getReturnTypeNode() === undefined ? "void" : annotationToCs(method.getReturnTypeNode());
+    ret = method.getReturnTypeNode() === undefined ? inferUnannotatedReturnCs(method) : annotationToCs(method.getReturnTypeNode());
   } catch (e) {
     throw new ConversionUnsupported(`return type of ${name}`, (e as Error).message);
   }
@@ -344,6 +375,15 @@ function convertMethod(
       }
     }
     if (bounded) {
+      // the stripped overload's own signature must apply the same substitution
+      // the forward performs: the return type (and any parameter position)
+      // mentioning a defaulted parameter carries the default's name instead —
+      // TResult is not in scope on the stripped overload (round-15 W-B census:
+      // CS0246 TResult ×8 + the CS8714 object?/notnull family at the forward).
+      let strippedRet = ret;
+      for (const [dk, dv] of forwardMap) {
+        strippedRet = strippedRet.replace(new RegExp(`\\b${dk}\\b`, "g"), dv);
+      }
       const strippedNames = generics.typeParamNames.filter((n) => !generics.defaultedNames.includes(n));
       const strippedSuffix = strippedNames.length > 0 ? `<${strippedNames.join(", ")}>` : "";
       const appliedArgs = generics.typeParamNames.map((n) => forwardMap.get(n) ?? n).join(", ");
@@ -353,7 +393,7 @@ function convertMethod(
       const returnKeyword = isVoidRet ? "" : "return ";
       const defaultsDetail = [...forwardMap.entries()].map(([k, v]) => `${k} = ${v}`).join(", ");
       out.push(`    /// <summary>Forwarding overload — the exact mirror of the reference default type arguments (${defaultsDetail}).</summary>\n`);
-      out.push(`    ${scope} ${asyncModifier}${ret} ${pascal(name)}${strippedSuffix}(${parms.join(", ")})${whereText}\n    {\n`);
+      out.push(`    ${scope} ${asyncModifier}${strippedRet} ${pascal(name)}${strippedSuffix}(${parms.join(", ")})${whereText}\n    {\n`);
       out.push(`        ${returnKeyword}${awaitPrefix}${pascal(name)}<${appliedArgs}>(${paramNames});\n`);
       out.push(`    }\n\n`);
     } else {

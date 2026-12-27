@@ -36,11 +36,15 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { dockerPath } from "./ws-docker.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WS = path.resolve(root, "..");
 const DAL_CS = path.join(WS, "primebrick-v3-dal-cs");
 const FABRIC = path.join(WS, "primebrick-v3-fabric-spec");
+const CORE_CS_REPO = path.join(WS, "primebrick-v3-core-cs");
+const SDK_CS_REPO = path.join(WS, "primebrick-v3-sdk-cs");
+const DECIMAL_CS = path.join(WS, "primebrick-decimal-cs");
 const CSPROJ = path.join(DAL_CS, "src", "PrimeBrick.Dal.Pg", "PrimeBrick.Dal.Pg.csproj");
 const TESTEE_CS = path.join(FABRIC, "harness", "testees", "cs", "entity-meta-derivation.cs");
 const VECTORS = path.join(FABRIC, "golden", "entity-meta-derivation", "vectors.json");
@@ -59,7 +63,7 @@ function runChain(): { output: string; green: boolean } {
       "run", "--rm",
       "-v", "D:/git/primebrick:/ws",
       "-v", "primebrick-nuget-cache:/nuget-cache",
-      "-w", "/ws/primebrick-v3-dal-cs",
+      "-w", dockerPath(DAL_CS),
       "primebrick-v3-dal-cs:dev",
       "bash", "scripts/chain.sh",
     ],
@@ -159,12 +163,12 @@ describe("entity declaration in C# — the batch-12 end-user result", () => {
       "docker",
       [
         "run", "--rm", "-i", "--network", "host",
-        "-v", "D:/git/primebrick/primebrick-v3-fabric-spec:/ws/primebrick-v3-fabric-spec:ro",
-        "-v", "D:/git/primebrick/primebrick-v3-core-cs:/ws/primebrick-v3-core-cs:ro",
-        "-v", "D:/git/primebrick/primebrick-v3-sdk-cs:/ws/primebrick-v3-sdk-cs:ro",
-        "-v", "D:/git/primebrick/primebrick-v3-dal-cs:/ws/primebrick-v3-dal-cs:ro",
-        "-v", "D:/git/primebrick/primebrick-decimal-cs:/ws/primebrick-decimal-cs:ro",
-        "-v", "D:/git/primebrick/primebrick-v3-fabric-spec/harness/out:/ws/primebrick-v3-fabric-spec/harness/out:rw",
+        "-v", `${FABRIC}:/ws/primebrick-v3-fabric-spec:ro`,
+        "-v", `${CORE_CS_REPO}:/ws/primebrick-v3-core-cs:ro`,
+        "-v", `${SDK_CS_REPO}:/ws/primebrick-v3-sdk-cs:ro`,
+        "-v", `${DAL_CS}:/ws/primebrick-v3-dal-cs:ro`,
+        "-v", `${DECIMAL_CS}:/ws/primebrick-decimal-cs:ro`,
+        "-v", `${path.join(FABRIC, "harness", "out")}:/ws/primebrick-v3-fabric-spec/harness/out:rw`,
         "-v", "primebrick-nuget-cache:/nuget-cache",
         "primebrick-v3-core-cs:dev",
         "bash", "-c", buildThenExec,

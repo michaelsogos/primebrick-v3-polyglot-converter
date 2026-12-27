@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# testbox-entrypoint — container-native copies of the hot input trees, fresh
+# at every container start.
+#
+# Why (measured 2026-12-24): the suite re-loads the reference type graphs
+# once per test file — gigabytes of repeated small-file reads. The virtiofs
+# bind mount re-fetches every read from the Windows host at ~460KB/s effective
+# (cache=none): one conversion test measured 178s in-container vs seconds of
+# real work, the full suite projected in hours. The hot inputs are READ-ONLY
+# by doctrine (the TS references are never written by conversion), so copying
+# them onto container-native tmpfs at start is correct BY CONSTRUCTION:
+# no cache invalidation logic exists, because no cache persists — every start
+# re-copies from the host tree of the moment. Targets (the cs repos, the
+# converter sources, fabric-spec) stay bind-mounted: probe writes land on the
+# host tree coherently.
+#
+# Required runtime shape (enforced, fail loud):
+#   -v <host primebrick root>:/ws          the workspace bind (as always)
+#   -v <host primebrick root>:/hostws:ro   the copy source — the same tree at
+#                                          a second position, because the tmpfs
+#                                          shadows hide the originals under /ws
+#   --mount type=tmpfs,destination=...     at each hot position (below)
+# Escape hatch: TESTBOX_SKIP_COPY=1 skips the copy (trivial probes only,
+# never conversion measurement).
+set -euo pipefail
+
+LANE=/ws/_lanes/cs
+SRC=/hostws/_lanes/cs
+
+if [ "${TESTBOX_SKIP_COPY:-0}" != "1" ]; then
+  for pos in primebrick-v3-core primebrick-dal-v3 primebrick-v3-sdk primebrick-decimal node_modules; do
+    [ -d "/hostws/_lanes/cs/$pos" ] || { echo "testbox-entrypoint: copy source $pos missing — the /hostws bind is required" >&2; exit 1; }
+  done
+
+  copy_tree() {
+    # $1 = tree path relative to the lane root; .git never participates in conversion
+    tar -C "$SRC/$1" --exclude=./.git -cf - . 2>/dev/null | tar -C "$LANE/$1" -xf -
+  }
+
+  t0=$SECONDS
+  copy_tree primebrick-v3-core &
+  copy_tree primebrick-dal-v3 &
+  copy_tree primebrick-v3-sdk &
+  copy_tree primebrick-decimal &
+  copy_tree primebrick-v3-polyglot-converter/node_modules &
+
+  # the pnpm store dominates (274MB) — parallelize inside it: symlink farms at
+  # the root in one job, each .pnpm package shard across 8 workers
+  (
+    mkdir -p "$LANE/node_modules/.pnpm"
+    (cd "$SRC/node_modules" && ls -A | grep -v '^\.pnpm$') | while read -r e; do
+      cp -a "$SRC/node_modules/$e" "$LANE/node_modules/" 2>/dev/null || true
+    done
+    ls -A "$SRC/node_modules/.pnpm" | xargs -P 8 -I{} cp -a "$SRC/node_modules/.pnpm/{}" "$LANE/node_modules/.pnpm/"
+  ) &
+
+  wait
+
+  # dist completeness guard — measured anomaly 2026-12-24: an in-container
+  # tsc build through virtiofs lost ops.js silently (the .js.map existed, the
+  # .js never landed — write-loss, cause unresolved). Every src .ts (minus
+  # tests/declarations) must have its dist .js or every conversion measurement
+  # downstream is corrupted input — fail loud, never measure on quicksand.
+  for repo in primebrick-decimal primebrick-v3-core primebrick-dal-v3 primebrick-v3-sdk; do
+    # mirrors the repos' tsconfig exclusion exactly — spec files inside
+    # __tests__ never emit by design, counting them is a false mismatch
+    srcn=$(find "$LANE/$repo/src" -name '*.ts' ! -name '*.d.ts' ! -name '*.test.ts' ! -path '*/__tests__/*' 2>/dev/null | wc -l)
+    distn=$(find "$LANE/$repo/dist" -name '*.js' ! -name '*.js.map' 2>/dev/null | wc -l)
+    if [ "$srcn" != "$distn" ]; then
+      echo "testbox-entrypoint: DIST INCOMPLETE in $repo — src=$srcn dist=$distn — rebuild the references (chain order) before trusting any measurement" >&2
+      exit 1
+    fi
+  done
+  echo "testbox-entrypoint: hot input trees copied to container-native tmpfs in $((SECONDS - t0))s, dist completeness verified"
+fi
+# readiness gate: docker run -d returns immediately and exec steps would race
+# the copy — consumers MUST poll for this marker before measuring anything.
+touch /tmp/.testbox-ready
+
+exec "$@"
