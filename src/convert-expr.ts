@@ -1477,6 +1477,38 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       }
     }
 
+    // round-15 W-F increment-16 M3 — author-cast transparency at the member
+    // read. `(meta as { calculated?: … }).calculated` asserts a shape whose
+    // members the operand's own static type ALREADY declares — the cast is
+    // type theater even in the reference (EntityPersistenceMeta declares
+    // calculated). The tree-probe idiom would cast the typed receiver away
+    // and key-probe it; the honest mirror is the direct member read on the
+    // operand, flowing to the typed-carrier machinery. Bounded to object-
+    // shape as-receivers whose every asserted member is declared on the
+    // operand type — partial overlaps and genuine dynamic trees keep the
+    // probe idiom below.
+    {
+      let unwrapped: import("ts-morph").Node = objNode;
+      while (unwrapped.getKind() === SyntaxKind.ParenthesizedExpression) {
+        unwrapped = (unwrapped as import("ts-morph").ParenthesizedExpression).getExpression();
+      }
+      if (unwrapped.getKind() === SyntaxKind.AsExpression) {
+        const aeRecv = unwrapped as import("ts-morph").AsExpression;
+        const aeTypeNode = aeRecv.getTypeNode();
+        if (aeTypeNode && aeTypeNode.getText().trimStart().startsWith("{")) {
+          const shapeProps = aeRecv.getType().getProperties();
+          const operandType = aeRecv.getExpression().getType();
+          if (shapeProps.length > 0 && shapeProps.every((sp) => operandType.getProperty(sp.getName()) !== undefined)) {
+            const operandCs = convertExpr(aeRecv.getExpression(), ctx);
+            if (pa.hasQuestionDotToken()) {
+              return { kind: "condmember", obj: operandCs, name: propName } as CsExpr;
+            }
+            return member(operandCs, propName);
+          }
+        }
+      }
+    }
+
     // anonymous-frame property reads — tree nodes asserted to an object
     // shape (`as { p, h }`): the frame IS a tree object at runtime; keyed
     // reads are missing-key-tolerant exactly like the record-access idiom.
@@ -3430,7 +3462,16 @@ function frameFields(shape: string) {
 /** literal-type → frame-name unification, or null. Structural exactness:
  *  no extra literal fields, every frame-required field present non-optional
  *  in the literal, field types print-identical after normalization. */
-function unifyLiteralFrame(literalType: import("ts-morph").Type, ol: import("ts-morph").Node): string | null {
+function unifyLiteralFrame(literalTypeIn: import("ts-morph").Type, ol: import("ts-morph").Node): string | null {
+  // round-15 W-F increment-16 — absence constituents never carry shape:
+  // `{ p, h } | undefined` at optional-chain positions IS the frame shape
+  // plus the chain's own null-absorption semantics (the condmember mirror
+  // carries it). Strip before the structural probe — the identical doctrine
+  // the identity probe applies ("absence constituents strip before the
+  // probe"). Measured at column-pg-io.ts:310 `calc?.pgType` where the
+  // un-narrowed union defeated the field comparison while the flow-narrowed
+  // plain positions two lines below already unified.
+  const literalType = literalTypeIn.getNonNullableType();
   const litProps = literalType.getProperties();
   if (litProps.length === 0) return null;
   const litFields = new Map<string, { optional: boolean; typeText: string }>();
@@ -3455,6 +3496,30 @@ function unifyLiteralFrame(literalType: import("ts-morph").Type, ol: import("ts-
       if (lf === undefined || lf.optional) { ok = false; break; }
     }
     if (ok) return frameName;
+  }
+  // round-15 W-F increment-16 M1 — the dynamic registry consults too:
+  // alias-unified shapes (the FieldRef family — `{ entity: EntityClass;
+  // key: string }` inline at query-builder.ts:50) never live in the static
+  // FRAME_SHAPES — they register at scan time through unifyWithAliasCarrier
+  // with the candidate's CONCRETE member types already instantiated, so the
+  // same field-by-field comparison applies verbatim, zero binding logic.
+  // Two tables never: the scan-side oracle and this probe read one registry.
+  for (const entry of registeredFrameShapes()) {
+    const ff = entry.members;
+    if (ff.length === 0) continue;
+    let ok2 = true;
+    for (const [lname, lf] of litFields) {
+      const tf = ff.find((x) => x.name === lname);
+      if (tf === undefined) { ok2 = false; break; }
+      if (normalizeTypePrint(tf.typeText) !== lf.typeText) { ok2 = false; break; }
+    }
+    if (!ok2) continue;
+    for (const tf of ff) {
+      if (tf.optional) continue;
+      const lf = litFields.get(tf.name);
+      if (lf === undefined || lf.optional) { ok2 = false; break; }
+    }
+    if (ok2) return entry.carrierName;
   }
   return null;
 }
@@ -4108,11 +4173,29 @@ function projectStructurally(
     } catch {
       return cs;
     }
-    if (!/^[A-Z]\w*$/.test(carrier)) return cs;
+    if (!/^[A-Z]\w*(?:<[\s\S]*>)?$/.test(carrier)) return cs;
     const argNode = args[i]!;
     if (argNode.getKind() === SyntaxKind.ObjectLiteralExpression) return cs;
     const argType = argNode.getType();
     const argSimple = simpleTypeName(normalizeTypeShape(argType.getText()));
+    // round-15 W-F increment-16 M2 — the any-boundary cast: TypeScript
+    // silently assigns `any` to every parameter type — the author's erasure
+    // (or untyped territory) IS the assertion that the runtime value carries
+    // the parameter shape. The explicit conversion is the honest mirror:
+    // it throws exactly where the reference would silently compute garbage
+    // downstream (the round-5 .Value doctrine), never earlier — measured at
+    // query-builder.ts:63 `(f as any).left` where the mirror-world factory
+    // constructs frame instances by construction.
+    if (argType.getText() === "any") {
+      // the erasure asserts TOTAL shape — presence included: the runtime
+      // value IS the frame, constructor-enforced exactly like the round-5
+      // case members. The null-forgiving is the mirror of that assertion
+      // (CS8600/CS8604 at the measured query-builder.ts:63 site), skipped
+      // where the operand conversion already carries its own presence proof
+      // (the union-collapse guard positions — `so.field!` measured).
+      const forgiven = cs.kind === "nullforgive" ? cs : ({ kind: "nullforgive", operand: cs } as CsExpr);
+      return { kind: "cast", typeName: carrier, expr: forgiven } as CsExpr;
+    }
     if (argSimple === carrier) return cs;
     if (!/^[A-Z]\w*$/.test(argSimple)) return cs;
     const frameFields = ptype.getProperties().map((sym) => sym.getName());
