@@ -238,9 +238,24 @@ export function convertInstanceClass(
     if (!prop.isStatic()) continue;
     const name = prop.getName();
     try {
-      const typeText = annotationToCs(prop.getTypeNode());
-      out.push(`    private static readonly ${typeText} ${pascal(name)} = default!;\n`);
-      unresolvedMembers.push({ name: `static '${name}'`, reason: "static field initializer conversion pending — default-value seam" });
+      let typeText: string;
+      if (prop.getTypeNode() !== undefined) {
+        typeText = annotationToCs(prop.getTypeNode());
+      } else {
+        const base = prop.getType().getBaseTypeOfLiteralType();
+        const baseText = base.getText();
+        typeText = baseText === "string" ? "string" : baseText === "number" ? "double" : baseText === "boolean" ? "bool" : "object?";
+      }
+      let initText = "";
+      const staticInit = prop.getInitializer();
+      if (staticInit !== undefined) {
+        try {
+          initText = ` = ${emitExpr(convertExpr(staticInit, buildCtx(internalNames, moduleConsts, new Set(), interfaceNames, extras)))}`;
+        } catch (e) {
+          unresolvedMembers.push({ name: `static '${name}' initializer`, reason: (e as Error).message });
+        }
+      }
+      out.push(`    private static readonly ${typeText} ${pascal(name)}${initText};\n`);
     } catch (e) {
       unresolvedMembers.push({ name: `static '${name}'`, reason: (e as Error).message });
     }

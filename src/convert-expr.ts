@@ -858,7 +858,35 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       const otherNode = typeofSide === leftNode ? rightNode : leftNode;
       const typeName = otherNode.getKind() === SyntaxKind.StringLiteral
         ? (otherNode as import("ts-morph").StringLiteral).getLiteralValue() : null;
-      const operand = convertExpr((typeofSide as import("ts-morph").TypeOfExpression).getExpression(), ctx);
+      // round-15 wave-G — the duck-type discrimination shape: typeof (x as T).m
+      // !== "function" probes method PRESENCE to discriminate the runtime type
+      // (the reference poolBound census: PoolClient carries release, Pool does
+      // not — repository.ts:1693). In the mirror world methods exist statically
+      // on every type, so the presence probe is meaningless verbatim — the honest
+      // semantic mirror is the type test the cast already names: the author wrote
+      // `(x as T)` precisely to designate the discriminated type. Bounded strict
+      // to the exact shape — a typeof-function over anything else keeps the
+      // constructor-value mapping (System.Type, correct for class-valued refs).
+      const typeofOperandNode = (typeofSide as import("ts-morph").TypeOfExpression).getExpression();
+      if (typeName === "function" && typeofOperandNode.getKind() === SyntaxKind.PropertyAccessExpression) {
+        // the reference shape carries the cast parenthesized — (x as T).m —
+        // the paren is precedence theater, the shape test unwraps it exactly.
+        let probeObject = (typeofOperandNode as import("ts-morph").PropertyAccessExpression).getExpression();
+        if (probeObject.getKind() === SyntaxKind.ParenthesizedExpression) {
+          probeObject = (probeObject as unknown as import("ts-morph").ParenthesizedExpression).getExpression() as typeof probeObject;
+        }
+        if (probeObject.getKind() === SyntaxKind.AsExpression) {
+          const asExpr = probeObject as unknown as import("ts-morph").AsExpression;
+          const typeNode = asExpr.getTypeNode();
+          if (typeNode !== undefined) {
+            const discriminatedType = typeNodeToCs(typeNode.getText());
+            const realObject = convertExpr(asExpr.getExpression(), ctx);
+            const typeTest: CsExpr = { kind: "is", expr: realObject, pattern: discriminatedType };
+            return isNeq ? { kind: "un", op: "!", operand: typeTest, postfix: false } : typeTest;
+          }
+        }
+      }
+      const operand = convertExpr(typeofOperandNode, ctx);
       if (typeName !== null) {
         const pattern = typeofPattern(typeName);
         if (pattern) {
@@ -2666,6 +2694,29 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         }
       }
 
+      // round-15 wave-G — the pg-driver seam exception. The reference
+      // discriminates the driver surface by duck-typing (repository.ts:98 —
+      // Queryable = Pick<Pool, "query"> | Pick<PoolClient, "query">) and the
+      // hand-written shell mirrors it with verbatim-lowercase members by
+      // ratified doctrine (Connection/Queryable.cs — the generated references
+      // resolve to the shell type verbatim). The receiver types ARE library
+      // types (pg driver) so the lib-domain gate below fires correctly in
+      // general — but for exactly the seam members the shell carries (query,
+      // connect, release) the verbatim lowercase emission IS the ratified
+      // mirror, never the fail-open lie: the surface is closed, the shell
+      // owns the behavior, the oracle owns the proof. The discriminator is
+      // the receiver type's symbol name in the closed driver set — never a
+      // wider textual match.
+      if (methodName === "query" || methodName === "connect" || methodName === "release") {
+        const recvTypeText = recvNode.getType().getText();
+        const recvSymName = recvNode.getType().getSymbol()?.getName() ?? "";
+        const seamNames = new Set(["Pool", "PoolClient", "ClientBase", "PoolClientBase", "Client", "Queryable"]);
+        const seamType = seamNames.has(recvSymName) || seamNames.has(recvTypeText) || seamTypeNamesInUnion(recvNode).some((n) => seamNames.has(n));
+        if (seamType) {
+          return call(member(convertExpr(recvNode, ctx), methodName), args.map((a) => convertExpr(a, ctx)));
+        }
+      }
+
       // verbatim member-call passthrough — the LAST resort, gated type-
       // directed (round-13): the verbatim method name is exact ONLY on
       // surface that carries verbatim members by ratified doctrine — port
@@ -4214,6 +4265,16 @@ function simpleTypeName(normalized: string): string {
 }
 
 /** typeof string operand → C# is-pattern — the T2 type-test idiom table. */
+/** pg-driver seam — union-constituent names: the reference Queryable is a
+ *  Pick-union over driver types (repository.ts:98), so the receiver type can
+ *  surface as the union rather than a bare named type. Constituent-checked,
+ *  never print-matched: each union member contributes its own symbol name. */
+function seamTypeNamesInUnion(node: Node): string[] {
+  const t = node.getType();
+  if (!t.isUnion()) return [];
+  return t.getUnionTypes().map((u) => u.getSymbol()?.getName() ?? "").filter((n) => n !== "");
+}
+
 function typeofPattern(typeName: string): string | null {
   switch (typeName) {
     case "number": return "double";
