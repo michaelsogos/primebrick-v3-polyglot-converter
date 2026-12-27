@@ -19,7 +19,7 @@ HOT_TMPFS=(
   --tmpfs /ws/_lanes/cs/node_modules:rw,exec,size=640m
   --tmpfs /ws/_lanes/cs/primebrick-v3-polyglot-converter/node_modules:rw,exec,size=128m
 )
-BBC=$(MSYS_NO_PATHCONV=1 docker run -d -v "$WS_HOST":/ws -v "$WS_HOST":/hostws:ro -v //var/run/docker.sock:/var/run/docker.sock "${HOT_TMPFS[@]}" "$BB" sleep infinity)
+BBC=$(MSYS_NO_PATHCONV=1 docker run -d --name spec-suite-cs --label com.docker.compose.project=prime-bricks-specs -v "$WS_HOST":/ws -v "$WS_HOST":/hostws:ro -v //var/run/docker.sock:/var/run/docker.sock "${HOT_TMPFS[@]}" "$BB" sleep infinity)
 trap 'docker rm -f "$BBC" >/dev/null 2>&1 || true' EXIT
 ready=0
 for _ in $(seq 1 60); do

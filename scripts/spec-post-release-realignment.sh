@@ -53,7 +53,7 @@ HOT_TMPFS=(
 # one long-lived testbox per spec run: the entrypoint copy (~80s measured) is
 # paid ONCE, every step then docker-execs into container-native speed. The
 # container is removed on exit whatever happens — nothing lane-local persists.
-BBC=$(MSYS_NO_PATHCONV=1 docker run -d -v "$WS_HOST":/ws -v "$WS_HOST":/hostws:ro -v //var/run/docker.sock:/var/run/docker.sock "${HOT_TMPFS[@]}" "$BB" sleep infinity)
+BBC=$(MSYS_NO_PATHCONV=1 docker run -d --name spec-suite-cs --label com.docker.compose.project=prime-bricks-specs -v "$WS_HOST":/ws -v "$WS_HOST":/hostws:ro -v //var/run/docker.sock:/var/run/docker.sock "${HOT_TMPFS[@]}" "$BB" sleep infinity)
 trap 'docker rm -f "$BBC" >/dev/null 2>&1 || true' EXIT
 # the entrypoint copy runs in background of the -d start — wait for the
 # readiness marker before any measurement (else the trees are half-copied).
@@ -108,7 +108,7 @@ case "$out" in
 esac
 
 echo "== check 4 — cs chains green (dal-cs spot check, the largest consumer)"
-out=$(MSYS_NO_PATHCONV=1 docker run --rm -v "$WS_HOST":/ws -v primebrick-nuget-cache:/nuget-cache -w /ws/_lanes/cs/primebrick-v3-dal-cs primebrick-v3-dal-cs:dev bash scripts/chain.sh 2>&1 | tail -1)
+out=$(MSYS_NO_PATHCONV=1 docker run --rm --name spec-chain-dal-cs --label com.docker.compose.project=prime-bricks-specs -v "$WS_HOST":/ws -v primebrick-nuget-cache:/nuget-cache -w /ws/_lanes/cs/primebrick-v3-dal-cs primebrick-v3-dal-cs:dev bash scripts/chain.sh 2>&1 | tail -1)
 echo "spec: chain says: $out"
 case "$out" in
   *"chain GREEN"*) pass "dal-cs chain green" ;;

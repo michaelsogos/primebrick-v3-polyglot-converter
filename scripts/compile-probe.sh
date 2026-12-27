@@ -7,7 +7,8 @@ set -u
 TARGET="${1:?usage: compile-probe.sh <target-repo-name>}"
 WS_HOST="D:/git/primebrick"
 
-MSYS_NO_PATHCONV=1 docker run --rm -i -e TARGET="$TARGET" -v "$WS_HOST":/ws -v primebrick-nuget-cache:/nuget-cache -w "/ws/_lanes/cs/$TARGET" "$TARGET":dev bash << 'INNER'
+SHORT="${TARGET#primebrick-v3-}"
+MSYS_NO_PATHCONV=1 docker run --rm -i --name "spec-probe-$SHORT" --label com.docker.compose.project=prime-bricks-specs -e TARGET="$TARGET" -v "$WS_HOST":/ws -v primebrick-nuget-cache:/nuget-cache -w "/ws/_lanes/cs/$TARGET" "$TARGET":dev bash << 'INNER'
 set -u
 CSPROJ=$(ls src/*/*.csproj 2>/dev/null | head -1)
 [ -n "$CSPROJ" ] || { echo "probe: no csproj"; exit 1; }
