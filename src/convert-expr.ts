@@ -2737,11 +2737,49 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
   // ── ternary ──
   if (kind === SyntaxKind.ConditionalExpression) {
     const ce = node as import("ts-morph").ConditionalExpression;
+    let thenExpr = convertExpr(ce.getWhenTrue(), ctx);
+    const elseExpr = convertExpr(ce.getWhenFalse(), ctx);
+    // round-15 W-F increment-13 — conditional-inference mirror. TS infers
+    // the common branch type; C# collection expressions carry no natural
+    // type, so a ternary whose branch is one never unifies without a
+    // concrete sibling (CS0173 measured). One concrete branch suffices —
+    // the collection expression converts into its type (probe-measured).
+    const condNode = ce.getCondition();
+    const trueNode = ce.getWhenTrue();
+    // shape-A — `Array.isArray(x) ? x : [x]`: TS flow-narrows the true-branch
+    // operand to the array type (probe-measured any[]); the mirror
+    // materializes the same narrowing as the explicit conversion to the
+    // canonical dynamic-tree array type — the very type the is-test carries,
+    // never invented. Unifying at the list type (never at object — every
+    // downstream LINQ/index use consumes the list).
+    if (condNode.getKind() === SyntaxKind.CallExpression) {
+      const condCall = condNode as import("ts-morph").CallExpression;
+      if (condCall.getExpression().getText() === "Array.isArray"
+        && condCall.getArguments()[0]?.getText() === trueNode.getText()) {
+        thenExpr = { kind: "cast", typeName: "global::System.Collections.Generic.List<object?>", expr: thenExpr };
+      }
+    }
+    // shape-B — a ternary branch IS an array literal (emitted as a typeless
+    // collection expression): annotate the true branch with the checker-
+    // inferred array type resolved through the existing typeNodeToCs
+    // pipeline (string[] exact; object shapes resolve to the curated frame
+    // carriers through FRAME_MAP — zero new resolution invented). When the
+    // resolution declines (union-element arrays et al.) the emission falls
+    // through bare — the honest loud failure, censused never masked.
+    if (trueNode.getKind() === SyntaxKind.ArrayLiteralExpression && thenExpr.kind !== "cast") {
+      const arrTypeText = normalizeTypeText(ce.getType().getText());
+      if (/\[\]$/.test(arrTypeText)) {
+        const resolvedArr = typeNodeToCs(arrTypeText);
+        if (resolvedArr !== null && resolvedArr !== undefined && resolvedArr !== "object?" && resolvedArr !== "object") {
+          thenExpr = { kind: "cast", typeName: resolvedArr, expr: thenExpr };
+        }
+      }
+    }
     return {
       kind: "ternary",
-      cond: convertCondition(ce.getCondition(), ctx),
-      then: convertExpr(ce.getWhenTrue(), ctx),
-      else: convertExpr(ce.getWhenFalse(), ctx),
+      cond: convertCondition(condNode, ctx),
+      then: thenExpr,
+      else: elseExpr,
     };
   }
 
