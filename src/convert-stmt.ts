@@ -467,12 +467,18 @@ export function arrowTypeTextToCsDelegate(typeText: string): string | null {
     }
   }
   let retCs: string;
+  // round-15 W-F increment-14 C2 — the annotated undefined-union member is
+  // the author's nullability declaration: stripping it for resolution never
+  // drops it — it re-applies as the nullable annotation. `(…): X | undefined`
+  // mirrors to Func<…, X?> exactly like the reference statics claim.
+  const retHadUndefined = /\s*\| undefined$/.test(retText);
   const retClean = retText.replace(/\s*\| undefined$/, "");
   try {
     retCs = retText === "void" ? "void" : typeNodeToCs(retClean);
   } catch {
     return null;
   }
+  if (retHadUndefined && !retCs.endsWith("?") && retCs !== "void") retCs = `${retCs}?`;
   if (retCs === "void") {
     return paramTypes.length === 0 ? "global::System.Action" : `global::System.Action<${paramTypes.join(", ")}>`;
   }
@@ -741,7 +747,29 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
     }
     if (iterNode.getKind() === SyntaxKind.ArrayLiteralExpression) {
       const els = (iterNode as import("ts-morph").ArrayLiteralExpression).getElements();
-      if (els.length > 0 && els.every((e) => e.getKind() === SyntaxKind.StringLiteral)) {
+      // round-15 W-F increment-14 C4 — the homogeneous-string-literal gate
+      // generalizes to the checker-inferred element type: TS infers the
+      // array type at the literal (mixed member-access/literal shapes
+      // included — the pk?.sqlName census family), the mirror materializes
+      // the same element type in the target-explicit array construction.
+      // Resolution failure keeps the established fallbacks, never invents.
+      let inferredElem: string | null = null;
+      const arrTypeText = iterNode.getType().getText().replace(/^readonly /, "");
+      const arrMatch = /^(?:ReadonlyArray<(.+)>|(.+)\[\])$/.exec(arrTypeText);
+      let elemText = arrMatch ? (arrMatch[1] ?? arrMatch[2] ?? "").trim() : "";
+      // the checker parenthesizes union elements in the array print —
+      // `(string | undefined)[]`: the wrapping parens are print syntax,
+      // never type structure — strip before resolution.
+      while (elemText.startsWith("(") && elemText.endsWith(")")) elemText = elemText.slice(1, -1).trim();
+      if (elemText.length > 0) {
+        try {
+          const resolved = typeNodeToCs(elemText);
+          if (resolved !== null && resolved !== undefined && resolved.length > 0 && resolved !== "object?" && resolved !== "object") inferredElem = resolved;
+        } catch { /* resolution failure — fallbacks below */ }
+      }
+      if (inferredElem !== null) {
+        iterable = { kind: "newarray", elementType: inferredElem, items: els.map((e) => convertExpr(e as import("ts-morph").Expression, ctx)) };
+      } else if (els.length > 0 && els.every((e) => e.getKind() === SyntaxKind.StringLiteral)) {
         iterable = { kind: "newarray", elementType: "string", items: els.map((e) => convertExpr(e as import("ts-morph").Expression, ctx)) };
       } else {
         iterable = convertExpr(exprNode, ctx);

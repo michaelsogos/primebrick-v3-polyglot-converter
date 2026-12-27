@@ -26,9 +26,9 @@
 import type { ClassDeclaration, MethodDeclaration, ParameterDeclaration, TypeNode } from "ts-morph";
 import { SyntaxKind } from "ts-morph";
 import type { CsStmt } from "./csharp-emit.js";
-import { emitStatements } from "./csharp-emit.js";
+import { emitStatements, emitExpr } from "./csharp-emit.js";
 import { convertStatements, typeNodeToCs } from "./convert-stmt.js";
-import { ConversionUnsupported } from "./convert-expr.js";
+import { ConversionUnsupported, convertExpr } from "./convert-expr.js";
 import { csIdent, pascal, resolveTypeViaChecker } from "./transpile.js";
 import { buildCtx, inferUnannotatedReturnCs, type ConversionExtras } from "./convert-module.js";
 
@@ -215,8 +215,22 @@ export function convertInstanceClass(
     }
     const optional = prop.hasQuestionToken();
     const csType = optional && !typeText.endsWith("?") && !["double", "int", "bool", "long"].some((v) => typeText.startsWith(v)) ? `${typeText}?` : typeText;
+    // round-15 W-F increment-14 C8 — the authored property initializer is
+    // reference code, never boilerplate: `values: unknown[] = []` carries
+    // construction semantics (the ParamWriter census family — the drop
+    // produced a never-assigned field, CS0649/CS8618). Conversion failure
+    // records the honest unresolved member, never a silent drop.
+    let initText = "";
+    const propInit = prop.getInitializer();
+    if (propInit !== undefined) {
+      try {
+        initText = ` = ${emitExpr(convertExpr(propInit, buildCtx(internalNames, moduleConsts, new Set(), interfaceNames, extras)))}`;
+      } catch (e) {
+        unresolvedMembers.push({ name: `field '${name}' initializer`, reason: (e as Error).message });
+      }
+    }
     out.push(`    /// <summary>Instance field converted from the reference property.</summary>\n`);
-    out.push(`    internal ${csType} ${name};\n`);
+    out.push(`    internal ${csType} ${name}${initText};\n`);
   }
   // static readonly properties (SEQ_SPEC_COLS et al.) — bounded emission:
   // the initializer conversion is a member-level concern, counted honest.

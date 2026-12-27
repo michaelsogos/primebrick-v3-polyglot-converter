@@ -1429,6 +1429,14 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
             return forgiven;
           }
         }
+        // round-15 W-F increment-14 C1 — intersection-flattened carriers:
+        // the phase-added members carry nullable in the flattened carrier
+        // while positions typed as the reference intersection prove them
+        // non-null — the suppression IS the mirror of that proof (the
+        // isCarrier branch intercepts these receivers before the fallback).
+        if (accessKind === "member" && objNode.getType().isIntersection() && !pa.getType().isNullable()) {
+          return forgiveOnce(access);
+        }
         return access;
       }
     }
@@ -1465,6 +1473,16 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // is undefined — condmember is the exact mirror).
     if (pa.hasQuestionDotToken()) {
       return { kind: "condmember", obj: convertExpr(objNode, ctx), name: propName } as CsExpr;
+    }
+    // round-15 W-F increment-14 C1 — intersection-flattened carrier member
+    // reads. The ratified phase-flattening doctrine carries intersection-added
+    // members NULLABLE in the carrier (absent-in-phase IS the authored truth),
+    // but positions typed as the reference intersection (SequenceBound et al.)
+    // prove those members non-null — the checker IS the proof. The suppression
+    // is its exact mirror: no invention, no semantic drift. Bounded to
+    // intersection-typed receivers with checker-non-nullable access types.
+    if (objNode.getType().isIntersection() && !pa.getType().isNullable()) {
+      return forgiveOnce(member(convertExpr(objNode, ctx), propName));
     }
     return member(convertExpr(objNode, ctx), propName);
   }
@@ -2841,7 +2859,12 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
 
   // ── non-null assertion — exact mirror in C# ──
   if (kind === SyntaxKind.NonNullExpression) {
-    return { kind: "nullforgive", operand: convertExpr((node as import("ts-morph").NonNullExpression).getExpression(), ctx) };
+    // round-15 W-F increment-14 C3 — the author's explicit suppression never
+    // duplicates the automatic static-nullability mirror: the element-access
+    // doctrine already suppresses reads TS types non-null, the postfix `!`
+    // over such a read is semantically identical to one — C# errors on the
+    // duplicate (CS8715 measured). forgiveOnce IS the dedupe.
+    return forgiveOnce(convertExpr((node as import("ts-morph").NonNullExpression).getExpression(), ctx));
   }
 
   // ── array literals → collection expressions (target-typed at the decl) ──
@@ -2960,6 +2983,45 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       if (typeArgs.length !== 2) throw new ConversionUnsupported("new Map without type arguments", "the dictionary mirror requires the explicit instantiation");
       const k = mapType(typeArgs[0]!) ?? resolveFallback(typeArgs[0]!);
       const v = mapType(typeArgs[1]!) ?? resolveFallback(typeArgs[1]!);
+      // round-15 W-F increment-14 C4 — Map-constructor entry tuples ARE
+      // key-value pairs by reference semantics: `.map((spec) => [k, v])`
+      // feeds entries to the constructor. The bare array literal is a
+      // typeless collection expression in the mirror (CS0411 measured —
+      // generic inference never types it) — the KeyValuePair construction
+      // keyed by the dictionary's own type arguments is the exact mirror,
+      // zero invention: the tuple type IS the pair.
+      const rawMapArgs = ne.getArguments();
+      if (rawMapArgs.length === 1) {
+        const a0 = rawMapArgs[0]!;
+        if (a0.getKind() === SyntaxKind.CallExpression) {
+          const c0 = a0 as import("ts-morph").CallExpression;
+          const ex0 = c0.getExpression();
+          if (ex0.getKind() === SyntaxKind.PropertyAccessExpression
+            && (ex0 as import("ts-morph").PropertyAccessExpression).getName() === "map") {
+            const arrowArg = c0.getArguments()[0];
+            if (arrowArg !== undefined && arrowArg.getKind() === SyntaxKind.ArrowFunction) {
+              const arrowFn = arrowArg as import("ts-morph").ArrowFunction;
+              const body = arrowFn.getBody();
+              if (body.getKind() === SyntaxKind.ArrayLiteralExpression
+                && (body as import("ts-morph").ArrayLiteralExpression).getElements().length === 2) {
+                const els = (body as import("ts-morph").ArrayLiteralExpression).getElements();
+                const kvLambda: CsExpr = {
+                  kind: "lambda",
+                  parameters: arrowFn.getParameters().map((pp) => csIdent(pp.getName())),
+                  body: {
+                    kind: "new",
+                    typeName: `global::System.Collections.Generic.KeyValuePair<${k}, ${v}>`,
+                    args: [convertExpr(els[0] as import("ts-morph").Expression, ctx), convertExpr(els[1] as import("ts-morph").Expression, ctx)],
+                  },
+                };
+                const recv0 = convertExpr((ex0 as import("ts-morph").PropertyAccessExpression).getExpression(), ctx);
+                const sel = call(member(ident("global::System.Linq.Enumerable"), "Select"), [recv0, kvLambda]);
+                return { kind: "new", typeName: `global::System.Collections.Generic.Dictionary<${k}, ${v}>`, args: [call(member(ident("global::System.Linq.Enumerable"), "ToList"), [sel])] };
+              }
+            }
+          }
+        }
+      }
       return { kind: "new", typeName: `global::System.Collections.Generic.Dictionary<${k}, ${v}>`, args };
     }
     // new Date() — zero-argument construction is the current instant; the
