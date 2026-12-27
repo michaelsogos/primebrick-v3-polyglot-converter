@@ -30,7 +30,7 @@ export function typeNodeToCs(typeText: string, typeParamsInScope: ReadonlySet<st
   const frameHit = frameShapeCarrier(t);
   if (frameHit) return frameHit.carrierName;
   if (t === "string") return "string";
-  if (t === "number") return "int"; // T2-numeric-narrowing — internal machinery
+  if (t === "number") return "int"; // T2-numeric-narrowing — internal machinery (round-6 ratified: BCL interop dominates the numeric surface — the long experiment measured 58 CS1503 errors, probe incr-2; epoch-ms widening is the local mechanism instead)
   if (t === "boolean") return "bool";
   if (t === "void") return "void";
   if (t === "never") return "void";
@@ -58,6 +58,19 @@ export function typeNodeToCs(typeText: string, typeParamsInScope: ReadonlySet<st
   if (t === "Buffer | null") return "byte[]?";
   if (t === "Uint8Array") return "byte[]"; // Web Crypto era byte buffer — same mirror as Buffer
   if (t === "Uint8Array | null") return "byte[]?";
+  // round-15 wave-G increment-2 — nullable numerics mirror long?, never int?.
+  // The epoch-ms chain (deadline = Date.now() + budget ≈ 1.7e12 — variable,
+  // assertBulkAlive param, bulkBegin return frame — ALL annotated `number | null`)
+  // overflows int32 — the compile gate measured it (CS0266 census). Nullable
+  // numerics are VALUE payloads, not index/arithmetic machinery: they never
+  // index arrays without .Value in either world, so the BCL-interop rationale
+  // for int-narrowing does not apply — and long? is exact for every measured
+  // payload domain (epoch-ms, durations, precision/scale, ordinals — all
+  // integer-valued). Uniform widening type-checks the whole chain with zero
+  // flow analysis: same annotation, same mirror, positions agree by construction.
+  if (t === "number | null") return "long?";
+  if (t === "number | undefined") return "long?";
+  if (t === "number | null | undefined") return "long?";
   // nullable-union normalization — `X | null` over reference types converts
   // to the nullable reference; multi-unions stay loud (never silently lossy).
   if (!t.startsWith("(") && t.endsWith(" | null") && !t.slice(0, -7).includes(" | ")) {

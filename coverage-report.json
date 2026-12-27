@@ -1621,7 +1621,7 @@
         {
           "name": "Repository",
           "status": "unresolved",
-          "detail": "instance-class emitted with 50 unresolved member(s) — emitEntityEvent body: unsupported construct: bare call 'entityApiName(...)'; bulkBegin body: unsupported construct: Date.now(...); assertBulkAlive body: unsupported construct: Date.now(...); obliviateRows body: unsupported construct: this.db.query(...); fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; bulkAbort body: unsupported construct: client.query(\"ROLLBACK\").catch(...)"
+          "detail": "instance-class emitted with 48 unresolved member(s) — emitEntityEvent body: unsupported construct: bare call 'entityApiName(...)'; obliviateRows body: unsupported construct: this.db.query(...); fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; bulkAbort body: unsupported construct: client.query(\"ROLLBACK\").catch(...); findById: unsupported construct: parameter 'id' of findById; findByUUID body: unsupported construct: this.db.que"
         },
         {
           "name": "Queryable",

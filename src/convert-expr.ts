@@ -854,6 +854,44 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       : rightNode.getKind() === SyntaxKind.TypeOfExpression ? rightNode : null;
     const isEq = opToken === SyntaxKind.EqualsEqualsEqualsToken || opToken === SyntaxKind.EqualsEqualsToken;
     const isNeq = opToken === SyntaxKind.ExclamationEqualsEqualsToken || opToken === SyntaxKind.ExclamationEqualsToken;
+    // round-15 wave-G increment-2 — null/undefined comparison over a
+    // NON-NULLABLE numeric is statically constant in the mirror. The
+    // reference writes belt-and-braces checks (repository.ts:645: budget
+    // !== undefined && budget !== null — dead even in the reference, since
+    // the ?? coalesce above can never yield undefined), and the mirror's
+    // long-typed numerics can never BE null — the comparison is trivially
+    // true (or false for the equality direction) and the compiler errors
+    // it (CS0472 census). The honest mirror is the constant itself; the &&
+    // chain machinery drops the dead conjunct one level up. numKinds
+    // presence IS the non-nullable proof — nullable numerics never register.
+    if (isEq || isNeq) {
+      const isNullishNode = (n: import("ts-morph").Node): boolean =>
+        n.getKind() === SyntaxKind.NullKeyword
+        || (n.getKind() === SyntaxKind.Identifier && n.getText() === "undefined");
+      const nullSide = isNullishNode(leftNode) ? leftNode : isNullishNode(rightNode) ? rightNode : null;
+      if (nullSide !== null) {
+        const otherNode = nullSide === leftNode ? rightNode : leftNode;
+        const otherCs = convertExpr(otherNode, ctx);
+        const kind = mirrorNumKind(otherCs, ctx);
+        // the kind lattice misses coalesce-shaped initializers (budget is
+        // `a ?? b` — never registered), so the authoritative fallback is the
+        // checker itself: a non-nullable primitive type in TS is non-nullable
+        // in the mirror on every narrowing path — the null comparison is
+        // statically constant in both worlds exactly alike.
+        let nonNullablePrimitive = kind === "int" || kind === "double";
+        if (!nonNullablePrimitive && otherNode.getKind() !== SyntaxKind.NullKeyword) {
+          const ot = (otherNode as import("ts-morph").Expression).getType();
+          if (!ot.isUnion()) {
+            const fl = ot.getFlags();
+            const numericBits = ts.TypeFlags.Number | ts.TypeFlags.NumberLiteral | ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral;
+            nonNullablePrimitive = (fl & numericBits) !== 0;
+          }
+        }
+        if (nonNullablePrimitive) {
+          return raw(isNeq ? "true" : "false");
+        }
+      }
+    }
     if (typeofSide && (isEq || isNeq)) {
       const otherNode = typeofSide === leftNode ? rightNode : leftNode;
       const typeName = otherNode.getKind() === SyntaxKind.StringLiteral
@@ -2110,6 +2148,17 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       if (!arg) throw new ConversionUnsupported("Math.floor() empty", "arity violation in reference");
       if (isNumberTyped(arg)) return convertExpr(arg, ctx);
       return call(member(ident("global::System.Math"), "Floor"), [convertExpr(arg, ctx)]);
+    }
+
+    // Date.now() — the wall-clock epoch-ms primitive (round-15 wave-G
+    // increment-2: the bulk-timeout deadline arithmetic, repository.ts:647/654
+    // /1350). The exact mirror exists since .NET epoch — UTC unix milliseconds,
+    // same construction ratified for new Date() below. The mirror is long-typed
+    // where JS is double: epoch-ms fits both exactly for any reachable date
+    // (double precision covers 2^53 ms), the arithmetic/comparison sites
+    // promote implicitly — byte-exact over the domain.
+    if (exprText === "Date.now") {
+      return call(member(raw("global::System.DateTimeOffset.UtcNow"), "ToUnixTimeMilliseconds"), []);
     }
 
     // Math.ceil(a / b) over integer-semantic operands — NEVER the identity:
@@ -3386,8 +3435,23 @@ export function convertCondition(node: Expression | Node, ctx: ConversionContext
     const be = node as import("ts-morph").BinaryExpression;
     const op = be.getOperatorToken().getKind();
     if (op === SyntaxKind.AmpersandAmpersandToken || op === SyntaxKind.BarBarToken) {
-      return bin(op === SyntaxKind.AmpersandAmpersandToken ? "&&" : "||",
-        convertCondition(be.getLeft(), ctx), convertCondition(be.getRight(), ctx));
+      // round-15 wave-G increment-2 — constant-conjunct absorption: the
+      // null-check folding one level down emits raw true/false for the
+      // dead conjuncts, and `true && x` is x exactly (never an emission of
+      // noise the standards tool would measure). Symmetric for || over
+      // false. Bounded to the exact constant shape — anything else passes.
+      const isAnd = op === SyntaxKind.AmpersandAmpersandToken;
+      const l = convertCondition(be.getLeft(), ctx);
+      const r = convertCondition(be.getRight(), ctx);
+      const isConst = (e: CsExpr, v: string): boolean => e.kind === "raw" && (e as { text?: string }).text === v;
+      if (isAnd) {
+        if (isConst(l, "true")) return r;
+        if (isConst(r, "true")) return l;
+      } else {
+        if (isConst(l, "false")) return r;
+        if (isConst(r, "false")) return l;
+      }
+      return bin(isAnd ? "&&" : "||", l, r);
     }
     // comparisons already yield boolean — convert normally.
     return convertExpr(node, ctx);
