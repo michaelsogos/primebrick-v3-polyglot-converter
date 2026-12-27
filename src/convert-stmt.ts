@@ -409,6 +409,31 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
     // knows the array element type at the literal site; the typed decl is
     // the exact same semantics with a name the compiler can use.
     let effType = typeName ?? lambdaTypeOverride ?? "var";
+    // round-15 W-F increment-15 W1 — null/undefined-initialized locals. TS
+    // control-flow EVOLVES the type of `let x = null` from the later
+    // assignments (the checker answers any at the declaration — measured),
+    // and `const x = undefined` types bare undefined. `var x = null` is
+    // illegal C# (CS0815), object? would lie about every member access,
+    // and the null value is the only content the local ever carries at
+    // initialization. The exact mirror of the oblivious typelessness is
+    // dynamic: oblivious nullability, implicitly convertible at every use
+    // position exactly like the reference's own evolving type.
+    if (effType === "var") {
+      const initK = init.getKind();
+      // the null literal kind is NullKeyword in the compiler API (never
+      // NullLiteral — measured TS2339); undefined is a plain identifier.
+      const nullishInit = initK === SyntaxKind.NullKeyword
+        || (initK === SyntaxKind.Identifier && init.getText() === "undefined");
+      if (nullishInit) {
+        const checkerT = decl.getType().getText();
+        if (checkerT === "any" || checkerT === "undefined" || checkerT === "null") effType = "dynamic?";
+        // dynamic? never bare dynamic: in a nullable-enabled context plain
+        // dynamic is NON-nullable dynamic (measured — CS8600 at the null
+        // initialization, same position as the dead CS0815), while the
+        // reference value IS null at birth. The obliviousness of dynamic
+        // still governs every use-site conversion exactly like before.
+      }
+    }
     if (typeName === null && lambdaTypeOverride === null && csInit.kind === "listinit") {
       const initTypeText = init.getType().getText();
       const arrElem = /^(?:ReadonlyArray<(.+)>|(.+)\[\])$/.exec(initTypeText);

@@ -27,6 +27,7 @@ export type CsExpr =
   | { readonly kind: "member"; readonly obj: CsExpr; readonly name: string }
   | { readonly kind: "condmember"; readonly obj: CsExpr; readonly name: string } // x?.y — TS null-conditional exact mirror
   | { readonly kind: "index"; readonly obj: CsExpr; readonly index: CsExpr }
+  | { readonly kind: "condindex"; readonly obj: CsExpr; readonly index: CsExpr } // x?.[k] — TS null-conditional element access exact mirror
   | { readonly kind: "call"; readonly target: CsExpr; readonly args: readonly CsExpr[] }
   | { readonly kind: "new"; readonly typeName: string; readonly args: readonly CsExpr[] }
   | { readonly kind: "arraynew"; readonly typeName: string; readonly len: CsExpr }
@@ -132,6 +133,7 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
     case "member": text = `${emitExpr(e.obj, 14)}.${csMember(e.name)}`; break;
     case "condmember": text = `${emitExpr(e.obj, 14)}?.${csMember(e.name)}`; break;
     case "index": text = `${emitExpr(e.obj, 14)}[${emitExpr(e.index)}]`; break;
+    case "condindex": text = `${emitExpr(e.obj, 14)}?[${emitExpr(e.index)}]`; break;
     case "call": text = `${emitExpr(e.target, 14)}(${e.args.map((a) => emitExpr(a)).join(", ")})`; break;
     case "new": text = `new ${e.typeName}(${e.args.map((a) => emitExpr(a)).join(", ")})`; break;
     case "newtarget": text = `new(${e.args.map((a) => emitExpr(a)).join(", ")})`; break;

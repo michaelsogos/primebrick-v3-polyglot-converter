@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Project, SyntaxKind } from "ts-morph";
 import type { ConversionManifest, ConversionTarget } from "./manifest.js";
-import { analyzeModule, mapType, constName, resolveTypeViaChecker, resolveStructuralText, csIdent, pascal, registerStringUnionAliases, isStringUnionAlias, registerAliasedTypeMirrors, aliasedTypeMirror, registerFrameShapeCarriers, resetFrameShapeCarriers, registerGenericCarrierStringParams, resetGenericCarrierStringParams, frameShapeCarrier, frameCarrierNameInUse, type FrameShapeEntry, type FrameShapeMember } from "./transpile.js";
+import { analyzeModule, mapType, constName, resolveTypeViaChecker, resolveStructuralText, csIdent, pascal, registerStringUnionAliases, isStringUnionAlias, registerAliasedTypeMirrors, aliasedTypeMirror, registerFrameShapeCarriers, resetFrameShapeCarriers, registerGenericCarrierStringParams, resetGenericCarrierStringParams, registerGenericCarrierNotnullParams, frameShapeCarrier, frameCarrierNameInUse, type FrameShapeEntry, type FrameShapeMember } from "./transpile.js";
 import { normalizeTypeText, typeNodeToCs } from "./convert-stmt.js";
 import { emitSkeleton, fingerprintSource, parseWeakMapInitializer, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature, arrowConstSignature, convertArrowConstBody } from "./convert-module.js";
@@ -176,6 +176,14 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     if (c.isString()) return true;
     if (c.isIntersection()) return c.getIntersectionTypes().some((m) => m.isString());
     return false;
+  };
+  // round-15 W-F increment-15 W2 — notnull-ish constraint detection, parallel
+  // to the string scan: `extends object` / `extends {}` are the TS spelling of
+  // "never null" — the C# mirror `where T : notnull` is exactly that claim.
+  const notnullishConstraint = (c: import("ts-morph").Type | undefined): boolean => {
+    if (c === undefined) return false;
+    const text = c.getText();
+    return text === "object" || text === "{}";
   };
   // round-5 identity registries — compiler type objects captured alongside
   // the text keys: the annotation prints drift (alias expansion, import
@@ -812,6 +820,19 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     }
   }
   registerGenericCarrierStringParams(stringParamEntries);
+  // W2 — the parallel notnull scan over the same declarations, same facts.
+  {
+    const notnullEntries: (readonly [string, readonly boolean[]])[] = [];
+    for (const alias of analysis.typeAliases) {
+      const tps = alias.getTypeParameters();
+      if (tps.length > 0) notnullEntries.push([alias.getName(), tps.map((tp) => notnullishConstraint(tp.getType().getConstraint()))] as const);
+    }
+    for (const iface of analysis.interfaces) {
+      const tps = iface.getTypeParameters();
+      if (tps.length > 0) notnullEntries.push([iface.getName(), tps.map((tp) => notnullishConstraint(tp.getType().getConstraint()))] as const);
+    }
+    registerGenericCarrierNotnullParams(notnullEntries);
+  }
   // round-15 W-F — import-reachable constraint registration. The constraint
   // facts are a static property of the DECLARATION, but conversion order is
   // not declaration order (types.ts consumes FieldRef yet converts before
@@ -836,6 +857,20 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
       }
     }
     registerGenericCarrierStringParams(importEntries);
+    const notnullImportEntries: (readonly [string, readonly boolean[]])[] = [];
+    for (const importDecl of sf.getImportDeclarations()) {
+      const modSf = importDecl.getModuleSpecifierSourceFile();
+      if (modSf === undefined) continue;
+      for (const alias of modSf.getTypeAliases()) {
+        const tps = alias.getTypeParameters();
+        if (tps.length > 0) notnullImportEntries.push([alias.getName(), tps.map((tp) => notnullishConstraint(tp.getType().getConstraint()))] as const);
+      }
+      for (const iface of modSf.getInterfaces()) {
+        const tps = iface.getTypeParameters();
+        if (tps.length > 0) notnullImportEntries.push([iface.getName(), tps.map((tp) => notnullishConstraint(tp.getType().getConstraint()))] as const);
+      }
+    }
+    registerGenericCarrierNotnullParams(notnullImportEntries);
   }
   const ifaceNamesWithAliases = new Set([...ifaceNames, ...analysis.typeAliases.map((ta) => ta.getName())]);
   // round-6 module-const numeric kinds — keyed by emission name (constName),

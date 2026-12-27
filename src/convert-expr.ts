@@ -935,6 +935,42 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // exact mirror and the mechanism never adds noise.
       const strLitNode = rightNode.getKind() === SyntaxKind.StringLiteral ? rightNode
         : leftNode.getKind() === SyntaxKind.StringLiteral ? leftNode : null;
+      // round-15 W-F increment-15 W4 — the const-CLASS string member carries
+      // the same constant semantics as the literal: `x === AuditableFieldType.
+      // UPDATED_AT` over an unknown/any/object operand is a VALUE question in
+      // TS (unknown compares against everything), and the naive == mirror is
+      // C# reference equality — false even for the equal string (the
+      // entityUpdatedAt CS0252 census family: the reference itself declares
+      // the member `auditableType?: unknown` — the broad typing is authored).
+      // The mirror is the constant pattern over the const-member — a compile-
+      // time constant in the mirror world (const-class emission), value
+      // semantics exactly like the literal case. Detection is structural:
+      // the member access resolves to an ENUM MEMBER declaration, never a
+      // text guess.
+      const enumMemberOf = (n: import("ts-morph").Node): boolean => {
+        if (n.getKind() !== SyntaxKind.PropertyAccessExpression) return false;
+        const sym = (n as import("ts-morph").PropertyAccessExpression).getNameNode().getSymbol();
+        const decls = sym?.getDeclarations() ?? [];
+        return decls.some((d) => d.getKind() === SyntaxKind.EnumMember);
+      };
+      const enumMemberNode = enumMemberOf(rightNode) ? rightNode : enumMemberOf(leftNode) ? leftNode : null;
+      if (enumMemberNode !== null && strLitNode === null) {
+        const otherNodeE = enumMemberNode === leftNode ? rightNode : leftNode;
+        const otherTypeE = otherNodeE.getType();
+        const broadE = (t: import("ts-morph").Type): boolean => {
+          const text = t.getText();
+          if (text === "unknown" || text === "any" || text === "object" || text === "{}") return true;
+          if (t.isUnion()) return t.getUnionTypes().some((u) => {
+            const ut = u.getText();
+            return ut === "unknown" || ut === "any" || ut === "object";
+          });
+          return false;
+        };
+        if (broadE(otherTypeE)) {
+          const isExprE: CsExpr = { kind: "is", expr: convertExpr(otherNodeE, ctx), pattern: enumMemberNode.getText() };
+          return strictEq ? isExprE : { kind: "un", op: "!", operand: isExprE, postfix: false };
+        }
+      }
       if (strLitNode !== null) {
         const otherNode = strLitNode === leftNode ? rightNode : leftNode;
         // statically-string detection is STRUCTURAL, never textual: the
@@ -1688,6 +1724,16 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         return { kind: "index", obj: { kind: "cast", typeName: "global::System.Collections.Generic.List<object?>", expr: forgivenRecv }, index: idx };
       }
       return { kind: "index", obj: { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject", expr: forgivenRecv }, index: idx };
+    }
+    // round-15 W-F increment-15 W3 — conditional element access `r?.[k]`.
+    // The dropped questionDot dereferences a possibly-null receiver (the
+    // auditEntityId CS8602 census family: the reference optional-chains the
+    // record exactly because the list element type admits undefined). C#
+    // conditional element access is the exact mirror — same null-propagation
+    // semantics, never a suppression. Bounded to the fallthrough shape: the
+    // typed paths above already mirror their own nullability doctrine.
+    if (ea.hasQuestionDotToken()) {
+      return { kind: "condindex", obj: recv, index: idx };
     }
     return { kind: "index", obj: recv, index: idx };
   }

@@ -423,6 +423,23 @@ export function registeredFrameShapes(): readonly FrameShapeEntry[] {
 const genericCarrierStringParams = new Map<string, readonly boolean[]>();
 export function resetGenericCarrierStringParams(): void {
   genericCarrierStringParams.clear();
+  genericCarrierNotnullParams.clear();
+}
+
+/** round-15 W-F increment-15 W2 — parallel notnull-constraint registry.
+ *  `TEntity extends object` (the WriteOptions census family) mirrors as C#
+ *  `where TEntity : notnull` — an any/unknown type argument erased to object?
+ *  violates the constraint (CS8714) where TS admits it exactly because any is
+ *  oblivious. The exact mirror of the obliviousness is dynamic: nullability-
+ *  oblivious, constraint-satisfying, never a lie about the value domain. */
+const genericCarrierNotnullParams = new Map<string, readonly boolean[]>();
+export function registerGenericCarrierNotnullParams(entries: readonly (readonly [string, readonly boolean[]])[]): void {
+  for (const [k, v] of entries) {
+    if (!genericCarrierNotnullParams.has(k)) genericCarrierNotnullParams.set(k, v);
+  }
+}
+export function genericCarrierNotnullParamPositions(name: string): readonly boolean[] | undefined {
+  return genericCarrierNotnullParams.get(name);
 }
 export function registerGenericCarrierStringParams(entries: readonly (readonly [string, readonly boolean[]])[]): void {
   for (const [k, v] of entries) {
@@ -677,7 +694,15 @@ export function mapType(typeText: string): string | null {
           // produces (the QueryDsl perimeter regression measured). The
           // constraint-satisfying cases resolve through the union-collapse
           // machinery instead — the exact path, never the erasure hack.
-          if (inner === "any" || inner === "unknown") return cStringParams?.[ai] === true ? "string" : "object?";
+          if (inner === "any" || inner === "unknown") {
+            if (cStringParams?.[ai] === true) return "string";
+            // W2 — the notnull-constrained position: object? violates the
+            // constraint (CS8714 — the WriteOptions<any> census family) where
+            // TS admits any exactly because it is oblivious. dynamic is the
+            // obliviousness mirror — constraint-satisfying by construction.
+            if (genericCarrierNotnullParamPositions(head ?? "")?.[ai] === true) return "dynamic";
+            return "object?";
+          }
           if (inner === "TEntity" || inner === "TResult" || /^T[A-Z]\w*$/.test(inner)) return inner;
           return mapType(inner) ?? "object?";
         });
