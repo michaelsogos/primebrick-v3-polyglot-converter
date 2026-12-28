@@ -587,6 +587,86 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
 
   if (kind === SyntaxKind.ExpressionStatement) {
     const expr = (node as import("ts-morph").ExpressionStatement).getExpression();
+    // round-15 wave-G inc-3 — the .catch promise family in statement position
+    // (measured shapes, reference repository.ts:584/:730/:1676/:1681/:2460+).
+    // The verbatim chain can never survive: Promise is lib surface and the
+    // gate rejects it correctly — but the semantics are exact and small:
+    //   awaited swallow `await X.catch(() => {})` — errors deliberately
+    //     ignored (rollback compensation) — mirrors to try { await X; } catch { }
+    //   fire-and-forget `(void) X.catch((err) => body)` — the promise floats,
+    //     faults go to the handler — mirrors to a faulted-only continuation
+    //     with err bound to the task exception.
+    // Bounded: statement position only, single arrow handler; any other
+    // position/shape falls through to the generic path and stays loud.
+    {
+      let catchProbe: Expression = expr;
+      let awaited = false;
+      if (catchProbe.getKind() === SyntaxKind.AwaitExpression) {
+        catchProbe = (catchProbe as import("ts-morph").AwaitExpression).getExpression() as Expression;
+        awaited = true;
+      }
+      if (catchProbe.getKind() === SyntaxKind.VoidExpression) {
+        catchProbe = (catchProbe as import("ts-morph").VoidExpression).getExpression() as Expression;
+      }
+      let ccRecv: Expression | null = null;
+      let ccHandler: import("ts-morph").ArrowFunction | null = null;
+      if (catchProbe.getKind() === SyntaxKind.CallExpression) {
+        const ce = catchProbe as import("ts-morph").CallExpression;
+        const target = ce.getExpression();
+        if (target.getKind() === SyntaxKind.PropertyAccessExpression) {
+          const pa = target as import("ts-morph").PropertyAccessExpression;
+          const cargs = ce.getArguments();
+          if (pa.getName() === "catch" && cargs.length === 1 && cargs[0]!.getKind() === SyntaxKind.ArrowFunction) {
+            ccRecv = pa.getExpression() as Expression;
+            ccHandler = cargs[0] as import("ts-morph").ArrowFunction;
+          }
+        }
+      }
+      if (ccRecv && ccHandler) {
+        const handlerBody = ccHandler.getBody();
+        const emptySwallow = handlerBody.getKind() === SyntaxKind.Block
+          && (handlerBody as import("ts-morph").Block).getStatements().length === 0;
+        if (awaited && emptySwallow) {
+          const awaitedRecv: CsExpr = { kind: "await", operand: convertExpr(ccRecv, ctx) };
+          return [{ kind: "try", body: [exprStmt(awaitedRecv)], catchBody: [] }];
+        }
+        if (!awaited && !emptySwallow) {
+          const paramName = ccHandler.getParameters()[0]?.getName() ?? "err";
+          let handlerStmts: readonly CsStmt[];
+          pushScope(ctx, [paramName, "t"]);
+          try {
+            if (handlerBody.getKind() === SyntaxKind.Block) {
+              handlerStmts = convertStatements((handlerBody as import("ts-morph").Block).getStatements(), ctx);
+            } else {
+              handlerStmts = [exprStmt(convertExpr(handlerBody as import("ts-morph").Expression, ctx))];
+            }
+          } finally {
+            popScope(ctx);
+          }
+          const errDecl: CsStmt = {
+            kind: "decl", typeName: "var", name: csIdent(paramName),
+            init: {
+              kind: "nullforgive",
+              operand: { kind: "member", obj: { kind: "ident", name: "t" }, name: "Exception" },
+            },
+          };
+          const lambda: CsExpr = {
+            kind: "lambda",
+            parameters: ["t"],
+            bodyStmts: [errDecl, ...handlerStmts],
+          };
+          const continuation: CsExpr = {
+            kind: "call",
+            target: { kind: "member", obj: convertExpr(ccRecv, ctx), name: "ContinueWith" },
+            args: [
+              lambda,
+              { kind: "member", obj: { kind: "raw", text: "global::System.Threading.Tasks.TaskContinuationOptions" }, name: "OnlyOnFaulted" },
+            ],
+          };
+          return [exprStmt(continuation)];
+        }
+      }
+    }
     // array pop in statement position — the Count-dance idiom; result unused.
     if (expr.getKind() === SyntaxKind.CallExpression) {
       const ce = expr as import("ts-morph").CallExpression;

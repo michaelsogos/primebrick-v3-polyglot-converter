@@ -1274,7 +1274,11 @@ ${bodyText}    }
           coverageSymbols.push({ name: clsName, status: "converted", detail: `instance-class machinery — ${result.convertedMembers} members` });
         } else {
           const detail = result.unresolvedMembers.map((u) => `${u.name}: ${u.reason.split("—")[0]?.trim().slice(0, 60)}`).join("; ");
-          coverageSymbols.push({ name: clsName, status: "unresolved", detail: `instance-class emitted with ${result.unresolvedMembers.length} unresolved member(s) — ${detail.slice(0, 400)}` });
+          // the census cap is sized to the measured endgame reality: the Repository
+          // class carries ~35-48 unresolved members and the 400-char slice hid the
+          // majority of the census (measured session 2026-12-28 — the R9 frame
+          // correction required the full detail to census first-blocker families).
+          coverageSymbols.push({ name: clsName, status: "unresolved", detail: `instance-class emitted with ${result.unresolvedMembers.length} unresolved member(s) — ${detail.slice(0, 4000)}` });
         }
       } catch (e) {
         coverageSymbols.push({ name: clsName, status: "unresolved", detail: `instance-class conversion loud: ${(e as Error).message.slice(0, 200)}` });

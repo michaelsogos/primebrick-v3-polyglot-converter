@@ -2759,8 +2759,17 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       if (methodName === "query" || methodName === "connect" || methodName === "release") {
         const recvTypeText = recvNode.getType().getText();
         const recvSymName = recvNode.getType().getSymbol()?.getName() ?? "";
+        // round-15 wave-G inc-3 — the alias-surfaced receiver. The reference
+        // types the seam boundary as the Queryable TYPE ALIAS (repository.ts:98),
+        // and the checker carries the name ONLY in the alias symbol for
+        // alias-typed positions (measured probe on `this.db`: getSymbol()
+        // none, getAliasSymbol() "Queryable", the union members anonymous
+        // Pick __type). A seam that never consults the alias symbol is blind
+        // to exactly the dominant receiver shape of the reference — the ~15
+        // first-blocker methods of the wave-G census died here.
+        const recvAliasSymName = recvNode.getType().getAliasSymbol()?.getName() ?? "";
         const seamNames = new Set(["Pool", "PoolClient", "ClientBase", "PoolClientBase", "Client", "Queryable"]);
-        const seamType = seamNames.has(recvSymName) || seamNames.has(recvTypeText) || seamTypeNamesInUnion(recvNode).some((n) => seamNames.has(n));
+        const seamType = seamNames.has(recvSymName) || seamNames.has(recvAliasSymName) || seamNames.has(recvTypeText) || seamTypeNamesInUnion(recvNode).some((n) => seamNames.has(n));
         if (seamType) {
           return call(member(convertExpr(recvNode, ctx), methodName), args.map((a) => convertExpr(a, ctx)));
         }
