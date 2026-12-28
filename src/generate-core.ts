@@ -10,7 +10,7 @@ import { Project, SyntaxKind } from "ts-morph";
 import type { ConversionManifest, ConversionTarget } from "./manifest.js";
 import { analyzeModule, mapType, constName, resolveTypeViaChecker, resolveStructuralText, csIdent, pascal, registerStringUnionAliases, isStringUnionAlias, registerAliasedTypeMirrors, aliasedTypeMirror, registerFrameShapeCarriers, resetFrameShapeCarriers, registerGenericCarrierStringParams, resetGenericCarrierStringParams, registerGenericCarrierNotnullParams, frameShapeCarrier, frameCarrierNameInUse, type FrameShapeEntry, type FrameShapeMember } from "./transpile.js";
 import { normalizeTypeText, typeNodeToCs } from "./convert-stmt.js";
-import { emitSkeleton, fingerprintSource, parseWeakMapInitializer, type MemberEmission } from "./skeleton-emit.js";
+import { emitSkeleton, fingerprintSource, parseMapInitializer, parseWeakMapInitializer, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature, arrowConstSignature, convertArrowConstBody } from "./convert-module.js";
 import { convertInstanceClass, analyzeInlineIntersection } from "./convert-class.js";
 import { ConversionUnsupported, type NumKind } from "./convert-expr.js";
@@ -1577,6 +1577,14 @@ ${bodyText}    }
         coverageSymbols.push({ name: c.name, status: "converted", detail: "registration-store seam — constructor-keyed metadata; weak keys unobservable for eternal type keys, strong Dictionary mirror" });
       } else {
         coverageSymbols.push({ name: c.name, status: "unresolved", detail: "WeakMap initializer outside the bounded `new WeakMap<K, V>()` shape — the shared emission parse rejects it" });
+      }
+    } else if (c.initializerKind === "NewExpression" && (c.initializerText ?? "").startsWith("new Map<")) {
+      // round-15 wave-G increment-6b — the SHARED parse owns the verdict,
+      // same anti-two-tables doctrine as the WeakMap seam.
+      if (parseMapInitializer(c.initializerText ?? "") !== null) {
+        coverageSymbols.push({ name: c.name, status: "converted", detail: "plain-Map registration storage — module-level mutable state; static readonly Dictionary backing field, exact behavioral mirror" });
+      } else {
+        coverageSymbols.push({ name: c.name, status: "unresolved", detail: "Map initializer outside the bounded `new Map<K, V>()` empty-args shape — the shared emission parse rejects it" });
       }
     } else if (c.initializerKind === "CallExpression" && ((c.initializerText ?? "").startsWith("Symbol(") || (c.initializerText ?? "").startsWith("Symbol.for("))) {
       coverageSymbols.push({ name: c.name, status: "converted", detail: "unique-symbol construction token — static readonly object, reference-identity gate" });

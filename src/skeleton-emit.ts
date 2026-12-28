@@ -28,7 +28,28 @@ import { typeNodeToCs } from "./convert-stmt.js";
  * Returns the key/value type texts verbatim, or null outside the shape.
  */
 export function parseWeakMapInitializer(text: string): { keyTs: string; valTs: string } | null {
-  const prefix = "new WeakMap<";
+  return parseEmptyGenericInit(text, "new WeakMap<");
+}
+
+/**
+ * round-15 wave-G increment-6b — the plain-Map registration-store initializer
+ * parse, same doctrine as the WeakMap one: the exact bounded shape is
+ * `new Map<KEY, VALUE>()` with arbitrary nesting inside the type arguments
+ * and an EMPTY constructor argument list (a entries-seeded Map is outside —
+ * the seeded-literal shape never existed in the conversion surface and stays
+ * loud). Shared with the coverage gate in generate-core — one table, never
+ * two. ENTITY_SERVICES is the primed specimen: module-level mutable storage
+ * mutated through registerEntityService, exact behavioral mirror of the
+ * static readonly Dictionary backing field.
+ */
+export function parseMapInitializer(text: string): { keyTs: string; valTs: string } | null {
+  return parseEmptyGenericInit(text, "new Map<");
+}
+
+/** the shared depth-scanning core — no regex can parse nesting, a depth
+ *  counter can. Returns the key/value type texts verbatim, or null outside
+ *  the empty-args shape. */
+function parseEmptyGenericInit(text: string, prefix: string): { keyTs: string; valTs: string } | null {
   if (!text.startsWith(prefix)) return null;
   // scan from the opening angle: depth 1 at start; the matching close is
   // where depth returns to 0.
@@ -331,6 +352,20 @@ export function emitSkeleton(input: SkeletonInput): string {
         const keyCs = typeNodeToCs(wm.keyTs);
         const valCs = typeNodeToCs(wm.valTs);
         out.push(`    private static readonly global::System.Collections.Generic.Dictionary<${keyCs}, ${valCs}> ${constName(c.name)} = new global::System.Collections.Generic.Dictionary<${keyCs}, ${valCs}>();\n`);
+        anyConst = true;
+      } else if (c.initializerKind === "NewExpression" && (c.initializerText ?? "").startsWith("new Map<")) {
+        // round-15 wave-G increment-6b — plain-Map registration storage: the
+        // reference module-level `new Map<K,V>()` is mutable module state
+        // consumed through the module functions; the static readonly
+        // Dictionary backing field is the exact behavioral mirror (Map IS
+        // strong — no weak-keys doctrine needed here). Type arguments map
+        // through the internal table exactly like the WeakMap seam.
+        const mm = parseMapInitializer(c.initializerText ?? "");
+        if (!mm) continue; // coverage loud — the SHARED parse, never a second table
+        const keyCs = typeNodeToCs(mm.keyTs);
+        const valCs = typeNodeToCs(mm.valTs);
+        out.push(`    private static readonly global::System.Collections.Generic.Dictionary<${keyCs}, ${valCs}> ${constName(c.name)} = new global::System.Collections.Generic.Dictionary<${keyCs}, ${valCs}>();
+`);
         anyConst = true;
       } else if (c.initializerKind === "CallExpression" && ((c.initializerText ?? "").startsWith("Symbol(") || (c.initializerText ?? "").startsWith("Symbol.for("))) {
         // unique-symbol construction token — the reference uses it to gate

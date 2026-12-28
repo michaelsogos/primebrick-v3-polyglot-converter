@@ -1,5 +1,6 @@
 {
   "pipelineVersion": "0.1.0-w01",
+  "generatedAt": "deterministic — never a timestamp",
   "targets": [
     {
       "source": "src/ext-json.ts",
@@ -1550,8 +1551,8 @@
         },
         {
           "name": "ENTITY_SERVICES",
-          "status": "unresolved",
-          "detail": "const initializer kind 'NewExpression' outside the deterministic-data table"
+          "status": "converted",
+          "detail": "plain-Map registration storage — module-level mutable state; static readonly Dictionary backing field, exact behavioral mirror"
         }
       ]
     },
@@ -1561,8 +1562,7 @@
       "symbols": [
         {
           "name": "bigintToNumber",
-          "status": "unresolved",
-          "detail": "unsupported construct: Math.abs(...) — member call on library-domained surface (type 'Math') — engine/library methods convert through the idiom tables or not at all; verbatim passthrough is the fail-open lie"
+          "status": "converted"
         },
         {
           "name": "calculateDelta",

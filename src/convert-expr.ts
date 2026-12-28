@@ -787,6 +787,28 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       const bare = constEmissionName(name);
       return ident(ctx.moduleOpsClass !== undefined ? `${ctx.moduleOpsClass}.${bare}` : bare);
     }
+    if (ctx.internalFunctions !== undefined && ctx.internalFunctions.has(name)) {
+      // round-15 wave-G increment-6b — the method-group value position: an
+      // internal module function referenced as a VALUE (the `val.map(
+      // bigintToNumber)` census — Select projection lambda in the mirror)
+      // needs the same owner-qualified PascalCase the call position already
+      // carries. A C# method group binds exactly like the reference function
+      // value in delegate positions — the behavioral mirror is exact.
+      // The gate is symbol-exact, never the bare name: a parameter or local
+      // SHADOWING the module function's name binds to the local in the
+      // reference exactly like everywhere else — the QueryDsl.cs `field`
+      // parameter census measured the collision as CS0428.
+      const idSym = (node as import("ts-morph").Identifier).getSymbol();
+      const idDecls = idSym?.getDeclarations() ?? [];
+      const shadowsLocal = idDecls.some((d) =>
+        d.getKind() === SyntaxKind.Parameter
+        || (d.getKind() === SyntaxKind.VariableDeclaration && d.getFirstAncestorByKind(SyntaxKind.FunctionDeclaration) !== undefined)
+        || (d.getKind() === SyntaxKind.VariableDeclaration && d.getFirstAncestorByKind(SyntaxKind.ArrowFunction) !== undefined)
+        || (d.getKind() === SyntaxKind.VariableDeclaration && d.getFirstAncestorByKind(SyntaxKind.MethodDeclaration) !== undefined));
+      if (!shadowsLocal && idDecls.some((d) => d.getKind() === SyntaxKind.FunctionDeclaration)) {
+        return ident(ctx.moduleOpsClass !== undefined ? `${ctx.moduleOpsClass}.${pascal(name)}` : pascal(name));
+      }
+    }
     // union-collapse narrowing cast — `entry` declared `string | IndexSpecColumn`
     // collapses to object? in the mirror world (C# has no unions). TypeScript
     // control-flow narrowing then REFINES the type at use sites; the mirror of
@@ -936,6 +958,28 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // chain machinery drops the dead conjunct one level up. numKinds
     // presence IS the non-nullable proof — nullable numerics never register.
     if (isEq || isNeq) {
+      // round-15 wave-G increment-6b — the plainness idiom: `x.constructor === Object`
+      // distinguishes plain objects from class/array instances in the reference.
+      // In the wire domain there is exactly ONE plain-object shape — ExtJsonObject
+      // — so the test folds into the type discrimination exactly (arrays carry
+      // constructor Array, already excluded by the mirror's List shape; host
+      // objects never exist in the conversion domain). Bounded strict to the
+      // exact `.constructor` vs `Object` binary shape, either direction.
+      {
+        const isCtorAccess = (n: import("ts-morph").Node): boolean =>
+          n.getKind() === SyntaxKind.PropertyAccessExpression
+          && (n as import("ts-morph").PropertyAccessExpression).getName() === "constructor";
+        const isObjectIdent = (n: import("ts-morph").Node): boolean =>
+          n.getKind() === SyntaxKind.Identifier && n.getText() === "Object";
+        const ctorSide = isCtorAccess(leftNode) && isObjectIdent(rightNode) ? leftNode
+          : isCtorAccess(rightNode) && isObjectIdent(leftNode) ? rightNode : null;
+        if (ctorSide !== null) {
+          const recv = (ctorSide as import("ts-morph").PropertyAccessExpression).getExpression();
+          const recvCs = convertExpr(recv, ctx);
+          const typeTest: CsExpr = { kind: "is", expr: recvCs, pattern: "global::PrimeBrick.Core.ExtJsonObject" } as CsExpr;
+          return isEq ? typeTest : ({ kind: "un", op: "!", operand: typeTest, postfix: false } as CsExpr);
+        }
+      }
       const isNullishNode = (n: import("ts-morph").Node): boolean =>
         n.getKind() === SyntaxKind.NullKeyword
         || (n.getKind() === SyntaxKind.Identifier && n.getText() === "undefined");
@@ -1383,10 +1427,24 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // field and stays verbatim. type-directed, never the bare name.
     if (propName === "name") {
       const nameRecvText = objNode.getType().getText();
-      if (nameRecvText === "Function" || /^typeof\s/.test(nameRecvText) || nameRecvText === "Type") {
+      // round-15 wave-G increment-6b — the import-ref surface: an aliased
+      // constructor type (EntityClass et al.) prints as `import("…").X` and
+      // the textual gate never fires. The checker-native structural proof is
+      // exact: construct signatures exist only on constructor-shaped types
+      // (probe-measured byte-exact in the testbox: EntityClass resolves 1).
+      if (nameRecvText === "Function" || /^typeof\s/.test(nameRecvText) || nameRecvText === "Type"
+        || objNode.getType().getConstructSignatures().length > 0) {
         return member(convertExpr(objNode, ctx), "Name");
       }
     }
+    // Number.MAX_SAFE_INTEGER — the first numeric-constant library member in
+    // the conversion surface (round-15 wave-G increment-6b: the bigintToNumber
+    // precision guard). JS defines it as exactly 2^53 − 1 — the double literal
+    // is byte-exact the same IEEE value in C#, never an approximation.
+    if (pa.getText() === "Number.MAX_SAFE_INTEGER") {
+      return raw("9007199254740991.0");
+    }
+
     // .size — JS Map/Set cardinality property: the mirror is Count. Same
     // type-direction doctrine as length: only collection receivers rename,
     // anything else keeps the wire name verbatim.
@@ -2205,6 +2263,16 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // positive operand (the measured domain — week-number arithmetic, the
     // dividend is provably non-negative). Negative non-exact divisions are
     // the divergence edge — loud in review, never silent.
+    // Math.abs(x) — the exact BCL mirror, same IEEE semantics over the
+    // numeric domain (round-15 wave-G increment-6b: the bigintToNumber
+    // precision-guard arithmetic in delta-calculator). Static invocation,
+    // arity one — anything else is loud like the rest of the family.
+    if (exprText === "Math.abs") {
+      const arg = args[0];
+      if (!arg || args.length !== 1) throw new ConversionUnsupported("Math.abs() arity violation", "the bounded mirror covers the one-operand shape");
+      return call(member(ident("global::System.Math"), "Abs"), [convertExpr(arg, ctx)]);
+    }
+
     // Math.min/max — the BCL mirror is exact and total: same IEEE double
     // semantics over the same operands, static invocation (the mirror never
     // emits usings — the established pattern).
@@ -3744,8 +3812,18 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
   {
     const cxType = ol.getContextualType();
     if (cxType !== undefined) {
-      const hit = frameShapeCarrier(normalizeTypeText(cxType.getText(ol)));
-      if (hit !== undefined) {
+      const cxNormalized = normalizeTypeText(cxType.getText(ol));
+      const hit = frameShapeCarrier(cxNormalized);
+      // round-15 wave-G increment-6b — named-interface contextuals: the
+      // checker prints the interface NAME (RegisteredEntityService at the
+      // Map.set value position — the measured census), never the structural
+      // shape, and the shape registry keys never match. The converted
+      // interface IS the constructible wire-shape carrier verbatim-by-design
+      // (the mapType uppercase passthrough doctrine) — the interfaceNames
+      // registry is the exact gate, the same one the member machinery uses.
+      const cxSimple = cxNormalized.replace(/^import\("[^"]*"\)\./, "");
+      const interfaceCarrier = hit === undefined && /^[A-Z]\w*$/.test(cxSimple) && ctx.interfaceNames.has(cxSimple) ? cxSimple : undefined;
+      if (hit !== undefined || interfaceCarrier !== undefined) {
         const cxEntries: [string, CsExpr][] = [];
         let cxOk = !hasSpread;
         if (cxOk) {
@@ -3764,7 +3842,8 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
             break;
           }
         }
-        if (cxOk) return { kind: "objinit", typeName: hit.carrierName, entries: narrowNumericEntries(hit.carrierName, cxEntries, ctx) } as CsExpr;
+        const cxCarrier = hit !== undefined ? hit.carrierName : interfaceCarrier!;
+        if (cxOk) return { kind: "objinit", typeName: cxCarrier, entries: narrowNumericEntries(cxCarrier, cxEntries, ctx) } as CsExpr;
       }
     }
   }
