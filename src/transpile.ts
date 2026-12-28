@@ -466,8 +466,35 @@ export function aliasedTypeMirror(name: string): string | undefined {
   return aliasedTypeMirrors.get(name);
 }
 
+/** member-level ` | undefined` noise strip — brace-depth aware. Checker prints
+ *  of structural types annotate every optional member `name?: T | undefined`;
+ *  the frame-registry keys are built noise-free (the scan pipeline strips all),
+ *  so a lookup carrying the noise NEVER matches — the batch-9 mega-frame
+ *  inference-position census (round-15 wave-G increment-5: the repository
+ *  new-Map inferred type argument vs COLUMN_META_SHAPE, probe-exact byte
+ *  equality after strip). Depth-aware, never global: a TOP-LEVEL trailing
+ *  `| undefined` is nullability signal (the resolveStructuralText doctrine),
+ *  only occurrences inside braces are member noise. */
+function stripMemberUndefinedNoise(text: string): string {
+  let out = "";
+  let depth = 0;
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === "{") depth++;
+    else if (ch === "}") depth--;
+    if (depth > 0 && text.startsWith(" | undefined", i)) {
+      i += " | undefined".length;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
 export function mapType(typeText: string): string | null {
-  const t = typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
+  const t = stripMemberUndefinedNoise(typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim());
   const frameHitEarly = FRAME_MAP.get(t);
   if (frameHitEarly !== undefined) return frameHitEarly;
   // anonymous-shape frame carriers — the round-4 registry. One oracle for

@@ -21,7 +21,7 @@
 import type { Expression, Node } from "ts-morph";
 import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr } from "./csharp-emit.js";
-import { csIdent, mapType, FRAME_SHAPES, frameShapeCarrier, normalizeTypeText, registeredFrameShapes, genericCarrierStringParamPositions } from "./transpile.js";
+import { csIdent, mapType, FRAME_SHAPES, frameShapeCarrier, normalizeTypeText, registeredFrameShapes, genericCarrierStringParamPositions, resolveStructuralText } from "./transpile.js";
 import { mapDalMemberType, mapPublicMemberType } from "./support-emit.js";
 // circular by design — recursive-descent mutual recursion, deferred use only
 // (neither module touches the partner's exports at initialization time).
@@ -576,6 +576,64 @@ function convertStringMethod(recv: CsExpr, name: string, args: readonly Expressi
   }
 }
 
+/** depth-aware generic-pair extraction — `Map<K, V>`/`WeakMap<K, V>` checker
+ *  prints split at the TOP-LEVEL comma only. The naive greedy regex splits at
+ *  the LAST comma in the whole text — wrong whenever a nested generic or
+ *  function member carries its own comma (round-15 wave-G increment-5 census:
+ *  structural value shapes with nested Record members). Scanning depth across
+ *  angle/brace/paren/bracket is the exact mechanical answer — the same
+ *  doctrine as the Record-head split in typeNodeToCs. */
+function splitGenericPair(inferredText: string, head: string): [string, string] | null {
+  // top-level nullability tail strip — the SAME doctrine as resolveFallback:
+  // the `??`-position contextual print unions `| undefined` at the OUTERMOST
+  // level (probe-exact: `Map<string, {...}> | undefined`), and the split
+  // anchor never matches otherwise — the any-leak regression family.
+  const inferred = inferredText.trim().replace(/\s*\|\s*undefined$/, "").replace(/\s*\|\s*null$/, "").trim();
+  const open = `${head}<`;
+  if (!inferred.startsWith(open) || !inferred.endsWith(">")) return null;
+  const inner = inferred.slice(open.length, -1);
+  let angle = 0; let brace = 0; let paren = 0; let bracket = 0;
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i]!;
+    if (ch === "<") angle++;
+    else if (ch === ">") angle--;
+    else if (ch === "{") brace++;
+    else if (ch === "}") brace--;
+    else if (ch === "(") paren++;
+    else if (ch === ")") paren--;
+    else if (ch === "[") bracket++;
+    else if (ch === "]") bracket--;
+    else if (ch === "," && angle === 0 && brace === 0 && paren === 0 && bracket === 0) {
+      return [inner.slice(0, i).trim(), inner.slice(i + 1).trim()];
+    }
+  }
+  return null;
+}
+
+/** explicit type-argument resolution — text-table first, checker-structural
+ *  retry: computed types (indexed access et al.) never resolve from their
+ *  source text — the compiler's own evaluation prints the structural shape
+ *  and the frame registry answers (the SAME declType doctrine as
+ *  convert-stmt, composed here for generic-instantiation positions — the
+ *  resolveSelectorProps explicit `Map<string, EntityPersistenceMeta["columns"]
+ *  [string]>` census, round-15 wave-G increment-5). */
+function resolveTypeArgNode(ta: import("ts-morph").TypeNode): string {
+  // the annotation oracle — typeNodeToCs recurses generic heads depth-aware
+  // and delegates leaves to mapType (the frame registry included), the SAME
+  // declType doctrine as convert-stmt: text first, checker-structural retry.
+  // The resolveFallback shortcut is wrong here — its verbatim uppercase
+  // passthrough swallows computed types whole (the indexed-access inside
+  // nested Map type arguments, round-15 wave-G increment-5 probe-exact).
+  try {
+    return typeNodeToCs(ta.getText());
+  } catch (e) {
+    if (!(e instanceof ConversionUnsupported)) throw e;
+    const structural = resolveStructuralText(ta);
+    if (structural !== null) return typeNodeToCs(structural);
+    throw e;
+  }
+}
+
 /**
  * type-text fallback resolution — for type positions the static table does
  * not cover: checker-inferred texts arrive import-qualified or undefined-
@@ -591,6 +649,19 @@ function resolveFallback(text: string): string {
   // type resolves to string and the cast positions erase.
   if (/^keyof\s+/.test(t)) return "string";
   t = t.replace(/\s*\|\s*undefined$/, "").replace(/\s*\|\s*null$/, "").trim();
+  // round-15 wave-G increment-5 — the string-or-array primitive union erasure,
+  // the SAME ratified rule as convert-class annotationToCs M2 (the matchBy
+  // family) applied at every type-resolution position: the union admits
+  // exactly a string or a string array, the reference consumption is ALWAYS
+  // runtime typeof discrimination (repository.ts:2553 probe), never static
+  // knowledge — object? is the honest erasure and the consumption mirrors
+  // discriminate via is-patterns. Bounded exact-shape: two members, string
+  // plus one string-array spelling — anything wider stays loud.
+  if (t.includes("|")) {
+    const members = t.split("|").map((mm) => mm.trim().replace(/\s+/g, " "));
+    const isStringArraySpelling = (mm: string) => mm === "readonly string[]" || mm === "string[]" || mm === "ReadonlyArray<string>" || mm === "Array<string>";
+    if (members.length === 2 && members.some((mm) => mm === "string") && members.some(isStringArraySpelling)) return "object?";
+  }
   if (/^[A-Za-z_]\w*(<[^;{}]*>)?(\[\])?$/.test(t)) {
     const arr = t.endsWith("[]");
     const base = arr ? t.slice(0, -2) : t;
@@ -3138,10 +3209,10 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // strong Dictionary is the exact behavioral mirror. Coverage-noted.
       let typeArgs = ne.getTypeArguments().map((ta) => ta.getText());
       if (typeArgs.length === 0) {
-        const inferred = ne.getType().getText();
-        const m = /^WeakMap<(.+),\s*(.+)>$/.exec(inferred);
-        if (!m) throw new ConversionUnsupported("new WeakMap without type arguments", `contextual inference failed — inferred '${inferred.slice(0, 60)}'`);
-        typeArgs = [m[1]!, m[2]!];
+        const inferred = ne.getType().getText(undefined, ts.TypeFormatFlags.NoTruncation);
+        const pair = splitGenericPair(inferred, "WeakMap");
+        if (!pair) throw new ConversionUnsupported("new WeakMap without type arguments", `contextual inference failed — inferred '${inferred.slice(0, 60)}'`);
+        typeArgs = [pair[0], pair[1]];
       }
       if (typeArgs.length !== 2) throw new ConversionUnsupported("new WeakMap without type arguments", "the dictionary mirror requires the explicit instantiation");
       const k = mapType(typeArgs[0]!) ?? resolveFallback(typeArgs[0]!);
@@ -3155,21 +3226,27 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         // where the plain checker prints Map<any, any> (object-literal field
         // positions — the batch-12 ensureMeta family). Contextual first,
         // inferred second, never a verbatim-any leak.
-        const contextual = (ne as unknown as { getContextualType(): { getText(): string } | undefined }).getContextualType?.();
-        const ctext = contextual?.getText() ?? "";
-        const cm = /^Map<(.+),\s*(.+)>$/.exec(ctext);
-        if (cm) {
-          typeArgs = [cm[1]!, cm[2]!];
+        const contextual = (ne as unknown as { getContextualType(): { getText(enclosingNode?: unknown, flags?: number): string } | undefined }).getContextualType?.();
+        // NoTruncation is load-bearing here, never cosmetic: a truncated
+        // checker print never balances braces, the depth-aware split fails,
+        // and the inference fallback leaks `any` type arguments into the
+        // mirror — a type that does not exist there (the resolveSelectorProps
+        // `?? new Map()` census, round-15 wave-G increment-5).
+        const ctext = contextual?.getText(undefined, ts.TypeFormatFlags.NoTruncation) ?? "";
+        const cpair = splitGenericPair(ctext, "Map");
+        if (cpair) {
+          typeArgs = [cpair[0], cpair[1]];
         } else {
-          const inferred = ne.getType().getText();
-          const m = /^Map<(.+),\s*(.+)>$/.exec(inferred);
-          if (!m) throw new ConversionUnsupported("new Map without type arguments", `contextual inference failed — inferred '${inferred.slice(0, 60)}'`);
-          typeArgs = [m[1]!, m[2]!];
+          const inferred = ne.getType().getText(undefined, ts.TypeFormatFlags.NoTruncation);
+          const pair = splitGenericPair(inferred, "Map");
+          if (!pair) throw new ConversionUnsupported("new Map without type arguments", `contextual inference failed — inferred '${inferred.slice(0, 60)}'`);
+          typeArgs = [pair[0], pair[1]];
         }
       }
       if (typeArgs.length !== 2) throw new ConversionUnsupported("new Map without type arguments", "the dictionary mirror requires the explicit instantiation");
-      const k = mapType(typeArgs[0]!) ?? resolveFallback(typeArgs[0]!);
-      const v = mapType(typeArgs[1]!) ?? resolveFallback(typeArgs[1]!);
+      const explicitNodes = ne.getTypeArguments();
+      const k = explicitNodes.length === 2 ? resolveTypeArgNode(explicitNodes[0]!) : (mapType(typeArgs[0]!) ?? resolveFallback(typeArgs[0]!));
+      const v = explicitNodes.length === 2 ? resolveTypeArgNode(explicitNodes[1]!) : (mapType(typeArgs[1]!) ?? resolveFallback(typeArgs[1]!));
       // round-15 W-F increment-14 C4 — Map-constructor entry tuples ARE
       // key-value pairs by reference semantics: `.map((spec) => [k, v])`
       // feeds entries to the constructor. The bare array literal is a
