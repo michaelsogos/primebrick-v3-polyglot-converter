@@ -1,6 +1,5 @@
 {
   "pipelineVersion": "0.1.0-w01",
-  "generatedAt": "deterministic — never a timestamp",
   "targets": [
     {
       "source": "src/ext-json.ts",
@@ -1529,6 +1528,90 @@
       ]
     },
     {
+      "source": "src/entity/entity-registry.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/EntityRegistry.cs",
+      "symbols": [
+        {
+          "name": "entityApiName",
+          "status": "converted"
+        },
+        {
+          "name": "registerEntityService",
+          "status": "converted"
+        },
+        {
+          "name": "lookupEntityService",
+          "status": "converted"
+        },
+        {
+          "name": "RegisteredEntityService",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "ENTITY_SERVICES",
+          "status": "unresolved",
+          "detail": "const initializer kind 'NewExpression' outside the deterministic-data table"
+        }
+      ]
+    },
+    {
+      "source": "src/audit/delta-calculator.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DeltaCalculator.cs",
+      "symbols": [
+        {
+          "name": "bigintToNumber",
+          "status": "unresolved",
+          "detail": "unsupported construct: Math.abs(...) — member call on library-domained surface (type 'Math') — engine/library methods convert through the idiom tables or not at all; verbatim passthrough is the fail-open lie"
+        },
+        {
+          "name": "calculateDelta",
+          "status": "converted"
+        },
+        {
+          "name": "calculateDeltaWithForcedFields",
+          "status": "converted"
+        }
+      ]
+    },
+    {
+      "source": "src/schema-diff/patch-naming.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/PatchNaming.cs",
+      "symbols": [
+        {
+          "name": "utcTimestampForFilename",
+          "status": "unresolved",
+          "detail": "parameter 'd' default kind 'NewExpression' outside the literal table"
+        },
+        {
+          "name": "slugifyPatchSegment",
+          "status": "converted"
+        },
+        {
+          "name": "patchSlugFromDiff",
+          "status": "unresolved",
+          "detail": "unsupported construct: destructured lambda parameter arity ≠ 2 — the prologue-extraction mirror covers the entries pair only — no fragment ledger entry for structural hash abc521284ed557d4"
+        },
+        {
+          "name": "buildPatchFilename",
+          "status": "unresolved",
+          "detail": "parameter 'd' default kind 'NewExpression' outside the literal table"
+        },
+        {
+          "name": "patchNameFromFilename",
+          "status": "converted"
+        },
+        {
+          "name": "sha256Hex",
+          "status": "converted"
+        },
+        {
+          "name": "normalizePatchEol",
+          "status": "converted"
+        }
+      ]
+    },
+    {
       "source": "src/repository/repository.ts",
       "targetFile": "src/PrimeBrick.Dal.Pg/Generated/Repository.cs",
       "symbols": [
@@ -1620,7 +1703,7 @@
         {
           "name": "Repository",
           "status": "unresolved",
-          "detail": "instance-class emitted with 32 unresolved member(s) — emitEntityEvent body: unsupported construct: bare call 'entityApiName(...)'; fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findById: unsupported construct: parameter 'id' of findById; findAll: unsupported construct: return type of findAll; vectorSearch: unsupported construct: parameter 'queryVector' of vectorSear; findByPage body: unsupported construct: type fallback 'Array<TResult & { _tot; sequenceRevive body: unsupported construct: type fallback '\"sez\" | \"sez2\" | \"sez3; sequenceReviveAxesUpdate body: unsupported construct: type fallback 'ValidationError & { is; sequenceAnalyze body: unsupported construct: Promise.all(...); enforceSecuredUniqueness body: unsupported construct: bare call 'assertSecuredUniqueValues(; withSeqTx: unsupported construct: parameter 'fn' of withSeqTx; materializeExprSequence body: unsupported construct: bare call 'sha256Hex(...)'; sequenceSpecFor: unsupported construct: return type of sequenceSpecFor; allocateAndRender: unsupported construct: parameter 'spec' of allocateAndRender; resolveSeqColumns: unsupported construct: parameter 'mode' of resolveSeqColumns; resolveSeqRows: unsupported construct: parameter 'mode' of resolveSeqRows; distinctAuditActors body: unsupported construct: String({}); add body: unsupported construct: bare call 'partitionSecuredKeys(...)'; uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration; resolveBulkMatchColumns body: unsupported construct: items.findIndex(...); extractExpectedVersions body: unsupported construct: new Array<...>(1 args); update body: unsupported construct: type fallback 'Promise<{ rows: unknow; delete body: unsupported construct: bare call 'calculateDeltaWithForcedFi; restore body: unsupported construct: bare call 'calculateDeltaWithForcedFi; hardDelete body: unsupported construct: Object.fromEntries(...); clone: unsupported construct: generic constraint 'extends object & ; addMany body: unsupported construct: type fallback 'Promise<{ rows: unknow; deleteMany body: unsupported construct: crypto.randomUUID(...); hardDeleteMany body: unsupported construct: crypto.randomUUID(...); restoreMany body: unsupported construct: crypto.randomUUID(...); updateMany body: unsupported construct: type fallback 'Promise<{ rows: unknow; getClient body: unsupported construct: Object.assign(...)"
+          "detail": "instance-class emitted with 28 unresolved member(s) — fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findById: unsupported construct: parameter 'id' of findById; findAll: unsupported construct: return type of findAll; vectorSearch: unsupported construct: parameter 'queryVector' of vectorSear; findByPage body: unsupported construct: type fallback 'Array<TResult & { _tot; sequenceRevive body: unsupported construct: type fallback '\"sez\" | \"sez2\" | \"sez3; sequenceReviveAxesUpdate body: unsupported construct: type fallback 'ValidationError & { is; sequenceAnalyze body: unsupported construct: Promise.all(...); enforceSecuredUniqueness body: unsupported construct: bare call 'assertSecuredUniqueValues(; withSeqTx: unsupported construct: parameter 'fn' of withSeqTx; sequenceSpecFor: unsupported construct: return type of sequenceSpecFor; allocateAndRender: unsupported construct: parameter 'spec' of allocateAndRender; resolveSeqColumns: unsupported construct: parameter 'mode' of resolveSeqColumns; resolveSeqRows: unsupported construct: parameter 'mode' of resolveSeqRows; distinctAuditActors body: unsupported construct: String({}); add body: unsupported construct: bare call 'partitionSecuredKeys(...)'; uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration; resolveBulkMatchColumns body: unsupported construct: items.findIndex(...); extractExpectedVersions body: unsupported construct: new Array<...>(1 args); update body: unsupported construct: type fallback 'Promise<{ rows: unknow; hardDelete body: unsupported construct: Object.fromEntries(...); clone: unsupported construct: generic constraint 'extends object & ; addMany body: unsupported construct: type fallback 'Promise<{ rows: unknow; deleteMany body: unsupported construct: crypto.randomUUID(...); hardDeleteMany body: unsupported construct: crypto.randomUUID(...); restoreMany body: unsupported construct: crypto.randomUUID(...); updateMany body: unsupported construct: type fallback 'Promise<{ rows: unknow; getClient body: unsupported construct: Object.assign(...)"
         },
         {
           "name": "Queryable",

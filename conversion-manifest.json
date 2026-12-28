@@ -306,6 +306,48 @@
       }
     },
     {
+      "source": "src/entity/entity-registry.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/EntityRegistry.cs",
+      "memberSemantics": "internal",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "entityApiName": "EntityRegistry.EntityApiName",
+        "registerEntityService": "EntityRegistry.RegisterEntityService",
+        "lookupEntityService": "EntityRegistry.LookupEntityService"
+      }
+    },
+    {
+      "source": "src/audit/delta-calculator.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/DeltaCalculator.cs",
+      "memberSemantics": "internal",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "calculateDelta": "DeltaCalculator.CalculateDelta",
+        "calculateDeltaWithForcedFields": "DeltaCalculator.CalculateDeltaWithForcedFields"
+      }
+    },
+    {
+      "source": "src/schema-diff/patch-naming.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/PatchNaming.cs",
+      "memberSemantics": "internal",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "utcTimestampForFilename": "PatchNaming.UtcTimestampForFilename",
+        "slugifyPatchSegment": "PatchNaming.SlugifyPatchSegment",
+        "patchSlugFromDiff": "PatchNaming.PatchSlugFromDiff",
+        "buildPatchFilename": "PatchNaming.BuildPatchFilename",
+        "patchNameFromFilename": "PatchNaming.PatchNameFromFilename",
+        "sha256Hex": "PatchNaming.Sha256Hex",
+        "normalizePatchEol": "PatchNaming.NormalizePatchEol"
+      }
+    },
+    {
       "source": "src/repository/repository.ts",
       "referenceRepo": "dal",
       "targetNamespace": "PrimeBrick.Dal.Pg",

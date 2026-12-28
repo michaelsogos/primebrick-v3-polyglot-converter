@@ -53,7 +53,8 @@ describe("round-15 wave-F increment-11 — author-written type-assertion mirrors
     assert.ok(emission.length > 1000, "emission vacuous — the spec never measures a missing module");
     // the method region: AuditEntityId returns BigInteger? — the return of v
     // must carry the explicit conversion the reference author wrote.
-    const auditRegion = emission.slice(emission.indexOf("AuditEntityId"), emission.indexOf("AuditEntityId") + 3000);
+    const auditAt = emission.indexOf("BigInteger? AuditEntityId(");  // the definition, never the call sites (wave-G: write bodies call the helper)
+    const auditRegion = emission.slice(auditAt, auditAt + 3000);
     assert.ok(auditRegion.includes("return"), "AuditEntityId emission missing — the method must exist");
     assert.ok(
       !/return\s+v\s*;/.test(auditRegion),

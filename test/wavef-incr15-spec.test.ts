@@ -38,7 +38,8 @@ test("W2 — WriteOptions never instantiated with object? — the notnull-constr
 
 test("W3 — auditEntityId element access on the nullable record mirrors as conditional access", { timeout: 60_000 }, () => {
   const repo = readFileSync(join(DAL_CS, "Repository.cs"), "utf8");
-  const region = repo.slice(repo.indexOf("AuditEntityId"), repo.indexOf("AuditEntityId") + 1200);
+  const methodAt = repo.indexOf("BigInteger? AuditEntityId(");  // the method definition, never the call sites (wave-G: delete/restore bodies call the helper)
+  const region = repo.slice(methodAt, methodAt + 1600);
   const conditional = /\w+\?\["id"\]/.test(region);
   assert.ok(conditional, "conditional element access `r?[\"id\"]` missing — the dropped optional chain dereferences null");
 });
