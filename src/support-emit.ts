@@ -1681,6 +1681,61 @@ export function convertTypeAliasCarrier(
 
 
 /**
+ * round-15 wave-G increment-4 — inline-intersection signature carrier.
+ * The reference write-path signatures carry INLINE intersections of object-
+ * shaped aliases (`(WriteOptions | AuditableWriteOptions) &
+ * MatchByOptions<TEntity>`) — no alias declaration exists to convert, so the
+ * carrier synthesizes here from the resolved member declarations. The
+ * flattening is lossless by construction (intersection of flat field sets IS
+ * the union of the fields — TypeScript rejects conflicting members at the
+ * type level, so no override semantics exist to mirror). Naming is the
+ * deterministic concatenation the shared analysis produces — never improvised.
+ * Member types map through the SAME mapper as the alias carriers — the keyof
+ * one-or-many union erases to object? by the ratified evaporation rule
+ * (mapDalMemberType: the union admits runtime discrimination only, exactly
+ * like the reference typeof normalization).
+ */
+export function convertInlineIntersectionCarrier(
+  carrierName: string,
+  memberDecls: readonly (import("ts-morph").TypeAliasDeclaration | import("ts-morph").InterfaceDeclaration)[],
+  memberMapper: (typeText: string, optional: boolean) => string = mapPublicMemberType,
+): string {
+  // merge fields in member order; name collisions collapse to the later
+  // member (unreachable in the bounded family — intersections with genuinely
+  // conflicting fields are type errors in the reference itself).
+  const fields = new Map<string, { readonly typeText: string; readonly optional: boolean }>();
+  for (const decl of memberDecls) {
+    if (decl.getKind() === SyntaxKind.TypeAliasDeclaration) {
+      const aliased = (decl as import("ts-morph").TypeAliasDeclaration).getTypeNode();
+      if (!aliased || aliased.getKind() !== SyntaxKind.TypeLiteral) {
+        throw new Error(`inline-intersection member ${decl.getSymbol()?.getName()} is not an object-literal alias — outside the bounded shape`);
+      }
+      for (const m of (aliased as import("ts-morph").TypeLiteralNode).getMembers()) {
+        if (m.getKind() !== SyntaxKind.PropertySignature) continue;
+        const prop = m as import("ts-morph").PropertySignature;
+        fields.set(prop.getName(), { typeText: prop.getTypeNode()?.getText() ?? "unknown", optional: prop.hasQuestionToken() });
+      }
+    } else {
+      for (const prop of (decl as import("ts-morph").InterfaceDeclaration).getProperties()) {
+        fields.set(prop.getName(), { typeText: prop.getTypeNode()?.getText() ?? "unknown", optional: prop.hasQuestionToken() });
+      }
+    }
+  }
+  const lines: string[] = [];
+  lines.push(`/// <summary>Flattened carrier of the reference inline intersection — the write-path options signature family (round-15 wave-G inc-4).</summary>`);
+  lines.push(`public sealed class ${carrierName}\n{\n`);
+  for (const [propName, info] of fields) {
+    const mapped = memberMapper(info.typeText, info.optional);
+    const needsNullForgiving = !info.optional && isReferenceMapped(mapped) && !mapped.endsWith("?");
+    const zeroInit = needsNullForgiving ? " = null!;" : ";";
+    lines.push(`    /// <summary>Wire field ${propName}.</summary>\n`);
+    lines.push(`    public ${mapped} ${csIdent(propName)}${zeroInit}\n`);
+  }
+  lines.push("}\n");
+  return lines.join("\n");
+}
+
+/**
  * Discriminated-union flattened carrier — closed unions of object-literal
  * cases (the FilterExpr/SortingExpr/FieldProjector family). DESIGN LEDGERED:
  * the runtime truth in the reference is a plain object with a tag — TS union

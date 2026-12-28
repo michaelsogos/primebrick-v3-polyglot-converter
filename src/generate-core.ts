@@ -12,9 +12,9 @@ import { analyzeModule, mapType, constName, resolveTypeViaChecker, resolveStruct
 import { normalizeTypeText, typeNodeToCs } from "./convert-stmt.js";
 import { emitSkeleton, fingerprintSource, parseWeakMapInitializer, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature, arrowConstSignature, convertArrowConstBody } from "./convert-module.js";
-import { convertInstanceClass } from "./convert-class.js";
+import { convertInstanceClass, analyzeInlineIntersection } from "./convert-class.js";
 import { ConversionUnsupported, type NumKind } from "./convert-expr.js";
-import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertInternalInterfaceCarrier, convertUnionFlattenedCarrier, analyzeUnionMembers, convertStringEnum, convertPortInterface, mapDalMemberType, mapPublicMemberType, isReferenceMapped, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
+import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertInternalInterfaceCarrier, convertUnionFlattenedCarrier, convertInlineIntersectionCarrier, analyzeUnionMembers, convertStringEnum, convertPortInterface, mapDalMemberType, mapPublicMemberType, isReferenceMapped, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
   SPREAD_TYPE, FRAME_CARRIERS, MAP_ACCESS_TYPE, TYPE_ERROR_TYPE, LIST_CHAIN_TYPE, INTL_PART_TYPE, JS_DATE_TYPE, REGEX_EXEC_TYPE, escapeCarrierDocXml } from "./support-emit.js";
 import { emitStatements } from "./csharp-emit.js";
 import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
@@ -1633,6 +1633,50 @@ ${bodyText}    }
       throw new Error(`internal type-alias carrier ${alias.getName()} conversion loud: ${(e as Error).message}`);
     }
   }
+  // round-15 wave-G increment-4 — inline-intersection signature carriers.
+  // Class method parameters typed by INLINE intersections (the write-path
+  // options family — `(WriteOptions | AuditableWriteOptions) &
+  // MatchByOptions<TEntity>`) have no alias declaration to convert: the
+  // flattened carrier synthesizes here from the resolved member
+  // declarations, demand-gated exactly like the internal alias carriers
+  // (the preScanText already carries the member parameter csTypes — a
+  // carrier whose consuming method never converts never materializes).
+  for (const cls of analysis.classes) {
+    for (const method of cls.getMethods()) {
+      for (const param of method.getParameters()) {
+        const tn = param.getTypeNode();
+        if (!tn || tn.getKind() !== SyntaxKind.IntersectionType) continue;
+        const analyzed = analyzeInlineIntersection(tn as import("ts-morph").IntersectionTypeNode);
+        if (!analyzed) continue;
+        if (!preScanText.includes(analyzed.carrierName)) continue;
+        if (internalAliasTypes.some((t) => t.includes(`class ${analyzed.carrierName}`))) continue;
+        const memberDecls: (import("ts-morph").TypeAliasDeclaration | import("ts-morph").InterfaceDeclaration)[] = [];
+        let resolutionFailure: string | null = null;
+        for (const mn of analyzed.memberNodes) {
+          if (mn.getKind() !== SyntaxKind.TypeReference) { resolutionFailure = `member node kind ${mn.getKindName()} outside the bounded shape`; break; }
+          const nameNode = (mn as import("ts-morph").TypeReferenceNode).getTypeName();
+          const rawSym = nameNode.getSymbol();
+          const sym = rawSym?.getAliasedSymbol() ?? rawSym;
+          const decl = sym?.getDeclarations()[0];
+          if (!decl || (decl.getKind() !== SyntaxKind.TypeAliasDeclaration && decl.getKind() !== SyntaxKind.InterfaceDeclaration)) {
+            resolutionFailure = `member ${nameNode.getText()} resolves to ${decl?.getKindName() ?? "nothing"} — not an object-shaped alias/interface`;
+            break;
+          }
+          memberDecls.push(decl as import("ts-morph").TypeAliasDeclaration | import("ts-morph").InterfaceDeclaration);
+        }
+        if (resolutionFailure !== null) {
+          throw new Error(`inline-intersection carrier ${analyzed.carrierName} resolution loud: ${resolutionFailure}`);
+        }
+        try {
+          const imapper = target.memberSemantics === "internal" ? mapDalMemberType : undefined;
+          internalAliasTypes.push(imapper ? convertInlineIntersectionCarrier(analyzed.carrierName, memberDecls, imapper) : convertInlineIntersectionCarrier(analyzed.carrierName, memberDecls));
+        } catch (e) {
+          throw new Error(`inline-intersection carrier ${analyzed.carrierName} conversion loud: ${(e as Error).message}`);
+        }
+      }
+    }
+  }
+
   // anonymous-shape frame carriers (round-4 machinery) — the shapes the
   // prescan registered materialize here, scan-gated exactly like the alias
   // carriers: a carrier whose consuming function failed conversion never

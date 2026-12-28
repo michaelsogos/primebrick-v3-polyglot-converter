@@ -40,6 +40,64 @@ export interface ClassConversionResult {
   readonly convertedMembers: number;
 }
 
+/** round-15 wave-G increment-4 — inline-intersection analysis, SHARED between
+ *  the signature conversion (annotationToCs) and the scan-side carrier
+ *  emission (generate-core) — one analysis, one name, never two tables.
+ *  Bounded shape: every member is an object-shaped type reference after the
+ *  checker-proven union collapse; the carrier name is the concatenation of
+ *  the collapsed member names in source order (deterministic, never
+ *  improvised). Returns null outside the bounded shape — the loud path owns
+ *  everything else. */
+export function analyzeInlineIntersection(
+  node: import("ts-morph").IntersectionTypeNode,
+): { readonly carrierName: string; readonly memberNames: readonly string[]; readonly memberNodes: readonly import("ts-morph").TypeNode[] } | null {
+  const members = node.getTypeNodes();
+  const names: string[] = [];
+  const nodes: import("ts-morph").TypeNode[] = [];
+  for (const m of members) {
+    let cur = m;
+    // parenthesized members unwrap — `(A | B) & C` prints the union nested.
+    while (cur.getKind() === SyntaxKind.ParenthesizedType) {
+      cur = (cur as import("ts-morph").ParenthesizedTypeNode).getTypeNode();
+    }
+    if (cur.getKind() === SyntaxKind.UnionType) {
+      const parts = (cur as import("ts-morph").UnionTypeNode).getTypeNodes();
+      if (parts.length !== 2) return null;
+      const [pa, pb] = parts;
+      let survivor: import("ts-morph").TypeNode | undefined;
+      if (pa!.getType().isAssignableTo(pb!.getType())) survivor = pb;
+      else if (pb!.getType().isAssignableTo(pa!.getType())) survivor = pa;
+      if (survivor === undefined) return null;
+      cur = survivor;
+    }
+    if (cur.getKind() !== SyntaxKind.TypeReference) return null;
+    const refName = (cur as import("ts-morph").TypeReferenceNode).getTypeName().getText();
+    // object-shaped alias gate: the reference must resolve to a type alias
+    // whose body is an object literal — the flattening is lossless only over
+    // flat field sets. Interface declarations join the same family (the
+    // WriteOptions census: type aliases in types.ts).
+    // import-alias resolution — a cross-module reference's local symbol
+    // declares only the ImportSpecifier; the object-shape gate must see the
+    // REAL declaration through the alias chain (the generate-core:330
+    // precedent — never a bare name match).
+    const rawSym = (cur as import("ts-morph").TypeReferenceNode).getTypeName().getSymbol();
+    const sym = rawSym?.getAliasedSymbol() ?? rawSym;
+    const decl = sym?.getDeclarations()[0];
+    if (!decl) return null;
+    const k = decl.getKind();
+    if (k === SyntaxKind.TypeAliasDeclaration) {
+      const aliased = (decl as import("ts-morph").TypeAliasDeclaration).getTypeNode();
+      if (!aliased || aliased.getKind() !== SyntaxKind.TypeLiteral) return null;
+    } else if (k !== SyntaxKind.InterfaceDeclaration) {
+      return null;
+    }
+    names.push(refName);
+    nodes.push(cur);
+  }
+  if (names.length < 2) return null;
+  return { carrierName: names.join(""), memberNames: names, memberNodes: nodes };
+}
+
 /** annotation → C# type with checker fallback — same rule as internalSignature. */
 function annotationToCs(typeNode: TypeNode | undefined): string {
   const text = typeNode?.getText() ?? "unknown";
@@ -58,6 +116,39 @@ function annotationToCs(typeNode: TypeNode | undefined): string {
       if (pa!.getType().isAssignableTo(pb!.getType())) return annotationToCs(pb);
       if (pb!.getType().isAssignableTo(pa!.getType())) return annotationToCs(pa);
     }
+  }
+  // round-15 wave-G increment-4 M1 — inline INTERSECTION annotations in
+  // signature position (the write-path family: `(WriteOptions |
+  // AuditableWriteOptions) & MatchByOptions<TEntity>`). The composition of
+  // two ratified mechanisms, never a new invention: union members inside the
+  // intersection collapse by the same checker-proven assignability rule as
+  // the top-level union branch above; the surviving object-shaped references
+  // flatten into a deterministic carrier (the scan-side emission doctrine —
+  // concatenated member names, source order, never improvised). Anything
+  // outside the bounded shape (non-object members, uncollapsible unions)
+  // falls through to the loud path exactly like before.
+  if (typeNode && typeNode.getKind() === SyntaxKind.IntersectionType) {
+    const analyzed = analyzeInlineIntersection(typeNode as import("ts-morph").IntersectionTypeNode);
+    if (analyzed !== null) return analyzed.carrierName;
+  }
+  // round-15 wave-G increment-4 M2 — primitive string-or-array union erasure
+  // (the matchBy family: `string | readonly string[] | undefined`). The union
+  // never collapses (neither member IS-A the other) and no carrier doctrine
+  // exists for primitive unions — but the reference consumption is ALWAYS
+  // runtime discrimination (typeof === "string" ternary normalization, probe
+  // repository.ts:2553), never static. The honest mirror is object? — the
+  // same erasure TypeScript itself performs at runtime — and the body mirror
+  // discriminates via `is string` exactly like the reference typeof.
+  if (typeNode && typeNode.getKind() === SyntaxKind.UnionType) {
+    const parts = (typeNode as import("ts-morph").UnionTypeNode).getTypeNodes();
+    const stringish = (tn: import("ts-morph").TypeNode): boolean => {
+      const k = tn.getKind();
+      if (k === SyntaxKind.StringKeyword) return true;
+      const tx = tn.getText().replace(/\s+/g, " ").trim();
+      return tx === "readonly string[]" || tx === "string[]" || tx === "ReadonlyArray<string>" || tx === "Array<string>";
+    };
+    const meaningful = parts.filter((pp) => pp.getKind() !== SyntaxKind.UndefinedKeyword && pp.getKind() !== SyntaxKind.NullKeyword);
+    if (meaningful.length === 2 && meaningful.every(stringish)) return "object?";
   }
   // typeof-token type query — `typeof REPO_INTERNAL` is the identity-token
   // type; the converted token is object-typed, so the parameter is object.
