@@ -52,6 +52,39 @@
       ]
     },
     {
+      "source": "src/field-ciphertext.ts",
+      "targetFile": "src/PrimeBrick.Core/Generated/FieldCiphertext.cs",
+      "symbols": [
+        {
+          "name": "isFieldCiphertext",
+          "status": "converted"
+        },
+        {
+          "name": "parseFieldCiphertext",
+          "status": "converted"
+        },
+        {
+          "name": "buildFieldCiphertext",
+          "status": "converted"
+        },
+        {
+          "name": "FieldCiphertextFormatError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "ParsedFieldCiphertext",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "FIELD_CRYPTO_VERSION",
+          "status": "converted",
+          "detail": "deterministic data const"
+        }
+      ]
+    },
+    {
       "source": "src/sequence.ts",
       "targetFile": "src/PrimeBrick.Core/Generated/Sequence.cs",
       "symbols": [
@@ -1529,6 +1562,120 @@
       ]
     },
     {
+      "source": "src/crypto/field-key-custody.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/FieldKeyCustody.cs",
+      "symbols": [
+        {
+          "name": "isFleKeyDestroyed",
+          "status": "converted"
+        },
+        {
+          "name": "FleKeyDestroyedError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "FleCustodyNotConfiguredError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "FleSubjectRequiredError",
+          "status": "converted",
+          "detail": "error-class idiom — message byte-exact, this.name dropped by design"
+        },
+        {
+          "name": "FieldKeyCustodyPort",
+          "status": "converted",
+          "detail": "behavioral port interface — verbatim members"
+        }
+      ]
+    },
+    {
+      "source": "src/crypto/field-write-path.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/FieldWritePath.cs",
+      "symbols": [
+        {
+          "name": "partitionSecuredKeys",
+          "status": "converted"
+        },
+        {
+          "name": "sealSecuredValues",
+          "status": "converted"
+        },
+        {
+          "name": "writeExtRow",
+          "status": "converted"
+        },
+        {
+          "name": "readExtRow",
+          "status": "converted"
+        },
+        {
+          "name": "openSealedValues",
+          "status": "converted"
+        },
+        {
+          "name": "SecuredWriteValue",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "SecuredPartition",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "SealedExtValues",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "quoteIdent",
+          "status": "converted",
+          "detail": "arrow-function const — internal static method conversion"
+        }
+      ]
+    },
+    {
+      "source": "src/crypto/field-read-path.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/FieldReadPath.cs",
+      "symbols": [
+        {
+          "name": "rowCarriesCiphertext",
+          "status": "converted"
+        },
+        {
+          "name": "openRowsSecuredInPlace",
+          "status": "converted"
+        },
+        {
+          "name": "deserializeSecuredScalarsInPlace",
+          "status": "converted"
+        },
+        {
+          "name": "OpenRowsInput",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "ENC_PREFIX",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "NUMERIC_PGTYPES",
+          "status": "converted",
+          "detail": "deterministic data set — ordered-set emission"
+        },
+        {
+          "name": "BOOLEAN_PGTYPES",
+          "status": "converted",
+          "detail": "deterministic data set — ordered-set emission"
+        }
+      ]
+    },
+    {
       "source": "src/entity/entity-registry.ts",
       "targetFile": "src/PrimeBrick.Dal.Pg/Generated/EntityRegistry.cs",
       "symbols": [
@@ -1703,7 +1850,7 @@
         {
           "name": "Repository",
           "status": "unresolved",
-          "detail": "instance-class emitted with 28 unresolved member(s) — fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findById: unsupported construct: parameter 'id' of findById; findAll: unsupported construct: return type of findAll; vectorSearch: unsupported construct: parameter 'queryVector' of vectorSear; findByPage body: unsupported construct: type fallback 'Array<TResult & { _tot; sequenceRevive body: unsupported construct: type fallback '\"sez\" | \"sez2\" | \"sez3; sequenceReviveAxesUpdate body: unsupported construct: type fallback 'ValidationError & { is; sequenceAnalyze body: unsupported construct: Promise.all(...); enforceSecuredUniqueness body: unsupported construct: bare call 'assertSecuredUniqueValues(; withSeqTx: unsupported construct: parameter 'fn' of withSeqTx; sequenceSpecFor: unsupported construct: return type of sequenceSpecFor; allocateAndRender: unsupported construct: parameter 'spec' of allocateAndRender; resolveSeqColumns: unsupported construct: parameter 'mode' of resolveSeqColumns; resolveSeqRows: unsupported construct: parameter 'mode' of resolveSeqRows; distinctAuditActors body: unsupported construct: String({}); add body: unsupported construct: bare call 'partitionSecuredKeys(...)'; uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration; resolveBulkMatchColumns body: unsupported construct: items.findIndex(...); extractExpectedVersions body: unsupported construct: new Array<...>(1 args); update body: unsupported construct: type fallback 'Promise<{ rows: unknow; hardDelete body: unsupported construct: Object.fromEntries(...); clone: unsupported construct: generic constraint 'extends object & ; addMany body: unsupported construct: type fallback 'Promise<{ rows: unknow; deleteMany body: unsupported construct: crypto.randomUUID(...); hardDeleteMany body: unsupported construct: crypto.randomUUID(...); restoreMany body: unsupported construct: crypto.randomUUID(...); updateMany body: unsupported construct: type fallback 'Promise<{ rows: unknow; getClient body: unsupported construct: Object.assign(...)"
+          "detail": "instance-class emitted with 28 unresolved member(s) — fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findById: unsupported construct: parameter 'id' of findById; findAll: unsupported construct: return type of findAll; vectorSearch: unsupported construct: parameter 'queryVector' of vectorSear; findByPage body: unsupported construct: type fallback 'Array<TResult & { _tot; sequenceRevive body: unsupported construct: type fallback '\"sez\" | \"sez2\" | \"sez3; sequenceReviveAxesUpdate body: unsupported construct: type fallback 'ValidationError & { is; sequenceAnalyze body: unsupported construct: Promise.all(...); enforceSecuredUniqueness body: unsupported construct: bare call 'assertSecuredUniqueValues(; withSeqTx: unsupported construct: parameter 'fn' of withSeqTx; sequenceSpecFor: unsupported construct: return type of sequenceSpecFor; allocateAndRender: unsupported construct: parameter 'spec' of allocateAndRender; resolveSeqColumns: unsupported construct: parameter 'mode' of resolveSeqColumns; resolveSeqRows: unsupported construct: parameter 'mode' of resolveSeqRows; distinctAuditActors body: unsupported construct: String({}); add body: unsupported construct: bare call 'ramIndexWriteThrough(...)'; uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration; resolveBulkMatchColumns body: unsupported construct: items.findIndex(...); extractExpectedVersions body: unsupported construct: new Array<...>(1 args); update body: unsupported construct: bare call 'ramIndexWriteThrough(...)'; hardDelete body: unsupported construct: Object.fromEntries(...); clone: unsupported construct: generic constraint 'extends object & ; addMany body: unsupported construct: crypto.randomUUID(...); deleteMany body: unsupported construct: crypto.randomUUID(...); hardDeleteMany body: unsupported construct: crypto.randomUUID(...); restoreMany body: unsupported construct: crypto.randomUUID(...); updateMany body: unsupported construct: String({} | null); getClient body: unsupported construct: Object.assign(...)"
         },
         {
           "name": "Queryable",
@@ -1719,6 +1866,22 @@
           "name": "noopLogger",
           "status": "excluded",
           "detail": "LoggerPort engine-port binding â€” the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
+        }
+      ]
+    },
+    {
+      "source": "src/crypto/field-seal.ts",
+      "targetFile": "(native shell — PrimeBrick.Dal.Pg.Native)",
+      "symbols": [
+        {
+          "name": "sealFieldValue",
+          "status": "shell-native",
+          "detail": "engine-binding module — hand-written native shell carries the surface (class separation D-CS6); consumers resolve to the shell placement verbatim"
+        },
+        {
+          "name": "openFieldValue",
+          "status": "shell-native",
+          "detail": "engine-binding module — hand-written native shell carries the surface (class separation D-CS6); consumers resolve to the shell placement verbatim"
         }
       ]
     }

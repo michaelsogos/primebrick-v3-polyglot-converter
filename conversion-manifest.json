@@ -15,6 +15,21 @@
       "orderedSetOwner": true
     },
     {
+      "source": "src/field-ciphertext.ts",
+      "referenceRepo": "core",
+      "targetNamespace": "PrimeBrick.Core",
+      "targetFile": "src/PrimeBrick.Core/Generated/FieldCiphertext.cs",
+      "targetRepo": "core-cs",
+      "symbols": {
+        "isFieldCiphertext": "FieldCiphertext.IsFieldCiphertext",
+        "parseFieldCiphertext": "FieldCiphertext.Parse",
+        "buildFieldCiphertext": "FieldCiphertext.Build",
+        "FieldCiphertextFormatError": "FieldCiphertextFormatError",
+        "FIELD_CRYPTO_VERSION": "FieldCiphertext.FieldCryptoVersion"
+      },
+      "memberSemantics": "internal"
+    },
+    {
       "source": "src/sequence.ts",
       "referenceRepo": "core",
       "targetNamespace": "PrimeBrick.Core",
@@ -303,6 +318,61 @@
       "symbols": {},
       "exclusions": {
         "createStream": "engine-seam class-B: the module is a pg-query-stream driver adapter end-to-end \u2014 pool/client lifecycle, async-iterable cursor, zero portable logic. The mirror world streams through NpgsqlDataReader machinery that shares no shape with the pg driver API \u2014 the streaming shell lands with the Npgsql driver implementation work, outside conversion scope (round-14 wave-3 conversion decision, user-flagged in the session report)"
+      }
+    },
+    {
+      "source": "src/crypto/field-key-custody.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/FieldKeyCustody.cs",
+      "memberSemantics": "internal",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "isFleKeyDestroyed": "FieldKeyCustody.IsFleKeyDestroyed",
+        "FleKeyDestroyedError": "FleKeyDestroyedError",
+        "FleCustodyNotConfiguredError": "FleCustodyNotConfiguredError",
+        "FleSubjectRequiredError": "FleSubjectRequiredError"
+      }
+    },
+    {
+      "source": "src/crypto/field-seal.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg.Native",
+      "targetFile": "(native shell — src/PrimeBrick.Dal.Pg/Native/FieldSealMirror.cs)",
+      "memberSemantics": "internal",
+      "targetRepo": "dal-cs",
+      "nativeShell": true,
+      "symbols": {
+        "sealFieldValue": "FieldSealMirror.SealFieldValue",
+        "openFieldValue": "FieldSealMirror.OpenFieldValue"
+      }
+    },
+    {
+      "source": "src/crypto/field-write-path.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/FieldWritePath.cs",
+      "memberSemantics": "internal",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "partitionSecuredKeys": "FieldWritePath.PartitionSecuredKeys",
+        "sealSecuredValues": "FieldWritePath.SealSecuredValues",
+        "writeExtRow": "FieldWritePath.WriteExtRow",
+        "readExtRow": "FieldWritePath.ReadExtRow",
+        "openSealedValues": "FieldWritePath.OpenSealedValues"
+      }
+    },
+    {
+      "source": "src/crypto/field-read-path.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/FieldReadPath.cs",
+      "memberSemantics": "internal",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "rowCarriesCiphertext": "FieldReadPath.RowCarriesCiphertext",
+        "openRowsSecuredInPlace": "FieldReadPath.OpenRowsSecuredInPlace",
+        "deserializeSecuredScalarsInPlace": "FieldReadPath.DeserializeSecuredScalarsInPlace"
       }
     },
     {

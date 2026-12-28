@@ -72,6 +72,15 @@ export interface ConversionTarget {
    *  even when scan-referenced (cross-target frame ownership, batch-12:
    *  EntitySchemaMeta is schema-domain's, entity-decorators consumes). */
   readonly frameExclusions?: readonly string[];
+  /** Native-shell boundary (round-15 wave-G inc-6c) — the module is
+   *  engine-bound BY PHYSICS (node:crypto fluent stateful surfaces, never
+   *  convertible): it is NOT a conversion target and produces no output
+   *  file. Its `symbols` entries still register in the cross-module
+   *  resolution table — consumers reference the hand-written native shell
+   *  placement verbatim (class separation D-CS6: shells thin, never
+   *  business logic). Coverage counts every declared symbol shell-native,
+   *  never silent: the bounded table is the manifest declaration itself. */
+  readonly nativeShell?: boolean;
 }
 
 export interface ConversionManifest {
@@ -99,7 +108,7 @@ export function validateManifest(raw: unknown): ManifestValidation {
     errors.push("targets must be an array");
     return { ok: false, errors };
   }
-  const allowedTarget = new Set(["lang", "source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions", "supportOwner", "orderedSetOwner", "assemblySupportOwner", "memberSemantics", "frameExclusions", "preamble"]);
+  const allowedTarget = new Set(["lang", "source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions", "supportOwner", "orderedSetOwner", "assemblySupportOwner", "memberSemantics", "frameExclusions", "preamble", "nativeShell"]);
   (raw["targets"] as unknown[]).forEach((t, i) => {
     if (!isRecord(t)) {
       errors.push(`targets[${i}] must be an object`);

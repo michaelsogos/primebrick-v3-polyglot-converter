@@ -29,7 +29,7 @@ if (load.state === "invalid") {
   process.exit(1);
 }
 
-const { results, failures } = generateAll(root, load.manifest);
+const { results, failures, nativeCoverages } = generateAll(root, load.manifest);
 for (const f of failures) {
   console.error(`generate: target ${f.target.source} failed:`);
   for (const e of f.errors) console.error(`  ${e}`);
@@ -45,7 +45,7 @@ for (const r of results) {
 const coverageReport = {
   pipelineVersion: results[0] ? (lang === "rs" ? RS_PIPELINE_VERSION : PIPELINE_VERSION) : "unknown",
   generatedAt: "deterministic — never a timestamp", // the report is regeneration input; timestamps would poison byte-comparison habits downstream
-  targets: results.map((r) => r.coverage),
+  targets: [...results.map((r) => r.coverage), ...nativeCoverages],
 };
 fs.writeFileSync(path.join(root, coverageReportFile(lang)), JSON.stringify(coverageReport, null, 2) + "\n");
 console.log(`generate: ${coverageReportFile(lang)} written — ${coverageReport.targets.length} target(s)`);

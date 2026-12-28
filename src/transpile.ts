@@ -524,6 +524,7 @@ export function mapType(typeText: string): string | null {
     case "bigint": return "global::System.Numerics.BigInteger";
     case "Date": return "global::System.DateTimeOffset"; // the ratified instant mirror (type-mapping shell precedent — always UTC)
     case "RegExp": return "global::System.Text.RegularExpressions.Regex"; // the compiled-pattern mirror — regex literals already materialize as Regex fields (round-4 machinery)
+    case "Error": return "global::System.Exception"; // the JS root error constructor — every converted error class derives from System.Exception and instanceof/is semantics match exactly (round-15 wave-G inc-6c: the flow-narrowing cast materializes the name verbatim in cast positions, the table owns the mirror)
     case "Buffer": return "byte[]";
     case "Uint8Array": return "byte[]"; // Web Crypto byte buffer — same byte[] mirror as Buffer (R.26 node-purge era)
     case "Function": return "global::System.Type"; // class constructors as values — the EntityClass mirror (System.Type design, batch-6 ledgered)
@@ -778,12 +779,55 @@ export function mapType(typeText: string): string | null {
         const inner = mapType(t.slice(8, -1).trim());
         if (inner !== null) return `global::System.Threading.Tasks.Task<${inner}>`;
       }
-      // single-function types — the resolver/injection port shape.
-      const fnMatch = t.match(/^\((\w+): (\w+)\) => (.+)$/);
-      if (fnMatch) {
-        const pt = mapType(fnMatch[2]!);
-        const rt = mapType(fnMatch[3]!.trim());
-        if (pt && rt) return `global::System.Func<${pt}, ${rt}>`;
+      // the node-pg result shape — the driver-boundary contract as the
+      // converted code consumes it. The QueryResult carrier is the
+      // hand-written class-B shell seam (Connection/Queryable.cs ratified
+      // MG2): rows always present, elements the ext-json object tree.
+      // round-15 wave-G inc-6c — the execute-port family surfaced it in
+      // member positions (custody/write/read-path input frames).
+      if (t === "{ rows: unknown[] }") return "global::PrimeBrick.Dal.Pg.QueryResult";
+      // function types — the resolver/injection port shape. round-15 wave-G
+      // inc-6c: multi-parameter depth-aware — the execute port `(sql: string,
+      // params: unknown[]) => Promise<{ rows: unknown[] }>` carries commas
+      // inside the parameter list and array-shaped parameter types; the
+      // single-param regex never saw it. Bounded: simple `name: type` pairs,
+      // anything else falls loud to null exactly like before.
+      {
+        const fnGen = t.match(/^\((.*)\) => (.+)$/);
+        if (fnGen) {
+          const argsRaw = fnGen[1] ?? "";
+          const retRaw = (fnGen[2] ?? "").trim();
+          const rt = mapType(retRaw);
+          if (rt !== null) {
+            const parts: string[] = [];
+            let depth = 0; let cur = "";
+            for (const ch of argsRaw) {
+              if (ch === "<" || ch === "(" || ch === "[") depth++;
+              else if (ch === ">" || ch === ")" || ch === "]") depth--;
+              if (ch === "," && depth === 0) { parts.push(cur); cur = ""; } else cur += ch;
+            }
+            if (cur.trim().length > 0) parts.push(cur);
+            const mappedParams: string[] = [];
+            let paramsOk = true;
+            for (const part of parts) {
+              const pm = part.trim().match(/^(\w+)\??\s*:\s*(.+)$/);
+              if (!pm) { paramsOk = false; break; }
+              const inner = mapType(pm[2]!.trim());
+              if (inner === null) {
+                // array-of-unknown erasure — the port params carry unknown[]
+                // where the generalized table stays loud; the member-position
+                // doctrine (mapDalMemberType twin) mirrors it as the object
+                // list. object? is the exact erasure of unknown.
+                if (pm[2]!.trim() === "unknown[]") mappedParams.push("global::System.Collections.Generic.List<object?>");
+                else if (pm[2]!.trim() === "unknown") mappedParams.push("object?");
+                else { paramsOk = false; break; }
+              } else mappedParams.push(inner);
+            }
+            if (paramsOk && mappedParams.length > 0) {
+              return `global::System.Func<${[...mappedParams, rt].join(", ")}>`;
+            }
+          }
+        }
       }
       return null;
   }

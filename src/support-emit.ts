@@ -69,6 +69,16 @@ public sealed class ExtJsonObject : global::System.Collections.Generic.IEnumerab
     /// <summary>Key membership test.</summary>
     public bool ContainsKey(string key) => positions.ContainsKey(key);
 
+    /// <summary>Removes a key — the exact JS delete-operator mirror: mutates in place, returns whether the key was present. Remaining keys keep their relative insertion order exactly (the positions map re-indexes the tail — wire order is contractual, never approximate).</summary>
+    public bool Remove(string key)
+    {
+        if (!positions.TryGetValue(key, out var pos)) return false;
+        entries.RemoveAt(pos);
+        positions.Remove(key);
+        for (var i = pos; i < entries.Count; i++) positions[entries[i].Key] = i;
+        return true;
+    }
+
     /// <summary>Enumerates key-value pairs in insertion order.</summary>
     public global::System.Collections.Generic.IEnumerator<global::System.Collections.Generic.KeyValuePair<string, object?>> GetEnumerator() => entries.GetEnumerator();
 
@@ -635,6 +645,22 @@ public static class MapAccess
         map[key] = value;
         return map;
     }
+}
+`;
+
+/** Shape-read reflection seam — the duck-typed member access mirror. JS reads
+ *  asserted shape members off arbitrary objects presence-tolerantly (the
+ *  structural-recognition idiom: `(err as { code?: string }).code` — undefined
+ *  when absent); the mirror-world objects are typed exceptions/carriers, never
+ *  ext-json trees — reflection on the public instance property is the exact
+ *  semantic mirror: present-member value, null when absent. Scan-driven
+ *  emission, dead support impossible by construction (round-15 wave-G inc-6c). */
+export const SHAPE_READ_TYPE = `/// <summary>Duck-typed member read on shape-asserted objects — the JS structural-recognition mirror: present-member value, null when the member is absent, never a throw.</summary>
+public static class ShapeRead
+{
+    /// <summary>Read the public instance property by name — null when the object is null or carries no such member, exactly like the reference undefined.</summary>
+    public static object? MemberOrNull(object? obj, string name)
+        => obj is null ? null : obj.GetType().GetProperty(name)?.GetValue(obj);
 }
 `;
 

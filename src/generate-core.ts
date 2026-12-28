@@ -15,7 +15,7 @@ import { convertFunctionBody, restructureClosures, internalSignature, arrowConst
 import { convertInstanceClass, analyzeInlineIntersection } from "./convert-class.js";
 import { ConversionUnsupported, type NumKind } from "./convert-expr.js";
 import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertInternalInterfaceCarrier, convertUnionFlattenedCarrier, convertInlineIntersectionCarrier, analyzeUnionMembers, convertStringEnum, convertPortInterface, mapDalMemberType, mapPublicMemberType, isReferenceMapped, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
-  SPREAD_TYPE, FRAME_CARRIERS, MAP_ACCESS_TYPE, TYPE_ERROR_TYPE, LIST_CHAIN_TYPE, INTL_PART_TYPE, JS_DATE_TYPE, REGEX_EXEC_TYPE, escapeCarrierDocXml } from "./support-emit.js";
+  SPREAD_TYPE, FRAME_CARRIERS, MAP_ACCESS_TYPE, TYPE_ERROR_TYPE, LIST_CHAIN_TYPE, INTL_PART_TYPE, JS_DATE_TYPE, REGEX_EXEC_TYPE, SHAPE_READ_TYPE, escapeCarrierDocXml } from "./support-emit.js";
 import { emitStatements } from "./csharp-emit.js";
 import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
 import { generateTargetRs } from "./rs-emit.js";
@@ -568,7 +568,15 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
           }
         }
         for (const lit of literals) {
-          const normalized = normalizeTypeText(lit.getText());
+          // round-15 wave-G inc-6c — key convergence with the checker print:
+          // the structural resolution strips inner ` | undefined` wholesale
+          // (its documented precision choice), so a shape whose member is
+          // explicitly typed `X | undefined` — custody in sealSecuredValues
+          // measured — registers under a key the checker-print lookup never
+          // reproduces, and the parameter position stays unmapped forever.
+          // The scan key strips identically: one canonical key form, never
+          // two realities for the same shape.
+          const normalized = normalizeTypeText(lit.getText()).replace(/ \| undefined/g, "");
           if (frameEntries.some(([k]) => k === normalized)) continue;
           let alreadyMapped = false;
           try { typeNodeToCs(normalized); alreadyMapped = true; } catch { /* unmapped — the candidate */ }
@@ -736,6 +744,26 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   const importedSymbols = new Map<string, string>();
   for (const [sym, placement] of resolution) {
     if (!selfExports.has(sym)) importedSymbols.set(sym, placement);
+  }
+  // round-15 wave-G inc-6c — import-alias re-keying. The resolution table is
+  // keyed by EXPORTED names, but the importing module binds them under LOCAL
+  // names: `import { FleCustodyNotConfiguredError as CustodyNotConfigured }`
+  // (the measured field-write-path family) makes every reference textually
+  // the alias, never the export. The import declaration IS the compiler's
+  // own binding evidence — the local name resolves to the same placement,
+  // never a name guess.
+  for (const importDecl of sf.getImportDeclarations()) {
+    for (const named of importDecl.getNamedImports()) {
+      // ts-morph binding direction (probe-measured on the field-write-path
+      // import): getName() is the EXPORTED name; the local reference name
+      // lives in the alias node when the `as` rename is present.
+      const exportedName = named.getName();
+      const localName = named.getAliasNode()?.getText() ?? exportedName;
+      if (localName !== exportedName && !importedSymbols.has(localName)) {
+        const placement = resolution.get(exportedName);
+        if (placement !== undefined && !selfExports.has(localName)) importedSymbols.set(localName, placement);
+      }
+    }
   }
   // converted-interface member keysets — object-literal shape resolution.
   // Type aliases join the registry: object-shaped aliases convert to the
@@ -1869,6 +1897,11 @@ ${bodyText}    }
     // raw angle brackets are malformed XML inside the doc comment (the
     // batch-10 CS1570 family) — escape at emission exactly like the frames.
     supportTypes.push(escapeCarrierDocXml(TYPE_ERROR_TYPE));
+    // SHAPE_READ assembly-level exactly like MAP_ACCESS — the owner cannot
+    // scan for consumer needs (the structural-recognition idiom lives in
+    // field-key-custody, never in types.ts): unconditional ownership, inert
+    // when unused (round-15 wave-G inc-6c).
+    supportTypes.push(SHAPE_READ_TYPE);
   }
   // transitive frame scan — nested frames referenced only inside another
   // carrier's own body (the batch-9 mega-frame family) never appear in the
@@ -1969,7 +2002,7 @@ export function isFailure(r: GenerationResult | GenerationFailure): r is Generat
   return "errors" in r;
 }
 
-export function generateAll(converterRoot: string, manifest: ConversionManifest): { results: GenerationResult[]; failures: GenerationFailure[] } {
+export function generateAll(converterRoot: string, manifest: ConversionManifest): { results: GenerationResult[]; failures: GenerationFailure[]; nativeCoverages: TargetCoverage[] } {
   // round-15 W-D — assembly-scoped frame ownership: the shape registry
   // accumulates across every target of the run (first-registrar owns), so
   // the reset is exactly once per run, never per module.
@@ -1986,8 +2019,25 @@ export function generateAll(converterRoot: string, manifest: ConversionManifest)
   }
   const results: GenerationResult[] = [];
   const failures: GenerationFailure[] = [];
+  const nativeCoverages: TargetCoverage[] = [];
   const emittedFrameOwners = new Set<string>();
   for (const target of manifest.targets) {
+    // native-shell boundary — engine-bound modules never convert: their
+    // symbols already registered in the resolution table above (consumers
+    // reference the hand-written shell verbatim), and coverage counts every
+    // declared symbol shell-native — the honest measured seam, never silent.
+    if (target.nativeShell === true) {
+      nativeCoverages.push({
+        source: target.source,
+        targetFile: `(native shell — ${target.targetNamespace})`,
+        symbols: Object.keys(target.symbols ?? {}).map((name) => ({
+          name,
+          status: "shell-native" as const,
+          detail: "engine-binding module — hand-written native shell carries the surface (class separation D-CS6); consumers resolve to the shell placement verbatim",
+        })),
+      });
+      continue;
+    }
     // Lane dispatch — the two emission paths share the input channel
     // doctrine (ts-morph analysis of the fingerprinted TS source) and the
     // result/coverage shapes, never the conversion machinery: cs converts
@@ -1996,5 +2046,5 @@ export function generateAll(converterRoot: string, manifest: ConversionManifest)
     if (isFailure(r)) failures.push(r);
     else results.push(r);
   }
-  return { results, failures };
+  return { results, failures, nativeCoverages };
 }
