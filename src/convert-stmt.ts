@@ -37,6 +37,13 @@ export function typeNodeToCs(typeText: string, typeParamsInScope: ReadonlySet<st
   if (t === "unknown") return "object?";
   if (t === "number[]") return "global::System.Collections.Generic.List<int>";
   if (t === "string[]") return "global::System.Collections.Generic.List<string>";
+  if (t === "readonly number[]") return "global::System.Collections.Generic.List<int>";
+  if (t === "readonly string[]") return "global::System.Collections.Generic.List<string>";
+  // string | null | undefined — the nullable-string union in full spelling
+  // (round-15 wave-G inc-7: normalizeDefaultExpr in schema-type-normalize).
+  // The trailing-union branches below never fire on the three-member form —
+  // exact string is the honest nullable mirror.
+  if (t === "string | null | undefined" || t === "string | undefined | null") return "string?";
   if (t === "Scope[]") return "global::System.Collections.Generic.List<Scope>";
   if (t === "{ i: number }") return "IntBox";
   if (t === "EntityClass") return "global::System.Type";
@@ -129,6 +136,28 @@ export function typeNodeToCs(typeText: string, typeParamsInScope: ReadonlySet<st
   if (t.startsWith("Set<") && t.endsWith(">")) {
     const el = typeNodeToCs(t.slice(4, -1).trim(), typeParamsInScope);
     return `OrderedSet<${el}>`;
+  }
+  // Array<T> generic-head spelling — same recursion doctrine as Map/Set
+  // (round-15 wave-G inc-7: the ext-scan row shapes in ram-index/
+  // secured-uniqueness cast positions — `Array<{ entity_uuid: string;
+  // value: unknown }>`). The element type resolves recursive: frame shapes
+  // hit the curated registry inside, primitives the standard table.
+  if (t.startsWith("Array<") && t.endsWith(">") && !t.startsWith("Array<,")) {
+    const el = typeNodeToCs(t.slice("Array<".length, -1).trim(), typeParamsInScope);
+    return `global::System.Collections.Generic.List<${el}>`;
+  }
+  // Pick<X, keys> collapse (round-15 wave-G inc-7: comparablePgType in
+  // schema-type-normalize — Pick<SchemaColumnMeta, "typname" | …>). The
+  // measured domain decides honestly: every picked member is OPTIONAL in
+  // the full carrier (typname/typcategory/dataType/formatType all
+  // `string | null` optional in SchemaColumnMeta), so the full type admits
+  // exactly the partial shapes the reference call sites construct
+  // (`{ typname: base }` materializes through the target-typed literal
+  // machinery; the spread sites carry full metas). X's own mirror is the
+  // honest parameter type; compile-time precision loss coverage-noted.
+  {
+    const pickMatch = t.match(/^Pick<([A-Z]\w*),\s*.+>$/);
+    if (pickMatch) return typeNodeToCs(pickMatch[1]!, typeParamsInScope);
   }
   // Record<K, V> recursion — MUST precede the uppercase-verbatim rule: Record
   // is an uppercase-led generic head too, and verbatim re-emission is a type
@@ -924,6 +953,31 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
         (funcLike as import("ts-morph").FunctionDeclaration).isAsync();
       if (asyncEnclosing && expr.getType().getText().startsWith("Promise<")) {
         converted = { kind: "await", operand: converted };
+      }
+    }
+    // round-15 wave-G inc-7 — the void-Task split: `return await x` where x
+    // awaits to VOID is not a C# construct (CS1997 — a void value never
+    // follows return, measured on the ram-index warmColumn in-flight
+    // promise handoff). The exact mirror is the statement pair: await the
+    // task, then bare return — the async state machine completes exactly
+    // when the handed-off task completes, same flattening semantics.
+    if (converted.kind === "await") {
+      const retText = expr.getType().getText();
+      const voidish = retText.includes("Promise<void>");
+      if (voidish) {
+        const funcLike2 = node.getFirstAncestor((a) =>
+          a.getKind() === SyntaxKind.FunctionDeclaration ||
+          a.getKind() === SyntaxKind.MethodDeclaration ||
+          a.getKind() === SyntaxKind.ArrowFunction);
+        const isAsync2 = funcLike2 !== undefined && "isAsync" in funcLike2 &&
+          typeof (funcLike2 as { isAsync?: unknown }).isAsync === "function" &&
+          (funcLike2 as import("ts-morph").FunctionDeclaration).isAsync();
+        if (isAsync2) {
+          return [
+            { kind: "expr", expr: converted },
+            { kind: "return", expr: null },
+          ];
+        }
       }
     }
     return [{ kind: "return", expr: converted }];

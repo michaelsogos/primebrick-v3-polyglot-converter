@@ -1676,6 +1676,279 @@
       ]
     },
     {
+      "source": "src/schema-diff/schema-types.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/SchemaTypes.cs",
+      "symbols": [
+        {
+          "name": "tableKey",
+          "status": "converted"
+        },
+        {
+          "name": "SchemaColumnMeta",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "SchemaIndexMeta",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "SchemaForeignKeyMeta",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "SchemaTableMeta",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "SchemaSnapshot",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        }
+      ]
+    },
+    {
+      "source": "src/schema-diff/schema-type-normalize.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/SchemaTypeNormalize.cs",
+      "symbols": [
+        {
+          "name": "spatialBucket",
+          "status": "converted"
+        },
+        {
+          "name": "comparablePgType",
+          "status": "converted"
+        },
+        {
+          "name": "typesCompatibleForRename",
+          "status": "converted"
+        },
+        {
+          "name": "normalizeDefaultExpr",
+          "status": "converted"
+        },
+        {
+          "name": "TIMESTAMP_ALIASES",
+          "status": "converted",
+          "detail": "deterministic data set — ordered-set emission"
+        }
+      ]
+    },
+    {
+      "source": "src/schema-diff/schema-rename-heuristics.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/SchemaRenameHeuristics.cs",
+      "symbols": [
+        {
+          "name": "ordinal",
+          "status": "converted"
+        },
+        {
+          "name": "ordinalDelta",
+          "status": "converted"
+        },
+        {
+          "name": "weakUntypedEntity",
+          "status": "converted"
+        },
+        {
+          "name": "sameNullability",
+          "status": "converted"
+        },
+        {
+          "name": "bothPrimaryKey",
+          "status": "converted"
+        },
+        {
+          "name": "buildOrdinalIndex",
+          "status": "converted"
+        },
+        {
+          "name": "collectNamesAtOrds",
+          "status": "converted"
+        },
+        {
+          "name": "candidateDatabaseColumnsForEntity",
+          "status": "converted"
+        },
+        {
+          "name": "sortCandidatesInTier",
+          "status": "converted"
+        },
+        {
+          "name": "findAmbiguityInTier",
+          "status": "converted"
+        },
+        {
+          "name": "classifyRenamePair",
+          "status": "converted"
+        },
+        {
+          "name": "findLikelyRenames",
+          "status": "converted"
+        },
+        {
+          "name": "LikelyRename",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "RenameAmbiguity",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "RenameHeuristicResult",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "RENAME_MATCH_RULE_LABELS",
+          "status": "converted",
+          "detail": "deterministic data object — typed static-class emission"
+        },
+        {
+          "name": "RENAME_HEURISTIC_AGENT_INSTRUCTION",
+          "status": "converted",
+          "detail": "deterministic data const"
+        }
+      ]
+    },
+    {
+      "source": "src/schema-diff/schema-snapshot.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/SchemaSnapshot.cs",
+      "symbols": [
+        {
+          "name": "compareSnapshots",
+          "status": "converted"
+        },
+        {
+          "name": "SchemaMetaDiffV2",
+          "status": "converted",
+          "detail": "type-alias carrier — mutable-field class"
+        },
+        {
+          "name": "SchemaMetaDiffV1",
+          "status": "converted",
+          "detail": "alias-of-alias of SchemaMetaDiffV2 — transparent compile-time documentation; positions resolve to the target carrier"
+        }
+      ]
+    },
+    {
+      "source": "src/query/ram-index.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/RamIndex.cs",
+      "symbols": [
+        {
+          "name": "likePatternToRegex",
+          "status": "converted"
+        },
+        {
+          "name": "ramIndexRegister",
+          "status": "converted"
+        },
+        {
+          "name": "ramIndexFor",
+          "status": "converted"
+        },
+        {
+          "name": "ramIndexEnsure",
+          "status": "converted"
+        },
+        {
+          "name": "ramIndexWriteThrough",
+          "status": "converted"
+        },
+        {
+          "name": "ramIndexDropRow",
+          "status": "converted"
+        },
+        {
+          "name": "ramIndexHandleEntityEvent",
+          "status": "converted"
+        },
+        {
+          "name": "ramIndexHandleEntityEventByName",
+          "status": "converted"
+        },
+        {
+          "name": "RamQueryIndex",
+          "status": "unresolved",
+          "detail": "instance-class emitted with 1 unresolved member(s) — evaluate body: unsupported construct: Number.isNaN(operand)"
+        },
+        {
+          "name": "RamIndexColumn",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "RamIndexPorts",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "quoteIdent",
+          "status": "converted",
+          "detail": "arrow-function const — internal static method conversion"
+        },
+        {
+          "name": "NUMERIC_TYPES",
+          "status": "converted",
+          "detail": "deterministic data set — ordered-set emission"
+        },
+        {
+          "name": "registry",
+          "status": "converted",
+          "detail": "plain-Map registration storage — module-level mutable state; static readonly Dictionary backing field, exact behavioral mirror"
+        },
+        {
+          "name": "registryKey",
+          "status": "converted",
+          "detail": "arrow-function const — internal static method conversion"
+        },
+        {
+          "name": "entityAliasRegistry",
+          "status": "converted",
+          "detail": "plain-Map registration storage — module-level mutable state; static readonly Dictionary backing field, exact behavioral mirror"
+        }
+      ]
+    },
+    {
+      "source": "src/query/secured-uniqueness.ts",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/SecuredUniqueness.cs",
+      "symbols": [
+        {
+          "name": "fnv1a32",
+          "status": "converted"
+        },
+        {
+          "name": "assertSecuredUniqueValues",
+          "status": "converted"
+        },
+        {
+          "name": "SecuredUniqueColumnCheck",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "AssertSecuredUniqueInput",
+          "status": "converted",
+          "detail": "public wire-shape carrier — mutable-field class"
+        },
+        {
+          "name": "LOCK_NAMESPACE",
+          "status": "converted",
+          "detail": "deterministic data const"
+        },
+        {
+          "name": "quoteIdent",
+          "status": "converted",
+          "detail": "arrow-function const — internal static method conversion"
+        }
+      ]
+    },
+    {
       "source": "src/entity/entity-registry.ts",
       "targetFile": "src/PrimeBrick.Dal.Pg/Generated/EntityRegistry.cs",
       "symbols": [
@@ -1736,8 +2009,7 @@
         },
         {
           "name": "patchSlugFromDiff",
-          "status": "unresolved",
-          "detail": "unsupported construct: destructured lambda parameter arity ≠ 2 — the prologue-extraction mirror covers the entries pair only — no fragment ledger entry for structural hash abc521284ed557d4"
+          "status": "converted"
         },
         {
           "name": "buildPatchFilename",
@@ -1816,8 +2088,7 @@
         },
         {
           "name": "applyWriteOnlyAuditDelta",
-          "status": "unresolved",
-          "detail": "unsupported construct: type annotation 'readonly string[]' — not in the internal type table"
+          "status": "converted"
         },
         {
           "name": "remapReturningRow",
@@ -1850,7 +2121,7 @@
         {
           "name": "Repository",
           "status": "unresolved",
-          "detail": "instance-class emitted with 28 unresolved member(s) — fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findById: unsupported construct: parameter 'id' of findById; findAll: unsupported construct: return type of findAll; vectorSearch: unsupported construct: parameter 'queryVector' of vectorSear; findByPage body: unsupported construct: type fallback 'Array<TResult & { _tot; sequenceRevive body: unsupported construct: type fallback '\"sez\" | \"sez2\" | \"sez3; sequenceReviveAxesUpdate body: unsupported construct: type fallback 'ValidationError & { is; sequenceAnalyze body: unsupported construct: Promise.all(...); enforceSecuredUniqueness body: unsupported construct: bare call 'assertSecuredUniqueValues(; withSeqTx: unsupported construct: parameter 'fn' of withSeqTx; sequenceSpecFor: unsupported construct: return type of sequenceSpecFor; allocateAndRender: unsupported construct: parameter 'spec' of allocateAndRender; resolveSeqColumns: unsupported construct: parameter 'mode' of resolveSeqColumns; resolveSeqRows: unsupported construct: parameter 'mode' of resolveSeqRows; distinctAuditActors body: unsupported construct: String({}); add body: unsupported construct: bare call 'ramIndexWriteThrough(...)'; uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration; resolveBulkMatchColumns body: unsupported construct: items.findIndex(...); extractExpectedVersions body: unsupported construct: new Array<...>(1 args); update body: unsupported construct: bare call 'ramIndexWriteThrough(...)'; hardDelete body: unsupported construct: Object.fromEntries(...); clone: unsupported construct: generic constraint 'extends object & ; addMany body: unsupported construct: crypto.randomUUID(...); deleteMany body: unsupported construct: crypto.randomUUID(...); hardDeleteMany body: unsupported construct: crypto.randomUUID(...); restoreMany body: unsupported construct: crypto.randomUUID(...); updateMany body: unsupported construct: String({} | null); getClient body: unsupported construct: Object.assign(...)"
+          "detail": "instance-class emitted with 22 unresolved member(s) — fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findById: unsupported construct: parameter 'id' of findById; findAll: unsupported construct: return type of findAll; vectorSearch: unsupported construct: parameter 'queryVector' of vectorSear; findByPage body: unsupported construct: type fallback 'Array<TResult & { _tot; sequenceRevive body: unsupported construct: type fallback '\"sez\" | \"sez2\" | \"sez3; sequenceReviveAxesUpdate body: unsupported construct: type fallback 'ValidationError & { is; sequenceAnalyze body: unsupported construct: Promise.all(...); withSeqTx: unsupported construct: parameter 'fn' of withSeqTx; sequenceSpecFor: unsupported construct: return type of sequenceSpecFor; allocateAndRender: unsupported construct: parameter 'spec' of allocateAndRender; resolveSeqColumns body: unsupported construct: bare call 'parseSequenceDirective(...; resolveSeqRows body: unsupported construct: rows.forEach(...); uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration; extractExpectedVersions body: unsupported construct: new Array<...>(1 args); clone: unsupported construct: generic constraint 'extends object & ; addMany body: unsupported construct: crypto.randomUUID(...); deleteMany body: unsupported construct: crypto.randomUUID(...); hardDeleteMany body: unsupported construct: crypto.randomUUID(...); restoreMany body: unsupported construct: crypto.randomUUID(...); updateMany body: unsupported construct: crypto.randomUUID(...); getClient body: unsupported construct: Object.assign(...)"
         },
         {
           "name": "Queryable",

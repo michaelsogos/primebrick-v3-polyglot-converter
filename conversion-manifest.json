@@ -338,7 +338,7 @@
       "source": "src/crypto/field-seal.ts",
       "referenceRepo": "dal",
       "targetNamespace": "PrimeBrick.Dal.Pg.Native",
-      "targetFile": "(native shell — src/PrimeBrick.Dal.Pg/Native/FieldSealMirror.cs)",
+      "targetFile": "(native shell \u2014 src/PrimeBrick.Dal.Pg/Native/FieldSealMirror.cs)",
       "memberSemantics": "internal",
       "targetRepo": "dal-cs",
       "nativeShell": true,
@@ -373,6 +373,83 @@
         "rowCarriesCiphertext": "FieldReadPath.RowCarriesCiphertext",
         "openRowsSecuredInPlace": "FieldReadPath.OpenRowsSecuredInPlace",
         "deserializeSecuredScalarsInPlace": "FieldReadPath.DeserializeSecuredScalarsInPlace"
+      }
+    },
+    {
+      "source": "src/schema-diff/schema-types.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/SchemaTypes.cs",
+      "memberSemantics": "internal",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "tableKey": "SchemaTypes.TableKey"
+      }
+    },
+    {
+      "source": "src/schema-diff/schema-type-normalize.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/SchemaTypeNormalize.cs",
+      "memberSemantics": "internal",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "comparablePgType": "SchemaTypeNormalize.ComparablePgType",
+        "typesCompatibleForRename": "SchemaTypeNormalize.TypesCompatibleForRename",
+        "normalizeDefaultExpr": "SchemaTypeNormalize.NormalizeDefaultExpr"
+      }
+    },
+    {
+      "source": "src/schema-diff/schema-rename-heuristics.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/SchemaRenameHeuristics.cs",
+      "memberSemantics": "internal",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "classifyRenamePair": "SchemaRenameHeuristics.ClassifyRenamePair",
+        "findLikelyRenames": "SchemaRenameHeuristics.FindLikelyRenames",
+        "RENAME_MATCH_RULE_LABELS": "SchemaRenameHeuristics.RenameMatchRuleLabels",
+        "RENAME_HEURISTIC_AGENT_INSTRUCTION": "SchemaRenameHeuristics.RenameHeuristicAgentInstruction"
+      }
+    },
+    {
+      "source": "src/schema-diff/schema-snapshot.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/SchemaSnapshot.cs",
+      "memberSemantics": "internal",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "compareSnapshots": "SchemaSnapshotOps.CompareSnapshots"
+      }
+    },
+    {
+      "source": "src/query/ram-index.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/RamIndex.cs",
+      "memberSemantics": "internal",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "ramIndexRegister": "RamIndexOps.RamIndexRegister",
+        "ramIndexFor": "RamIndexOps.RamIndexFor",
+        "ramIndexEnsure": "RamIndexOps.RamIndexEnsure",
+        "ramIndexWriteThrough": "RamIndexOps.RamIndexWriteThrough",
+        "ramIndexDropRow": "RamIndexOps.RamIndexDropRow",
+        "ramIndexHandleEntityEvent": "RamIndexOps.RamIndexHandleEntityEvent",
+        "ramIndexHandleEntityEventByName": "RamIndexOps.RamIndexHandleEntityEventByName"
+      }
+    },
+    {
+      "source": "src/query/secured-uniqueness.ts",
+      "referenceRepo": "dal",
+      "targetNamespace": "PrimeBrick.Dal.Pg",
+      "targetFile": "src/PrimeBrick.Dal.Pg/Generated/SecuredUniqueness.cs",
+      "memberSemantics": "internal",
+      "targetRepo": "dal-cs",
+      "symbols": {
+        "assertSecuredUniqueValues": "SecuredUniqueness.AssertSecuredUniqueValues"
       }
     },
     {

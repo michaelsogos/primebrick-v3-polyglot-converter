@@ -41,9 +41,9 @@ export type CsExpr =
   | { readonly kind: "listinit"; readonly items: readonly CsExpr[] } // [a, b] collection expression
   | { readonly kind: "newarray"; readonly elementType: string; readonly items: readonly CsExpr[] } // new T[] { a, b } — target-explicit, compiles in inference-dead positions (foreach et al. — the CS9176 family)
   | { readonly kind: "objinit"; readonly typeName: string; readonly entries: readonly (readonly [string, CsExpr])[] } // new T { Key = v }
-  | { readonly kind: "extobjinit"; readonly entries: readonly (readonly [string, CsExpr])[] } // new ExtJsonObject { ["k"] = v } — tree materialization
+  | { readonly kind: "extobjinit"; readonly entries: readonly (readonly [string | CsExpr, CsExpr])[] } // new ExtJsonObject { ["k"] = v } — tree materialization; CsExpr keys are the computed-key form [keyExpr] = v (round-15 wave-G inc-7)
   | { readonly kind: "dictinit"; readonly entries: readonly (readonly [string, CsExpr])[]; readonly valueType?: string } // new Dictionary<string,object?> { ["k"] = v } — record-frame materialization; valueType narrows when the target annotation is exact (Record<string,string> et al.)
-  | { readonly kind: "lambda"; readonly parameters: readonly string[]; readonly body?: CsExpr; readonly bodyStmts?: readonly CsStmt[] }
+  | { readonly kind: "lambda"; readonly parameters: readonly string[]; readonly body?: CsExpr; readonly bodyStmts?: readonly CsStmt[]; readonly isAsync?: boolean }
   | { readonly kind: "spread"; readonly operand: CsExpr } // `.. x` inside collection expressions — the C# 12 exact mirror of TS spread
   | { readonly kind: "switchexpr"; readonly expr: CsExpr; readonly arms: readonly (readonly [CsExpr | null, CsExpr])[] } // x switch { pat => v, _ => d } — null pattern is the discard arm (the exact JS undefined-for-unknown-key mirror at keyof-indexing sites)
   | { readonly kind: "await"; readonly operand: CsExpr }; // await x — the exact mirror over Task
@@ -186,7 +186,7 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
         text = "new global::PrimeBrick.Core.ExtJsonObject()";
         break;
       }
-      const body = e.entries.map(([k, v]) => `[${JSON.stringify(k)}] = ${emitExpr(v)}`).join(", ");
+      const body = e.entries.map(([k, v]) => `[${typeof k === "string" ? JSON.stringify(k) : emitExpr(k)}] = ${emitExpr(v)}`).join(", ");
       text = `new global::PrimeBrick.Core.ExtJsonObject { ${body} }`;
       break;
     }
@@ -205,9 +205,9 @@ export function emitExpr(e: CsExpr, parentPrec = 0): string {
         // newline+indent runs collapse to single spaces) — valid C# everywhere
         // an expression lambda is legal.
         const inline = emitStatements(e.bodyStmts, { indent: "  " }, 0).replace(/\n[ \t]*/g, " ").trim();
-        text = `${ps} => { ${inline}}`;
+        text = `${e.isAsync === true ? "async " : ""}${ps} => { ${inline}}`;
       } else {
-        text = `${ps} => ${emitExpr(e.body!)}`;
+        text = `${e.isAsync === true ? "async " : ""}${ps} => ${emitExpr(e.body!)}`;
       }
       break;
     }

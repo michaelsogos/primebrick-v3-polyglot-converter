@@ -15,7 +15,7 @@ import { convertFunctionBody, restructureClosures, internalSignature, arrowConst
 import { convertInstanceClass, analyzeInlineIntersection } from "./convert-class.js";
 import { ConversionUnsupported, type NumKind } from "./convert-expr.js";
 import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, convertTypeAliasCarrier, convertInternalInterfaceCarrier, convertUnionFlattenedCarrier, convertInlineIntersectionCarrier, analyzeUnionMembers, convertStringEnum, convertPortInterface, mapDalMemberType, mapPublicMemberType, isReferenceMapped, EXT_JSON_OBJECT_TYPE, EXT_JSON_EXCEPTION_TYPE, ENGINE_HELPERS, INT_BOX_TYPE, ORDERED_SET_TYPE,
-  SPREAD_TYPE, FRAME_CARRIERS, MAP_ACCESS_TYPE, TYPE_ERROR_TYPE, LIST_CHAIN_TYPE, INTL_PART_TYPE, JS_DATE_TYPE, REGEX_EXEC_TYPE, SHAPE_READ_TYPE, escapeCarrierDocXml } from "./support-emit.js";
+  SPREAD_TYPE, FRAME_CARRIERS, MAP_ACCESS_TYPE, TYPE_ERROR_TYPE, LIST_CHAIN_TYPE, INTL_PART_TYPE, JS_DATE_TYPE, REGEX_EXEC_TYPE, SHAPE_READ_TYPE, JS_SCALAR_STRING_TYPE, escapeCarrierDocXml } from "./support-emit.js";
 import { emitStatements } from "./csharp-emit.js";
 import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
 import { generateTargetRs } from "./rs-emit.js";
@@ -1902,6 +1902,10 @@ ${bodyText}    }
     // field-key-custody, never in types.ts): unconditional ownership, inert
     // when unused (round-15 wave-G inc-6c).
     supportTypes.push(SHAPE_READ_TYPE);
+    // JS_SCALAR_STRING assembly-level — same unconditional ownership doctrine
+    // (the String() scalar-conversion sites live in ram-index et al., never
+    // in the owner module): inert when unused (round-15 wave-G inc-7).
+    supportTypes.push(JS_SCALAR_STRING_TYPE);
   }
   // transitive frame scan — nested frames referenced only inside another
   // carrier's own body (the batch-9 mega-frame family) never appear in the

@@ -664,6 +664,19 @@ public static class ShapeRead
 }
 `;
 
+export const JS_SCALAR_STRING_TYPE = `/// <summary>JS String() conversion over the scalar domain — byte-exact mirror: strings identity, booleans lowercase (never the BCL PascalCase True/False — the JS semantics are contractual for index keys), numbers invariant-culture (integer-exact over the int domain, the documented double-magnitude boundary never exercised at the measured sites). Absence never reaches — the reference typeof guards exclude it before the conversion.</summary>
+public static class JsScalarString
+{
+    /// <summary>The exact scalar stringification — the ram-index exact-match key derivation mirror.</summary>
+    public static string Of(object? value) => value switch
+    {
+        string s => s,
+        bool b => b ? "true" : "false",
+        _ => global::System.Convert.ToString(value, global::System.Globalization.CultureInfo.InvariantCulture) ?? "",
+    };
+}
+`;
+
 export const LIST_CHAIN_TYPE = `/// <summary>In-place list sort returning the receiver — the exact JS Array.prototype.sort chain mirror (sort mutates in place AND returns the same array reference; List.Sort returns void).</summary>
 public static class ListChain
 {
@@ -1214,6 +1227,33 @@ public sealed class ReasonCompanionOfFrame
 }
 `,
 
+  EntityTableCoordsFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ schema: string; tableName: string }</c> — mutable fields, object-literal population.</summary>
+public sealed class EntityTableCoordsFrame
+{
+    /// <summary>Wire field schema.</summary>
+    public string schema = null!;
+    /// <summary>Wire field tableName.</summary>
+    public string tableName = null!;
+}
+`,
+  ExtScanRowFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ entity_uuid: string; value: unknown }</c> — mutable fields, object-literal population.</summary>
+public sealed class ExtScanRowFrame
+{
+    /// <summary>Wire field entity_uuid.</summary>
+    public string entity_uuid = null!;
+    /// <summary>Wire field value.</summary>
+    public object? value;
+}
+`,
+  RamIndexEntryFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ uuid: string; value: unknown }</c> — mutable fields, object-literal population.</summary>
+public sealed class RamIndexEntryFrame
+{
+    /// <summary>Wire field uuid.</summary>
+    public string uuid = null!;
+    /// <summary>Wire field value.</summary>
+    public object? value;
+}
+`,
   EntitySchemaMeta: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ tableSchema?: string; tableName?: string }</c> — mutable fields, object-literal population.</summary>
 public sealed class EntitySchemaMeta
 {
@@ -2042,6 +2082,21 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
   {
     const omitMatch = importStripped.match(/^Omit<([A-Z]\w*),\s*.+>$/);
     if (omitMatch) return opt(mapDalMemberType(omitMatch[1]!, false).replace(/\?$/, ""));
+  }
+  // Array<T> generic-head spelling in member position — same recursion
+  // doctrine as Record (round-15 wave-G inc-7: the ColumnState entries/
+  // pendingWrites carriers in ram-index — `Array<{ uuid; value }>`). The
+  // element resolves recursive through this same table: frame shapes hit
+  // the curated registry, unknown/any collapse object?. The nullable suffix
+  // strips inside the generic argument — nullability is the LIST member's
+  // own property, never the element annotation's accident.
+  if (importStripped.startsWith("Array<") && importStripped.endsWith(">")) {
+    const arrInner = importStripped.slice("Array<".length, -1).trim();
+    // the element nullability is the INNER mapping's own truth — unknown
+    // elements carry object? exactly (JS arrays admit null members), frame
+    // elements never do. Never stripped.
+    const arrMapped = mapDalMemberType(arrInner, false);
+    return opt(`global::System.Collections.Generic.List<${arrMapped}>`);
   }
   // Record<K, V> recursion — MUST precede the generic-application branch:
   // Record is an uppercase-led generic head too, and verbatim re-emission is

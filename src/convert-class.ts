@@ -150,6 +150,19 @@ function annotationToCs(typeNode: TypeNode | undefined): string {
     const meaningful = parts.filter((pp) => pp.getKind() !== SyntaxKind.UndefinedKeyword && pp.getKind() !== SyntaxKind.NullKeyword);
     if (meaningful.length === 2 && meaningful.every(stringish)) return "object?";
   }
+  // inline string-literal union — `"ASC" | "DESC"` (round-15 wave-G inc-7:
+  // the sortUuids dir parameter in ram-index). The batch-6 ratified doctrine
+  // for string-literal-union ALIASES applies verbatim to the inline form:
+  // the literals ARE strings with zero runtime type presence, the mirror is
+  // plain string. Bounded: EVERY member a string literal — mixed unions are
+  // a different construct, loud through the fallthrough.
+  if (typeNode && typeNode.getKind() === SyntaxKind.UnionType) {
+    const litParts = (typeNode as import("ts-morph").UnionTypeNode).getTypeNodes();
+    if (litParts.length >= 2 && litParts.every((pp) => pp.getKind() === SyntaxKind.LiteralType
+      && (pp as import("ts-morph").LiteralTypeNode).getLiteral().getKind() === SyntaxKind.StringLiteral)) {
+      return "string";
+    }
+  }
   // typeof-token type query — `typeof REPO_INTERNAL` is the identity-token
   // type; the converted token is object-typed, so the parameter is object.
   if (/^typeof [A-Z][A-Z0-9_]*$/.test(text)) return "object";
@@ -299,7 +312,26 @@ export function convertInstanceClass(
     const name = prop.getName();
     let typeText: string;
     try {
-      typeText = annotationToCs(prop.getTypeNode());
+      if (prop.getTypeNode() !== undefined) {
+        typeText = annotationToCs(prop.getTypeNode());
+      } else {
+        // initializer-inferred instance fields (round-15 wave-G inc-7: the
+        // RamQueryIndex states registry — `private readonly states = new
+        // Map<string, ColumnState>()` carries NO annotation, the type IS the
+        // initializer's). The checker's inference is the compiler's own
+        // fact, never a guess: literal widening through the same base-type
+        // oracle the static path uses, then the standard table. The import-
+        // qualification strip is the normalizeTypeShape precedent. Anything
+        // unmappable falls through to the annotated-path default — object?,
+        // exactly as before (never a regression on unmeasurable shapes).
+        const widened = prop.getType().getBaseTypeOfLiteralType();
+        const widenedText = widened.getText(prop).replace(/import\("[^"]*"\)\./g, "");
+        try {
+          typeText = typeNodeToCs(widenedText);
+        } catch {
+          typeText = annotationToCs(undefined);
+        }
+      }
     } catch (e) {
       unresolvedMembers.push({ name: `field '${name}'`, reason: (e as Error).message });
       continue;
@@ -422,7 +454,13 @@ function convertMethod(
       throw new ConversionUnsupported(`parameter '${p.getName()}' of ${name}`, (e as Error).message);
     }
     const optional = p.isOptional() || p.getInitializer() !== undefined;
-    const needsNullable = optional && !csType.endsWith("?") && !csType.includes("<") && !["double", "int", "bool", "long", "object?"].includes(csType);
+    // round-15 wave-G inc-7 — the `<` exclusion dies: generic reference
+    // types (List<T>, OrderedSet<T>, Dictionary<K,V>) are nullable exactly
+    // like bare reference types — the exclusion left OrderedSet<string>
+    // candidates non-nullable with a null default (the measured CS8625).
+    // Value-type generics never reach here by construction (the csType is
+    // the reference-type mirror in every table).
+    const needsNullable = optional && !csType.endsWith("?") && !["double", "int", "bool", "long", "object?"].includes(csType);
     parms.push(`${csType}${needsNullable ? "?" : ""} ${csIdent(p.getName())}${optional ? " = null" : ""}`);
   }
 

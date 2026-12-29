@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import type { ModuleAnalysis } from "./transpile.js";
 import { SyntaxKind } from "ts-morph";
-import { constName, mapType, pascal } from "./transpile.js";
+import { constName, csIdent, mapType, pascal } from "./transpile.js";
 import { emitStatements, type CsStmt } from "./csharp-emit.js";
 import { typeNodeToCs } from "./convert-stmt.js";
 
@@ -328,7 +328,7 @@ export function emitSkeleton(input: SkeletonInput): string {
         if (c.isExported) out.push(constDoc(c));
         out.push(`    ${vis(c)} static readonly OrderedSet<string> ${constName(c.name)} = new OrderedSet<string>(new string[] { ${items.map((i) => `"${i}"`).join(", ")} });\n`);
         anyConst = true;
-      } else if (c.initializerKind === "ArrayLiteralExpression" && c.arrayLiteralStrings !== undefined) {
+      } else if ((c.initializerKind === "ArrayLiteralExpression" || c.initializerKind === "AsExpression") && c.arrayLiteralStrings !== undefined) {
         // deterministic-data arrays of string literals — the PERIOD_ORDER/
         // SEQUENCE_REVIVE_UNITS shape. The mirror is List<string>, never a
         // bare array: the reference consumes indexOf/includes/iteration and
@@ -522,7 +522,7 @@ export function emitSkeleton(input: SkeletonInput): string {
     // methods
     for (const m of members) {
       const methodName = m.placement.split(".").slice(1).join(".");
-      const parms = m.parameters.map((p) => `${p.csType} ${p.name}${p.optional ? ` = ${p.defaultValue ?? "null"}` : ""}`).join(", ");
+      const parms = m.parameters.map((p) => `${p.csType} ${csIdent(p.name)}${p.optional ? ` = ${p.defaultValue ?? "null"}` : ""}`).join(", ");
       // TSDoc carried from the reference — docs are the contract.
       for (const line of m.docLines) out.push(`    /// ${line}\n`);
       out.push(`    public static ${m.isAsync ? "async " : ""}${m.returnType} ${methodName}(${parms})\n    {\n`);

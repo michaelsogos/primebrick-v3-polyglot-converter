@@ -126,6 +126,14 @@ function extractLookupEntries(init: import("ts-morph").Expression | undefined): 
  *  any element steps outside the shape: non-string arrays never convert
  *  from raw text. */
 function extractArrayLiteralStrings(init: import("ts-morph").Expression | undefined): readonly string[] | undefined {
+  // round-15 wave-G inc-7 — the `as const` unwrap: immutability assertions
+  // are compile-time-only theater over identical values (the measured
+  // RENAME_MATCH_RULE_LABELS in schema-rename-heuristics — `[...] as const`).
+  // The mirror world carries no const-assertion concept; the array IS the
+  // same array. Bounded: exactly one AsExpression wrapper, nothing deeper.
+  if (init !== undefined && init.getKind() === SyntaxKind.AsExpression) {
+    init = (init as import("ts-morph").AsExpression).getExpression();
+  }
   if (!init || init.getKind() !== SyntaxKind.ArrayLiteralExpression) return undefined;
   const items: string[] = [];
   for (const el of (init as import("ts-morph").ArrayLiteralExpression).getElements()) {
@@ -258,6 +266,9 @@ export function constName(name: string): string {
  *  never a second registry. */
 export const FRAME_SHAPES: readonly (readonly [string, string])[] = [
   ["{ tableSchema?: string; tableName?: string }", "EntitySchemaMeta"],
+  ["{ schema: string; tableName: string }", "EntityTableCoordsFrame"],
+  ["{ entity_uuid: string; value: unknown }", "ExtScanRowFrame"],
+  ["{ uuid: string; value: unknown }", "RamIndexEntryFrame"],
   ["{ entity?: string; schema?: string; allowed?: string[] }", "SchemaDomainViolationDetails"],
   ["{ ownerTable: string; parentField: string; kind: \"vocab\" | \"graph\" }", "ReasonCompanionOfFrame"],
   ["{ sqlName: string; propertyKey: string }", "SqlColumnRef"],
@@ -533,6 +544,13 @@ export function mapType(typeText: string): string | null {
     case "EntityWriteAction": return "string"; // string-literal union — same collapse as the sql operator family
     case "EntityEventsConfig": return "object?"; // false | frame mixed union — manifest-excluded compile-time-only type; positions collapse (batch-11)
     case "EntityEventsConfig | undefined": return "object?";
+    // nullable-string unions in full spelling (round-15 wave-G inc-7:
+    // normalizeDefaultExpr in schema-type-normalize). The trailing-member
+    // unions never reach the switch as single cases — exact spellings here.
+    case "string | null | undefined": return "string?";
+    case "string | undefined | null": return "string?";
+    case "string | null": return "string?";
+    case "string | undefined": return "string?";
 
     case "Record<string, string>": return "global::System.Collections.Generic.Dictionary<string, string>";
     // round-15 W-F increment-3 — the conversion-identity unification: the
@@ -621,6 +639,24 @@ export function mapType(typeText: string): string | null {
       if (t.startsWith("Partial<") && t.endsWith(">")) {
         const pcInner = t.slice("Partial<".length, -1).trim();
         if (/^[A-Z]\w*$/.test(pcInner) && !["Record", "Map", "Set", "Array", "Promise"].includes(pcInner)) return pcInner;
+      }
+      // Pick<X, keys> collapse (round-15 wave-G inc-7: comparablePgType in
+      // schema-type-normalize — Pick<SchemaColumnMeta, "typname" | …>). The
+      // measured domain decides honestly: every picked member is OPTIONAL in
+      // the full carrier (typname/typcategory/dataType/formatType all
+      // `string | null` optional in SchemaColumnMeta), so the full type
+      // admits exactly the partial shapes the reference call sites construct
+      // — `{ typname: base }` materializes through the target-typed literal
+      // machinery, the spread sites carry full metas. X's own mirror is the
+      // honest parameter type; compile-time precision loss coverage-noted.
+      // Bounded to uppercase-led converted carriers — the key union is
+      // compile-time-only selection, never a runtime shape.
+      {
+        const pickInner = t.match(/^Pick<([A-Z]\w*),\s*.+>$/s);
+        if (pickInner) {
+          const collapsed = mapType(pickInner[1]!);
+          if (collapsed !== null) return collapsed;
+        }
       }
       // Required<aliased-composition> — the utility strips member
       // optionality, pure compile-time theater over the runtime shape: a
