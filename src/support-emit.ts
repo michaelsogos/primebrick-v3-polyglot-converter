@@ -664,6 +664,24 @@ public static class ShapeRead
 }
 `;
 
+export const JS_STR_TYPE = `/// <summary>JS String.prototype.slice exact mirror — clamping semantics contractual: negative indices count from the end floored at zero, positive indices capped at length, inverted ranges empty. Substring never throws because the clamped window always fits — the semantic-inversion family (throw vs clamp) closed by construction (round-15 wave-G inc-7).</summary>
+public static class JsStr
+{
+    /// <summary>slice(start) — the one-argument form, end defaults to the string length exactly like the reference.</summary>
+    public static string Slice(string s, int start) => Slice(s, start, null);
+
+    /// <summary>slice(start, end) — the exact clamping table: from = start&lt;0 ? max(len+start, 0) : min(start, len); to likewise with length default; empty when inverted.</summary>
+    public static string Slice(string s, int start, int? end)
+    {
+        var len = s.Length;
+        var from = start < 0 ? global::System.Math.Max(len + start, 0) : global::System.Math.Min(start, len);
+        var to = end is null ? len : (end.Value < 0 ? global::System.Math.Max(len + end.Value, 0) : global::System.Math.Min(end.Value, len));
+        var count = global::System.Math.Max(to - from, 0);
+        return s.Substring(from, count);
+    }
+}
+`;
+
 export const JS_TRUTHY_TYPE = `/// <summary>JS truthiness over the mirror value domain — the exact coercion table: absence falsy (undefined collapses into null per the ratified doctrine), boolean identity, empty string falsy, numeric zero falsy across every numeric mirror type, NaN falsy (IEEE semantics contractual), every object truthy. The constructor-call Boolean(x) and the method-group positions (some/filter/every) both mirror through this table — contravariant delegate binding makes the object?-parameter method group bind exactly at every element type.</summary>
 public static class JsTruthy
 {

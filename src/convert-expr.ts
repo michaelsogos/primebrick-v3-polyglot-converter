@@ -1510,6 +1510,44 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     const operand = convertExpr(pe.getOperand(), ctx);
     const op = pe.getOperatorToken();
     if (op === SyntaxKind.ExclamationToken) {
+      // !!x — the JS double-negation truthiness-coercion idiom, exactly
+      // Boolean(x) (round-15 wave-G inc-7: `!!(auditable && ...)` in the
+      // bulk write-path audit gates — surfaced when the five bulk bodies
+      // materialized). Verbatim `!!` is forbidden mirror noise (the wave14
+      // C3 oracle — reads as duplicated null-suppression and is theater
+      // over the already-boolean operand): the exact mirror is the declared
+      // truthiness coercion table, which collapses to the operand itself
+      // when the operand is already boolean and applies the exact coercion
+      // semantics for every other shape.
+      const bangOperand = pe.getOperand() as Expression;
+      if (bangOperand.getKind() === SyntaxKind.PrefixUnaryExpression
+        && (bangOperand as import("ts-morph").PrefixUnaryExpression).getOperatorToken() === SyntaxKind.ExclamationToken) {
+        let coreNode = (bangOperand as import("ts-morph").PrefixUnaryExpression).getOperand() as Expression;
+        // the reference parenthesizes the composition — `!!(a && b)` — the
+        // paren is grouping theater, never semantics: unwrap before the
+        // logical-shape detection (measured round-15 wave-G inc-7: without
+        // the unwrap the detection never fired, the coercion fell through
+        // to the reference-shaped branch and its semantic inversion).
+        while (coreNode.getKind() === SyntaxKind.ParenthesizedExpression) {
+          coreNode = (coreNode as import("ts-morph").ParenthesizedExpression).getExpression() as Expression;
+        }
+        // logical-composition operands are boolean in the MIRROR world by
+        // construction — the && conversion coerces every object operand
+        // inside the chain already (C# && admits nothing else), so the
+        // double negation is pure theater: emit the operand. Crucially the
+        // TS type print is the WRONG oracle here: `a && obj` types as a
+        // boolean|object union in TS, which the reference-shaped branch of
+        // coerceBoolean would mirror as `is not null` — TRUE over the
+        // already-boolean false, a measured semantic inversion (round-15
+        // wave-G inc-7, auditEnabled emission).
+        const coreFlags = coreNode.getType().getFlags();
+        const coreIsBoolean = (coreFlags & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral)) !== 0;
+        const coreIsLogical = coreNode.getKind() === SyntaxKind.BinaryExpression
+          && ((coreNode as import("ts-morph").BinaryExpression).getOperatorToken().getKind() === SyntaxKind.AmpersandAmpersandToken
+            || (coreNode as import("ts-morph").BinaryExpression).getOperatorToken().getKind() === SyntaxKind.BarBarToken);
+        if (coreIsBoolean || coreIsLogical) return convertExpr(coreNode, ctx);
+        return coerceBoolean(coreNode, convertExpr(coreNode, ctx));
+      }
       // !x on number truthiness — boolean context coercion through negation.
       if (isNumberTyped(pe.getOperand())) {
         return { kind: "un", op: "!", operand: bin("!=", convertExpr(pe.getOperand(), ctx), raw("0")), postfix: false };
@@ -2291,6 +2329,38 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     const args = ce.getArguments().map((a) => a as Expression);
     const exprText = exprNode.getText();
 
+    // (x as any).m?.(...) — the duck-typed optional-invoke idiom on the
+    // driver seam (round-15 wave-G inc-7, measured: `if (owned) (client as
+    // any).release?.()` in the five bulk write-path methods — the blocker
+    // right after randomUUID). Structure probed: the questiondot rides the
+    // CALL, the property-access is direct, the receiver is parenthesized
+    // as-any. The `as any` is erasure theater — the mirror operand keeps its
+    // own static type. The seam design (Queryable.cs, ratified MG2) carries
+    // the duck-typed member ON THE SEAM with a throwing default for the
+    // non-carrier case: the reference reaches the call only under the
+    // ownership guard that proves the object IS the carrier, so the direct
+    // invocation is the exact mirror — the optional-absent path is
+    // unreachable in the honest flow, and violating it throws exactly like
+    // the ratified seam doctrine prescribes.
+    if (exprNode.getKind() === SyntaxKind.PropertyAccessExpression && ce.hasQuestionDotToken?.()) {
+      const paOpt = exprNode as import("ts-morph").PropertyAccessExpression;
+      let recvOpt: Expression = paOpt.getExpression() as Expression;
+      if (recvOpt.getKind() === SyntaxKind.ParenthesizedExpression) {
+        recvOpt = (recvOpt as import("ts-morph").ParenthesizedExpression).getExpression() as Expression;
+      }
+      if (recvOpt.getKind() === SyntaxKind.AsExpression) {
+        const asOpt = recvOpt as unknown as import("ts-morph").AsExpression;
+        const asTypeText = asOpt.getTypeNode()?.getText() ?? "";
+        if (asTypeText.trim() === "any") {
+          const operandNode = asOpt.getExpression() as Expression;
+          const operandTypeText = operandNode.getType().getText();
+          if (/\b(?:Queryable|PoolClient|Pool)\b/.test(operandTypeText)) {
+            return call(member(convertExpr(operandNode, ctx), paOpt.getName()), args.map((a) => convertExpr(a, ctx)));
+          }
+        }
+      }
+    }
+
     // BigInt(x) — T2-bigint: string digits parse invariant; numeric ctor.
     if (exprText === "BigInt") {
       const arg = args[0];
@@ -2407,7 +2477,12 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           }
         }
       }
-      throw new ConversionUnsupported("Number.isNaN(operand)", "outside the invalid-date-check idiom — NaN semantics beyond date validity are a conversion decision");
+      // non-date operands FALL THROUGH to the generic numeric mirror below —
+      // never throw here: the unconditional throw made the generic branch
+      // dead code (the ram-index evaluate regression, measured round-15
+      // wave-G inc-7: `Number.isNaN(a)` over plain numerics killed the body
+      // wholesale — the exact doctrine violation the JsStr episode already
+      // ratified: never throw where a semantics-honest mirror exists).
     }
 
     // Number.isNaN(x) — total exact mirror: IEEE NaN semantics identical
@@ -2589,6 +2664,20 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         return bin("&&", { kind: "is", expr: acs, pattern: "not null" } as CsExpr, finite);
       }
       return finite;
+    }
+
+    // crypto.randomUUID() — the webcrypto platform global (the reference
+    // never imports it: Node/Bun expose crypto on globalThis; a node:crypto
+    // import would expose the same function with identical semantics). The
+    // exact mirror is Guid.NewGuid().ToString() — both languages format a
+    // random v4 uuid as 8-4-4-4-12 lowercase hyphenated hex, byte-identical
+    // shape. THE blocker of the five bulk write-path methods (coverage
+    // measured round-15 wave-G inc-7: addMany/deleteMany/hardDeleteMany/
+    // restoreMany/updateMany) — the highest-leverage construct in the
+    // closure census.
+    if (exprText === "crypto.randomUUID") {
+      const newGuid = call(member(ident("global::System.Guid"), "NewGuid"), []);
+      return call(member(newGuid, "ToString"), []);
     }
 
     // Math.trunc(x) — the exact .NET mirror is Math.Truncate: integral-
@@ -3099,6 +3188,21 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       if (methodName === "find" && isArrayTyped(recvNode)) {
         const recv = convertExpr(scanRecvNode, ctx);
         return call(member(ident("global::System.Linq.Enumerable"), "FirstOrDefault"), [recv, ...args.map((a, ai) => ai === 0 ? coerceScanPredicate(a as Expression, convertExpr(a, ctx)) : convertExpr(a, ctx))]);
+      }
+      if (methodName === "slice" && isStringTyped(recvNode) && !isArrayTyped(recvNode)) {
+        // string-receiver slice — the exact mirror is the JsStr support
+        // helper: JS clamping semantics (negative-from-end, cap-at-length,
+        // inverted-empty) is contractual and Substring would THROW past the
+        // end — the semantic-inversion family. The helper owns the whole
+        // table in one place; single evaluation of receiver and indices by
+        // construction (round-15 wave-G inc-7 — the first loud-throw shape
+        // regressed sequence.ts variable-index bodies, measured 174 lines
+        // of converted content lost: never throw where a body already
+        // converted — implement the semantics instead).
+        if (args.length === 0) throw new ConversionUnsupported("string slice() zero-arg", "whole-copy identity — a conversion decision is required");
+        if (args.length > 2) throw new ConversionUnsupported("string slice arity", "the reference domain is one/two arguments");
+        const recv = convertExpr(scanRecvNode, ctx);
+        return call(member(ident("JsStr"), "Slice"), [recv, ...args.map((a) => convertExpr(a, ctx))]);
       }
       if (methodName === "slice" && isArrayTyped(recvNode)) {
         // array-receiver slice — NON-mutating copy semantics (round-15 wave-G

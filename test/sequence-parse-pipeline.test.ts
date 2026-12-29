@@ -93,7 +93,13 @@ describe("round-8 parse pipeline — null semantics preserved end-to-end", () =>
   test("the invalid-date check mirrors as a null check — the NaN idiom dies honestly", { timeout: 120_000 }, () => {
     const cov = generate();
     const emission = cov!.emittedText ?? "";
-    const nanLeaks = emission.match(/isNaN/gi) ?? [];
+    // verbatim-leak oracle precision (round-15 wave-G inc-7): the intent is
+    // the TS-verbatim `Number.isNaN` leak — never any isNaN substring. The
+    // JsTruthy support table carries `Double.IsNaN`/`Single.IsNaN` LEGITIMATELY
+    // (NaN falsy is contractual JS truthiness — the table without it would be
+    // semantically wrong): the case-insensitive substring match false-positived
+    // on correct mirror semantics, measured 2 phantom leaks.
+    const nanLeaks = emission.match(/Number\.isNaN/g) ?? [];
     assert.equal(
       nanLeaks.length,
       0,
