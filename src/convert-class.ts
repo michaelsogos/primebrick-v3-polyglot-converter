@@ -129,7 +129,25 @@ function annotationToCs(typeNode: TypeNode | undefined, typeParamsInScope: Reado
   // falls through to the loud path exactly like before.
   if (typeNode && typeNode.getKind() === SyntaxKind.IntersectionType) {
     const analyzed = analyzeInlineIntersection(typeNode as import("ts-morph").IntersectionTypeNode);
-    if (analyzed !== null) return analyzed.carrierName;
+    if (analyzed !== null) {
+      // round-15 wave-G inc-7 wide-carrier collapse (TIC ledger 2026-12-29):
+      // intersections whose members are ALL inside the measured write-options
+      // algebra (WriteOptions/AuditableWriteOptions/MatchByOptions/
+      // UpsertOptions/BulkOptions — the closure censused in types.ts:156-277)
+      // collapse to the ONE wide carrier. The reference runtime contract is
+      // the open bag — the five as-cast re-reads prove it — and the carrier
+      // now physically carries every algebra member, so the collapse is
+      // lossless in mirror-world. Bounded by exact name set after the shared
+      // analysis own alias-resolution; anything outside falls to the
+      // composite path exactly like before.
+      const OPTIONS_ALGEBRA = new Set(["WriteOptions", "AuditableWriteOptions", "MatchByOptions", "UpsertOptions", "BulkOptions"]);
+      if (analyzed.memberNames.every((n) => OPTIONS_ALGEBRA.has(n))) {
+        const firstRef = analyzed.memberNodes.find((mn) => mn.getKind() === SyntaxKind.TypeReference) as import("ts-morph").TypeReferenceNode | undefined;
+        const typeArgs = firstRef?.getTypeArguments().map((a) => annotationToCs(a, typeParamsInScope)) ?? [];
+        return typeArgs.length > 0 ? `WriteOptions<${typeArgs.join(", ")}>` : "WriteOptions<dynamic>";
+      }
+      return analyzed.carrierName;
+    }
   }
   // round-15 wave-G increment-4 M2 — primitive string-or-array union erasure
   // (the matchBy family: `string | readonly string[] | undefined`). The union

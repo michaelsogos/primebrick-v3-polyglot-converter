@@ -1742,6 +1742,48 @@ export function convertTypeAliasCarrier(
     literal = typeNode as import("ts-morph").TypeLiteralNode;
   }
   if (extraMembers.length === 0) extraMembers = [...literal.getMembers()];
+  // round-15 wave-G inc-7 wide-carrier doctrine (the options-algebra closure,
+  // TIC ledger 2026-12-29): the reference runtime contract for write options
+  // is the OPEN BAG — proven by the five `(options as AuditableWriteOptions)
+  // .actor` as-cast sites re-reading the same object (repository.ts:562,2168,
+  // 3488,3937,4102) and by consumer literals with arbitrary member
+  // combinations (write-once-freeze.test.ts:212 `{actor, matchBy}` — no
+  // single-inheritance hierarchy can model those). The honest mirror is ONE
+  // wide carrier: WriteOptions gains the measured algebra delta members
+  // resolved from the REAL sibling declarations in the same module (never
+  // hand-written types). Every injected member is OPTIONAL in the wide bag —
+  // actor's type-level requiredness is compile-time theater in the reference
+  // itself: the runtime contract is enforced by assertWriteActor
+  // (repository.ts:366-369), mirrored exactly. Bounded: the alias named
+  // exactly WriteOptions whose module carries the measured siblings — any
+  // other shape falls through untouched.
+  const forcedOptional = new Set<string>();
+  if (name === "WriteOptions") {
+    const sf = alias.getSourceFile();
+    const siblingNames = ["AuditableWriteOptions", "MatchByOptions", "UpsertOptions", "BulkOptions"];
+    const present = new Set(extraMembers.map((m) => (m as import("ts-morph").PropertySignature).getName?.() ?? ""));
+    for (const sibName of siblingNames) {
+      const sib = sf.getTypeAlias(sibName);
+      const sibNode = sib?.getTypeNode();
+      if (!sibNode) continue;
+      let sibLiteral: import("ts-morph").TypeLiteralNode | undefined;
+      if (sibNode.getKind() === SyntaxKind.TypeLiteral) {
+        sibLiteral = sibNode as import("ts-morph").TypeLiteralNode;
+      } else if (sibNode.getKind() === SyntaxKind.IntersectionType) {
+        sibLiteral = (sibNode as import("ts-morph").IntersectionTypeNode).getTypeNodes()
+          .find((p) => p.getKind() === SyntaxKind.TypeLiteral) as import("ts-morph").TypeLiteralNode | undefined;
+      }
+      if (!sibLiteral) continue;
+      for (const sm of sibLiteral.getMembers()) {
+        if (sm.getKind() !== SyntaxKind.PropertySignature) continue;
+        const smName = (sm as import("ts-morph").PropertySignature).getName();
+        if (present.has(smName)) continue;
+        present.add(smName);
+        extraMembers.push(sm);
+        forcedOptional.add(smName);
+      }
+    }
+  }
   const lines: string[] = [];
   const jsdoc = alias.getJsDocs()[0]?.getDescription().trim();
   if (jsdoc) {
@@ -1767,7 +1809,7 @@ export function convertTypeAliasCarrier(
     const propName = prop.getName();
     const fieldName = propName; // verbatim — carrier data members never rename (D-CS5)
     const typeText = prop.getTypeNode()?.getText() ?? "unknown";
-    const optional = prop.hasQuestionToken();
+    const optional = prop.hasQuestionToken() || forcedOptional.has(propName);
     const mapped = memberMapper(typeText, optional);
     const needsNullForgiving = !optional && isReferenceMapped(mapped) && !mapped.endsWith("?");
     // bare type-parameter fields (the carrier's own generics) — null is not a

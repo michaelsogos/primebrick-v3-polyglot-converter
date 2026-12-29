@@ -51,6 +51,24 @@ export function typeNodeToCs(typeText: string, typeParamsInScope: ReadonlySet<st
   if (t === "EntityEventsConfig") return "object?"; // false | frame mixed union — manifest-excluded, positions collapse (batch-11 ratified)
   if (t === "EntityEventsConfig | undefined") return "object?";
   if (t === "EntityEventPort") return "EntityEventPort"; // converted port — same-module reference, verbatim
+  // round-15 wave-G inc-7 wide-carrier collapse — direct references to the
+  // write-options algebra siblings (TIC ledger 2026-12-29). The wide carrier
+  // physically carries every algebra member, so any reference to the sibling
+  // types collapses losslessly to WriteOptions — the mirror of the reference
+  // runtime open-bag contract (the five as-cast re-reads). Generic arguments
+  // recurse through the same channel. Bounded to exact head names; anything
+  // else falls through to the verbatim/table paths untouched.
+  {
+    const algMatch = t.match(/^(AuditableWriteOptions|MatchByOptions|UpsertOptions|BulkOptions)(?:<(.+)>)?$/);
+    if (algMatch) {
+      const inner = algMatch[2];
+      if (inner) {
+        const args = inner.split(",").map((a) => typeNodeToCs(a.trim(), typeParamsInScope));
+        return `WriteOptions<${args.join(", ")}>`;
+      }
+      return "WriteOptions<dynamic>";
+    }
+  }
   if (t === "SqlOperator" || t === "SqlSortDirection" || t === "SqlJoinType" || t === "SqlExpressionOperand") return "string";
   // registered string-literal union aliases — the module-local structural
   // knowledge (transpile registry, batch-13): type positions collapse to

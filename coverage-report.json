@@ -550,12 +550,12 @@
         {
           "name": "AuditableWriteOptions",
           "status": "converted",
-          "detail": "type-alias carrier — mutable-field class"
+          "detail": "wide-carrier collapse — members live in the unified WriteOptions carrier (the reference runtime open-bag contract); positions resolve through the collapse table, zero separate emission"
         },
         {
           "name": "MatchByOptions",
           "status": "converted",
-          "detail": "type-alias carrier — mutable-field class"
+          "detail": "wide-carrier collapse — members live in the unified WriteOptions carrier (the reference runtime open-bag contract); positions resolve through the collapse table, zero separate emission"
         },
         {
           "name": "BulkResult",
@@ -565,12 +565,12 @@
         {
           "name": "BulkOptions",
           "status": "converted",
-          "detail": "type-alias carrier — mutable-field class"
+          "detail": "wide-carrier collapse — members live in the unified WriteOptions carrier (the reference runtime open-bag contract); positions resolve through the collapse table, zero separate emission"
         },
         {
           "name": "UpsertOptions",
           "status": "converted",
-          "detail": "type-alias carrier — mutable-field class"
+          "detail": "wide-carrier collapse — members live in the unified WriteOptions carrier (the reference runtime open-bag contract); positions resolve through the collapse table, zero separate emission"
         },
         {
           "name": "AuditParams",

@@ -1444,6 +1444,18 @@ ${bodyText}    }
         continue;
       }
     }
+    // round-15 wave-G inc-7 wide-carrier doctrine (TIC ledger 2026-12-29):
+    // the write-options algebra siblings never emit as separate classes —
+    // their members live in the ONE wide WriteOptions carrier (the reference
+    // runtime open-bag contract, proven by the as-cast re-reads), and every
+    // type-position reference collapses through the typeNodeToCs table.
+    // Zero runtime presence distinction in the reference itself, zero
+    // emission — exactly like the transparent composition family above.
+    // Bounded to the exact measured names; WriteOptions itself emits wide.
+    if (["AuditableWriteOptions", "MatchByOptions", "UpsertOptions", "BulkOptions"].includes(aname)) {
+      coverageSymbols.push({ name: aname, status: "converted", detail: "wide-carrier collapse — members live in the unified WriteOptions carrier (the reference runtime open-bag contract); positions resolve through the collapse table, zero separate emission" });
+      continue;
+    }
     try {
       const mapper = target.memberSemantics === "internal" ? mapDalMemberType : undefined;
       const text = mapper ? convertTypeAliasCarrier(alias, mapper) : convertTypeAliasCarrier(alias);

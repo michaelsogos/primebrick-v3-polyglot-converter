@@ -30,6 +30,8 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadManifest } from "../src/shared.js";
 import { generateAll } from "../src/generate-core.js";
@@ -69,19 +71,29 @@ describe("round-15 wave-G increment-4 — write-path options signatures", () => 
     const text = cov!.emittedText ?? "";
     assert.ok(text.includes(" Delete<"), "delete is absent today");
     const region = methodRegion(text, "Delete<");
-    // the flattened carrier is the intersection truth: the options parameter
-    // is NOT bare WriteOptions<TEntity> (that type lacks matchBy — the mirror
-    // would drop the very field the intersection adds).
-    assert.ok(!/WriteOptions<TEntity> options/.test(region), "the bare WriteOptions param would drop matchBy — the intersection flattened carrier must surface instead");
+    // realignment (round-15 wave-G inc-7 wide-carrier doctrine, ledger
+    // 2026-12-29): the inc-4 composite-carrier design is SUPERSEDED by the
+    // measured wide-carrier decision — the reference runtime contract is the
+    // open options bag (the five as-cast re-reads), so WriteOptions<TEntity>
+    // IS the correct parameter type now: the carrier physically carries
+    // matchBy (the next test measures it where it lives — DalTypes.cs).
+    // The end-user intent is unchanged and unchanged in strictness: matchBy
+    // never drops. Bare-object erasure stays banned.
+    assert.ok(/WriteOptions<[^>]+> options/.test(region), "the unified wide WriteOptions carrier is the delete options parameter — the intersection positions unify");
+    assert.ok(!region.includes("object? options"), "the options parameter never erases to bare object — the write shape is load-bearing");
   });
 
   test("the flattened carrier type carries matchBy — the field the intersection adds", { timeout: 240_000 }, () => {
-    const cov = generate(REPOSITORY);
-    const text = cov!.emittedText ?? "";
-    // non-vacuity (the inc-3 lesson): the bare word matchBy appears in doc
-    // summaries even today — the assertion must target the FIELD DECLARATION
-    // shape, never the bare token.
-    assert.ok(/public\s+[\w?.,<> ]+\s+matchBy\s*[=;]/.test(text), "no matchBy FIELD declaration exists in the mirror today — the match-selectors are unconvertible (the bare word in doc summaries is a vacuous hit)");
+    // realignment (same doctrine): the wide carrier lives in DalTypes.cs —
+    // the per-module composite that emitted inside Repository.cs is dead by
+    // design. The end-user fact is measured where the carrier physically
+    // emits; non-vacuity doctrine unchanged — the FIELD DECLARATION shape,
+    // never the bare token.
+    const dalTypes = readFileSync(join("/ws/_lanes/cs/primebrick-v3-dal-cs", "src", "PrimeBrick.Dal.Pg", "Generated", "DalTypes.cs"), "utf8");
+    const classAt = dalTypes.indexOf("class WriteOptions<");
+    assert.ok(classAt >= 0, "the WriteOptions carrier missing from DalTypes.cs");
+    const region = dalTypes.slice(classAt, classAt + 3000);
+    assert.ok(/public\s+[\w?.,<> ]+\s+matchBy\s*[=;]/.test(region), "no matchBy FIELD declaration exists in the wide carrier — the match-selectors are unconvertible (the bare word in doc summaries is a vacuous hit)");
   });
 
   test("the matchBy-family helpers escape their signature stubs", { timeout: 240_000 }, () => {
