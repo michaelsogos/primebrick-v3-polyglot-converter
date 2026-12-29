@@ -29,8 +29,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { loadManifest } from "../src/shared.js";
-import { generateAll } from "../src/generate-core.js";
+import { generatePipeline } from "./pipeline.js";
 import { dockerPath, specRunArgs } from "./ws-docker.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -57,12 +56,9 @@ function chainGate(): { output: string; green: boolean } {
 
 describe("DalTypes.cs compile-inclusion — the batch-11 end-user result", () => {
   test("the events module converts — every exported symbol accounted, zero unresolved", { timeout: 120_000 }, () => {
-    const load = loadManifest(root);
-    assert.equal(load.state, "loaded", "manifest must load — the spec never tests a broken pipeline");
-    if (load.state !== "loaded") throw new Error("unreachable");
-    const target = load.manifest.targets.find((t) => t.source === EVENTS_SOURCE);
+    const { manifest, results, failures } = generatePipeline();
+    const target = manifest.targets.find((t) => t.source === EVENTS_SOURCE);
     assert.ok(target, `entity/events.ts is not a manifest target yet — the conversion has not started`);
-    const { results, failures } = generateAll(root, load.manifest);
     assert.equal(failures.length, 0, `generation failures: ${failures.flatMap((f) => f.errors).join("; ")}`);
     const cov = results.find((r) => r.coverage.source === EVENTS_SOURCE);
     assert.ok(cov, `coverage for ${EVENTS_SOURCE} missing`);
@@ -75,10 +71,7 @@ describe("DalTypes.cs compile-inclusion — the batch-11 end-user result", () =>
   });
 
   test("zero Record verbatim leaks in the regenerated emission — the emission bug is dead", { timeout: 120_000 }, () => {
-    const load = loadManifest(root);
-    assert.equal(load.state, "loaded");
-    if (load.state !== "loaded") throw new Error("unreachable");
-    const { results, failures } = generateAll(root, load.manifest);
+    const { results, failures } = generatePipeline();
     assert.equal(failures.length, 0);
     const dalTypes = results.find((r) => r.coverage.source === "src/types/types.ts");
     assert.ok(dalTypes, "types/types.ts target missing");

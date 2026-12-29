@@ -26,8 +26,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { loadManifest } from "../src/shared.js";
-import { generateAll } from "../src/generate-core.js";
+import { generatePipeline } from "./pipeline.js";
 import { dockerPath, specRunArgs } from "./ws-docker.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -38,10 +37,7 @@ const COLUMNPGIO = "src/meta/column-pg-io.ts";
 const REPOSITORY = "src/repository/repository.ts";
 
 function generate(source: string) {
-  const load = loadManifest(root);
-  assert.equal(load.state, "loaded", "manifest must load — the spec never tests a broken pipeline");
-  if (load.state !== "loaded") throw new Error("unreachable");
-  const { results, failures } = generateAll(root, load.manifest);
+  const { results, failures } = generatePipeline();
   assert.equal(failures.length, 0, `generation failures: ${failures.flatMap((f) => f.errors).join("; ")}`);
   return results.find((r) => r.coverage.source === source);
 }

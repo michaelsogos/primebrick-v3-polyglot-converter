@@ -32,17 +32,13 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { loadManifest } from "../src/shared.js";
-import { generateAll } from "../src/generate-core.js";
+import { generatePipeline } from "./pipeline.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SEQUENCE_SOURCE = "src/sequence.ts";
 
 function generate() {
-  const load = loadManifest(root);
-  assert.equal(load.state, "loaded", "manifest must load — the spec never tests a broken pipeline");
-  if (load.state !== "loaded") throw new Error("unreachable");
-  const { results, failures } = generateAll(root, load.manifest);
+  const { results, failures } = generatePipeline();
   assert.equal(failures.length, 0, `generation failures: ${failures.flatMap((f) => f.errors).join("; ")}`);
   const cov = results.find((r) => r.coverage.source === SEQUENCE_SOURCE);
   assert.ok(cov, `coverage for ${SEQUENCE_SOURCE} missing`);

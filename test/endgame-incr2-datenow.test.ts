@@ -18,17 +18,13 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadManifest } from "../src/shared.js";
-import { generateAll } from "../src/generate-core.js";
+import { generatePipeline } from "./pipeline.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const REPOSITORY = "src/repository/repository.ts";
 
 function generate(source: string) {
-  const load = loadManifest(root);
-  assert.equal(load.state, "loaded", "manifest must load — the spec never tests a broken pipeline");
-  if (load.state !== "loaded") throw new Error("unreachable");
-  const { results, failures } = generateAll(root, load.manifest);
+  const { results, failures } = generatePipeline();
   assert.equal(failures.length, 0, `generation failures: ${failures.flatMap((f) => f.errors).join("; ")}`);
   return results.find((r) => r.coverage.source === source);
 }
