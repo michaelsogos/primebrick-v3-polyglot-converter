@@ -82,7 +82,14 @@ describe("round-15 wave-G increment-7 — write-path completion (wide wave)", ()
     assert.ok(emitted.includes("AssertSecuredUniqueValues"), "the uniqueness enforcement reference missing");
     const enforceAt = emitted.indexOf("EnforceSecuredUniqueness");
     assert.ok(enforceAt >= 0, "enforceSecuredUniqueness method missing");
-    const region = emitted.slice(enforceAt, enforceAt + 4000);
+    // precision doctrine (round-15 wave-G inc-7 closure-grind): the scan must
+    // cover the METHOD BODY of EnforceSecuredUniqueness, never a fixed window —
+    // as sibling members materialize, their honest conversion seams
+    // (NotImplementedException) drift into any fixed-size region, and a green
+    // enforce body would fail for a neighbor's pending state. The method body
+    // spans to the next member declaration at class indentation.
+    const nextMember = emitted.slice(enforceAt).search(/\n    (?:private|public|protected|internal) /);
+    const region = nextMember >= 0 ? emitted.slice(enforceAt, enforceAt + nextMember) : emitted.slice(enforceAt, enforceAt + 2000);
     assert.ok(!region.includes("NotImplementedException"), "enforceSecuredUniqueness still a skeleton");
   });
 

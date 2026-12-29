@@ -99,7 +99,7 @@ export function analyzeInlineIntersection(
 }
 
 /** annotation → C# type with checker fallback — same rule as internalSignature. */
-function annotationToCs(typeNode: TypeNode | undefined): string {
+function annotationToCs(typeNode: TypeNode | undefined, typeParamsInScope: ReadonlySet<string> = new Set<string>()): string {
   const text = typeNode?.getText() ?? "unknown";
   // union assignability collapse — A|B where either member is assignable to
   // the other IS the wider member exactly: the union admits precisely the
@@ -113,8 +113,8 @@ function annotationToCs(typeNode: TypeNode | undefined): string {
     const unionParts = (typeNode as import("ts-morph").UnionTypeNode).getTypeNodes();
     if (unionParts.length === 2) {
       const [pa, pb] = unionParts;
-      if (pa!.getType().isAssignableTo(pb!.getType())) return annotationToCs(pb);
-      if (pb!.getType().isAssignableTo(pa!.getType())) return annotationToCs(pa);
+      if (pa!.getType().isAssignableTo(pb!.getType())) return annotationToCs(pb, typeParamsInScope);
+      if (pb!.getType().isAssignableTo(pa!.getType())) return annotationToCs(pa, typeParamsInScope);
     }
   }
   // round-15 wave-G increment-4 M1 — inline INTERSECTION annotations in
@@ -150,6 +150,24 @@ function annotationToCs(typeNode: TypeNode | undefined): string {
     const meaningful = parts.filter((pp) => pp.getKind() !== SyntaxKind.UndefinedKeyword && pp.getKind() !== SyntaxKind.NullKeyword);
     if (meaningful.length === 2 && meaningful.every(stringish)) return "object?";
   }
+  // primitive opaque-value union erasure (round-15 wave-G inc-7 closure-
+  // grind): `bigint | string` (findById id) and `number[] | string`
+  // (vectorSearch queryVector). Neither member IS-A the other, no carrier
+  // doctrine exists — but the measured consumption is OPAQUE VALUE in both
+  // cases: id flows to the filter value position and error interpolation
+  // verbatim, queryVector to the pg-vector serialization — never arithmetic,
+  // never runtime discrimination. The honest mirror is object — the same
+  // erasure TypeScript itself performs at runtime, exactly like the M2
+  // stringish doctrine. Bounded to the two measured shapes by exact member
+  // sets: any other primitive union is a conversion decision, loud.
+  if (typeNode && typeNode.getKind() === SyntaxKind.UnionType) {
+    const primParts = (typeNode as import("ts-morph").UnionTypeNode).getTypeNodes()
+      .map((pp) => pp.getText().replace(/\s+/g, " ").trim())
+      .filter((tx) => tx !== "undefined" && tx !== "null")
+      .sort();
+    const key = primParts.join(" | ");
+    if (key === "bigint | string" || key === "number[] | string") return "object";
+  }
   // inline string-literal union — `"ASC" | "DESC"` (round-15 wave-G inc-7:
   // the sortUuids dir parameter in ram-index). The batch-6 ratified doctrine
   // for string-literal-union ALIASES applies verbatim to the inline form:
@@ -167,13 +185,13 @@ function annotationToCs(typeNode: TypeNode | undefined): string {
   // type; the converted token is object-typed, so the parameter is object.
   if (/^typeof [A-Z][A-Z0-9_]*$/.test(text)) return "object";
   try {
-    return typeNodeToCs(text);
+    return typeNodeToCs(text, typeParamsInScope);
   } catch (e) {
     if (!(e instanceof ConversionUnsupported) || typeNode === undefined) throw e;
     const resolved = resolveTypeViaChecker(typeNode);
     if (resolved !== null) {
       try {
-        return typeNodeToCs(resolved);
+        return typeNodeToCs(resolved, typeParamsInScope);
       } catch {
         return resolved;
       }
@@ -449,7 +467,14 @@ function convertMethod(
   for (const p of method.getParameters()) {
     let csType: string;
     try {
-      csType = annotationToCs(p.getTypeNode());
+      // the method's own type parameters are legitimate type references in
+      // every annotation — `(r: Repository) => Promise<T>` in withSeqTx:
+      // T resolves verbatim in the mirror because the method carries the
+      // same generic parameter. Without the scope threading the bare `T`
+      // hit the uppercase-verbatim regex, which requires two characters —
+      // single-letter type parameters fell loud for a purely mechanical
+      // reason (round-15 wave-G inc-7 closure-grind).
+      csType = annotationToCs(p.getTypeNode(), new Set(generics.typeParamNames));
     } catch (e) {
       throw new ConversionUnsupported(`parameter '${p.getName()}' of ${name}`, (e as Error).message);
     }
@@ -468,7 +493,7 @@ function convertMethod(
   // verbatim (Promise<X> → Task<X>); async is the modifier layer.
   let ret: string;
   try {
-    ret = method.getReturnTypeNode() === undefined ? inferUnannotatedReturnCs(method) : annotationToCs(method.getReturnTypeNode());
+    ret = method.getReturnTypeNode() === undefined ? inferUnannotatedReturnCs(method) : annotationToCs(method.getReturnTypeNode(), new Set(generics.typeParamNames));
   } catch (e) {
     throw new ConversionUnsupported(`return type of ${name}`, (e as Error).message);
   }

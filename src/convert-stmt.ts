@@ -146,6 +146,19 @@ export function typeNodeToCs(typeText: string, typeParamsInScope: ReadonlySet<st
     const el = typeNodeToCs(t.slice("Array<".length, -1).trim(), typeParamsInScope);
     return `global::System.Collections.Generic.List<${el}>`;
   }
+  // Promise<X> generic application — the Task mirror, recursive inner
+  // resolution exactly like Array (round-15 wave-G inc-7 closure-grind:
+  // the withSeqTx delegate parameter `(r: Repository) => Promise<T>` — the
+  // arrow-type machinery recurses into the return type and hit the loud
+  // fallthrough here). Async signatures strip Promise at the method level
+  // through their own machinery — this rule serves the TYPE positions:
+  // delegate type arguments, frame members, nested compositions.
+  if (t.startsWith("Promise<") && t.endsWith(">")) {
+    const inner = typeNodeToCs(t.slice("Promise<".length, -1).trim(), typeParamsInScope);
+    return inner === "void"
+      ? "global::System.Threading.Tasks.Task"
+      : `global::System.Threading.Tasks.Task<${inner}>`;
+  }
   // Pick<X, keys> collapse (round-15 wave-G inc-7: comparablePgType in
   // schema-type-normalize — Pick<SchemaColumnMeta, "typname" | …>). The
   // measured domain decides honestly: every picked member is OPTIONAL in
