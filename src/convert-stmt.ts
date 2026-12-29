@@ -505,7 +505,20 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
  * returns → Action. Params map through the one type table; anything
  * unmapped is loud-null (the caller keeps `var` — compile-gate feedback). */
 export function arrowTypeTextToCsDelegate(typeText: string): string | null {
-  const m = typeText.match(/^\((.*)\)\s*=>\s*(.+)$/);
+  // import-qualification strip (round-15 wave-G inc-7 checkpoint-2 — the
+  // schema-snapshot local-arrow census): the checker prints cross-module
+  // parameter types with resolution-mode noise — `import("/path", { with:
+  // { "resolution-mode": "import" } }).SchemaIndexMeta` — whose nested
+  // braces defeat the single-pass regex the return-inference channel uses.
+  // Iterate to the fixpoint: each pass strips one qualification layer,
+  // nested noise dissolves inside-out, exact by construction.
+  let stripped = typeText;
+  for (;;) {
+    const next = stripped.replace(/import\("[^"]*"(?:,\s*\{(?:[^{}]|\{[^{}]*\})*\})?\)\./g, "");
+    if (next === stripped) break;
+    stripped = next;
+  }
+  const m = stripped.match(/^\((.*)\)\s*=>\s*(.+)$/);
   if (!m) return null;
   const paramsText = m[1]!.trim();
   const retText = m[2]!.trim();

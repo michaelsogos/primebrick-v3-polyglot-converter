@@ -788,6 +788,53 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       const bare = constEmissionName(name);
       return ident(ctx.moduleOpsClass !== undefined ? `${ctx.moduleOpsClass}.${bare}` : bare);
     }
+    // round-15 wave-G inc-7 checkpoint-2 — the §6.5 resolution generalizes
+    // to VALUE positions: imported converted symbols referenced as values
+    // (the DAL_NOW sentinel sentinel-compared, DAL_NOW_SQL string-concatenated
+    // in the Repository SQL builders — 48 CS0103 raw measured) resolve to
+    // their manifest placement exactly like the call positions. The gate is
+    // binding-exact, never the bare name: the identifier's symbol must
+    // declare through an import specifier — a local parameter/variable of
+    // the same name shadows the import in the reference exactly like
+    // everywhere else, and declaration positions never rewrite (the import
+    // specifier's own name node is the binding declaration, never a use).
+    // Boolean method-group — `present.some(Boolean)` / `filter(Boolean)`:
+    // the constructor referenced as a VALUE is the truthiness predicate in
+    // the reference exactly; the JsTruthy.Of method group binds through
+    // contravariance at every element type (the call-position conversion
+    // above owns the direct-call shape — the parent guard keeps the two
+    // channels disjoint).
+    if (name === "Boolean") {
+      const bParent = (node as import("ts-morph").Identifier).getParent();
+      const isCallCallee = bParent !== undefined && bParent.getKind() === SyntaxKind.CallExpression
+        && (bParent as import("ts-morph").CallExpression).getExpression() === node;
+      if (!isCallCallee) return ident("JsTruthy.Of");
+    }
+    if (ctx.importedSymbols?.has(name)) {
+      const vSym = (node as import("ts-morph").Identifier).getSymbol();
+      const vDecls = vSym?.getDeclarations() ?? [];
+      const bindsToImport = vDecls.some((d) => d.getKind() === SyntaxKind.ImportSpecifier);
+      const shadowsLocalV = vDecls.some((d) =>
+        d.getKind() === SyntaxKind.Parameter || d.getKind() === SyntaxKind.VariableDeclaration);
+      // declaration-position guard, child-exact: the NAME node of a
+      // property assignment/access is the member being written or read —
+      // never the imported symbol; the VALUE child is a genuine use
+      // (the `changedAt: DAL_NOW` census — PropertyAssignment initializer
+      // resolves exactly like any other value position).
+      const vParent = (node as import("ts-morph").Identifier).getParent();
+      const vParentKind = vParent?.getKind();
+      let declarationPosition = vParentKind === SyntaxKind.ImportSpecifier
+        || vParentKind === SyntaxKind.VariableDeclaration;
+      if (!declarationPosition && vParent !== undefined && vParentKind === SyntaxKind.PropertyAssignment) {
+        declarationPosition = (vParent as import("ts-morph").PropertyAssignment).getNameNode() === node;
+      }
+      if (!declarationPosition && vParent !== undefined && vParentKind === SyntaxKind.PropertyAccessExpression) {
+        declarationPosition = (vParent as import("ts-morph").PropertyAccessExpression).getNameNode() === node;
+      }
+      if (bindsToImport && !shadowsLocalV && !declarationPosition) {
+        return ident(ctx.importedSymbols.get(name)!);
+      }
+    }
     if (ctx.internalFunctions !== undefined && ctx.internalFunctions.has(name)) {
       // round-15 wave-G increment-6b — the method-group value position: an
       // internal module function referenced as a VALUE (the `val.map(
@@ -2265,6 +2312,15 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // collapses to string, the conversion is a no-op). Non-string operands
     // are a conversion decision — JS String() semantics (null/"null",
     // object stringification) have no single .NET mirror.
+    // Boolean(x) constructor-call truthiness (round-15 wave-G inc-7
+    // checkpoint-2, the Repository hybrid-filter census): the exact
+    // coercion table lives in the JsTruthy support helper — the mirror
+    // is semantic over every type, never type-directed guesswork.
+    if (exprText === "Boolean") {
+      const arg = args[0];
+      if (!arg) throw new ConversionUnsupported("Boolean() empty", "arity violation in reference");
+      return call(member(ident("JsTruthy"), "Of"), [convertExpr(arg, ctx)]);
+    }
     if (exprText === "String") {
       const arg = args[0];
       if (!arg) throw new ConversionUnsupported("String() empty", "arity violation in reference");
