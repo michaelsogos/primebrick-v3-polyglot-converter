@@ -92,7 +92,15 @@ describe("round-15 wave-G — compile closure: the generated DAL perimeter compl
     const text = cov!.emittedText ?? "";
     assert.ok(/WithSeqTx|withSeqTx/.test(text), "the withSeqTx method exists in the mirror");
     const methodAt = text.indexOf("WithSeqTx");
-    const region = text.slice(methodAt, methodAt + 3000);
+    // method-body scoping (round-15 wave-G inc-7 — the precision repair the
+    // ledgerregistered: the fixed 3000-char window bleeds into neighbour
+    // members the moment the body materializes — poolBound/querySequence
+    // follow within the window and their conversion state is NOT this
+    // oracle's measure. Same doctrine as the write-bodies repair: scan to
+    // the next member boundary, never a fixed window).
+    const rest = text.slice(methodAt);
+    const nextMember = rest.slice(1).search(/\n    (?:private|public|protected|internal) /);
+    const region = nextMember >= 0 ? rest.slice(0, nextMember + 1) : rest;
     assert.ok(!region.includes("NotImplementedException"), "withSeqTx is no longer a conversion-pending stub");
     assert.ok(region.includes("eventBuffer ="), "the eventBuffer assignment converts — CS0649 root closed");
   });

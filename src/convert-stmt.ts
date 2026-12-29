@@ -728,14 +728,47 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
             parameters: ["t"],
             bodyStmts: [errDecl, ...handlerStmts],
           };
-          const continuation: CsExpr = {
-            kind: "call",
-            target: { kind: "member", obj: convertExpr(ccRecv, ctx), name: "ContinueWith" },
-            args: [
-              lambda,
-              { kind: "member", obj: { kind: "raw", text: "global::System.Threading.Tasks.TaskContinuationOptions" }, name: "OnlyOnFaulted" },
-            ],
-          };
+          // round-15 wave-G inc-7 — the CONDMEMBER receiver `x?.m(args).catch(h)`
+          // (measured: repository.ts:1676, the withSeqTx event drain — the only
+          // condmember form in the .catch census; the :584 sibling is null-
+          // ASSERTED under guard-proof). JS short-circuits the ENTIRE chain
+          // when the receiver object is absent — `.catch` never evaluates.
+          // The mirror is the null-conditional chain the IR expresses natively:
+          // `x?.m(args)?.ContinueWith(...)` — absent port means nothing
+          // evaluates and nothing throws, exactly the reference semantics.
+          // A bare direct call would NullReference exactly where the reference
+          // skips silently; a nullforgive would be the same defect louder.
+          let recvCs: CsExpr | null = null;
+          if (ccRecv.getKind() === SyntaxKind.CallExpression) {
+            const recvCe = ccRecv as import("ts-morph").CallExpression;
+            const recvCallee = recvCe.getExpression();
+            if (recvCallee.getKind() === SyntaxKind.PropertyAccessExpression
+              && (recvCallee as import("ts-morph").PropertyAccessExpression).hasQuestionDotToken()) {
+              const recvPa = recvCallee as import("ts-morph").PropertyAccessExpression;
+              recvCs = {
+                kind: "call",
+                target: { kind: "condmember", obj: convertExpr(recvPa.getExpression() as Expression, ctx), name: recvPa.getName() },
+                args: recvCe.getArguments().map((a) => convertExpr(a as Expression, ctx)),
+              };
+            }
+          }
+          const continuation: CsExpr = recvCs !== null
+            ? {
+              kind: "call",
+              target: { kind: "condmember", obj: recvCs, name: "ContinueWith" },
+              args: [
+                lambda,
+                { kind: "member", obj: { kind: "raw", text: "global::System.Threading.Tasks.TaskContinuationOptions" }, name: "OnlyOnFaulted" },
+              ],
+            }
+            : {
+              kind: "call",
+              target: { kind: "member", obj: convertExpr(ccRecv, ctx), name: "ContinueWith" },
+              args: [
+                lambda,
+                { kind: "member", obj: { kind: "raw", text: "global::System.Threading.Tasks.TaskContinuationOptions" }, name: "OnlyOnFaulted" },
+              ],
+            };
           return [exprStmt(continuation)];
         }
       }
