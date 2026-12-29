@@ -873,6 +873,80 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
             args: [{ kind: "bin", op: "-", left: { kind: "member", obj: recv, name: "Count" }, right: { kind: "raw", text: "1" } }],
           })];
         }
+        // indexed forEach in statement position — rows.forEach((rec, i) => { … })
+        // (CS-W65 increment-1; the complete in-target census: repository.ts:2016,
+        // :2039 nested, :3106 — all indexed, all block-bodied, all statement
+        // position; the field-validation.ts sites are out of perimeter, the
+        // module is not a conversion target). C# carries no forEach instance
+        // method on the List-mirrored arrays; the exact mirror is the indexed
+        // for-loop — same iteration order, same index semantics. The index
+        // parameter is a PER-ITERATION fresh binding in the reference (an
+        // arrow parameter): the mirror copies the loop variable into the
+        // per-iteration local so body mutation or closure capture can never
+        // couple to the iteration control — exact by construction, never
+        // detection-dependent. The loop variable is machinery-named and
+        // scope-declared, so a colliding body declaration renames through the
+        // standard machinery. Bounded: exactly the measured shape — single
+        // arrow argument, exactly two parameters, block body, sync, direct
+        // call, side-effect-free receiver (identifier or pure member chain —
+        // re-evaluated per iteration at the Count/index positions exactly
+        // like the reference re-reads it). Anything else falls through to
+        // the generic path and stays loud.
+        if (pa.getName() === "forEach" && ce.getArguments().length === 1 && !ce.hasQuestionDotToken?.()) {
+          const arg0 = ce.getArguments()[0];
+          const recvNode = pa.getExpression();
+          const sideEffectFree = (n: import("ts-morph").Node): boolean => {
+            if (n.getKind() === SyntaxKind.Identifier) return true;
+            if (n.getKind() === SyntaxKind.PropertyAccessExpression
+              && !(n as import("ts-morph").PropertyAccessExpression).hasQuestionDotToken()) {
+              return sideEffectFree((n as import("ts-morph").PropertyAccessExpression).getExpression());
+            }
+            // `this` receiver — the instance-member iteration shape; pure.
+            if (n.getKind() === SyntaxKind.ThisKeyword) return true;
+            return false;
+          };
+          if (arg0 !== undefined && arg0.getKind() === SyntaxKind.ArrowFunction) {
+            const arrow = arg0 as import("ts-morph").ArrowFunction;
+            const feParams = arrow.getParameters();
+            const feBody = arrow.getBody();
+            if (feParams.length === 2 && !arrow.isAsync()
+              && feBody.getKind() === SyntaxKind.Block
+              && sideEffectFree(recvNode)) {
+              const valueParam = feParams[0]!.getName();
+              const indexParam = feParams[1]!.getName();
+              const loopMachinery = `${indexParam}__loop`;
+              const recvCs = convertExpr(recvNode as Expression, ctx);
+              pushScope(ctx, [valueParam, indexParam, loopMachinery]);
+              let emittedValue = "";
+              let emittedIndex = "";
+              let emittedLoop = "";
+              let inner: readonly CsStmt[] = [];
+              try {
+                emittedValue = csIdent(resolveIdent(ctx, valueParam));
+                emittedIndex = csIdent(resolveIdent(ctx, indexParam));
+                emittedLoop = csIdent(resolveIdent(ctx, loopMachinery));
+                inner = convertStatements((feBody as import("ts-morph").Block).getStatements(), ctx);
+              } finally {
+                popScope(ctx);
+              }
+              const loopId = (): CsExpr => ({ kind: "ident", name: emittedLoop });
+              const indexCopyDecl: CsStmt = {
+                kind: "decl", typeName: "var", name: emittedIndex, init: loopId(),
+              };
+              const valueDecl: CsStmt = {
+                kind: "decl", typeName: "var", name: emittedValue,
+                init: { kind: "index", obj: recvCs, index: { kind: "ident", name: emittedIndex } },
+              };
+              return [{
+                kind: "for",
+                init: [{ kind: "decl", typeName: "int", name: emittedLoop, init: { kind: "raw", text: "0" } }],
+                cond: { kind: "bin", op: "<", left: loopId(), right: { kind: "member", obj: recvCs, name: "Count" } },
+                inc: [{ kind: "un", op: "++", operand: loopId(), postfix: true }],
+                body: [indexCopyDecl, valueDecl, ...inner],
+              }];
+            }
+          }
+        }
       }
     }
     return [exprStmt(convertExpr(expr, ctx))];
