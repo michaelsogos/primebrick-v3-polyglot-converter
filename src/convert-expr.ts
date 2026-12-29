@@ -4439,12 +4439,60 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
       // tree node — the same mirror-direction doctrine as the as-cast
       // family (field-read-path `return {}` measured, CS0029).
       if (props.length === 0) {
+        // round-15 wave-G inc-7 — positional-provenance gate (the MessageEnvelope
+        // regression repair): propagated contextual types are the wrong oracle
+        // for the mirror direction — tree-domain expressions carry Record
+        // annotations in the TS world while their mirror is the tree (the MG1
+        // doctrine ledgered below). The typed-dictionary construction fires
+        // ONLY on direct explicit-annotation provenance: the literal is the
+        // return expression of a function-like whose OWN return type node is
+        // the Record annotation (the inc-6c readExtRow census: the mirror-side
+        // return position converts to the typed dictionary, the construction
+        // must agree). Nested positions (`x ?? {}` inside member initializers)
+        // carry no explicit annotation of their own — tree default, always.
+        const directParent = ol.getParent();
+        const isDirectReturn = directParent !== undefined && directParent.getKind() === SyntaxKind.ReturnStatement;
+        // the second honest provenance: direct initializer of a variable
+        // whose OWN annotation is the Record — `const bySqlName:
+        // Record<string, string|null> = {}` (the FieldWritePath census). The
+        // annotation the author wrote is the mirror direction, exactly like
+        // the return-position doctrine — the emitted local converts as the
+        // typed dictionary, the construction must agree (CS0029 measured).
+        let explicitRecordAnno = false;
+        // the provenance test is annotation-EXISTENCE, never annotation
+        // spelling: indexed-access annotations (`EntityPersistenceMeta
+        // ["columns"]` — the EntityDecorators census) resolve to the Record
+        // through the checker expansion, and the Record-shape consistency
+        // test is cxRecMatch's own job below. An un-annotated position
+        // (inference-driven contextuals) never carries the author's mirror
+        // direction intent strongly enough to override the tree default —
+        // except where inference itself is the mirror oracle, unmeasured.
+        if (!isDirectReturn && directParent !== undefined && directParent.getKind() === SyntaxKind.VariableDeclaration) {
+          const vdAnno = (directParent as import("ts-morph").VariableDeclaration).getTypeNode();
+          explicitRecordAnno = vdAnno !== undefined;
+        }
+        if (isDirectReturn) {
+          const funcLike = directParent!.getFirstAncestor((a) =>
+            a.getKind() === SyntaxKind.FunctionDeclaration ||
+            a.getKind() === SyntaxKind.MethodDeclaration ||
+            a.getKind() === SyntaxKind.ArrowFunction ||
+            a.getKind() === SyntaxKind.FunctionExpression);
+          if (funcLike !== undefined && "getReturnTypeNode" in funcLike) {
+            const rtn = (funcLike as import("ts-morph").FunctionDeclaration).getReturnTypeNode();
+            explicitRecordAnno = rtn !== undefined;
+          }
+        }
+        if (!explicitRecordAnno) {
+          // not a direct annotated return — the tree default below owns it.
+          const hitFallthrough = frameShapeCarrier(cxNormalized);
+          if (hitFallthrough === undefined) return { kind: "extobjinit", entries: [] };
+        }
         // async-return contextuals carry the PromiseLike union constituent
         // (probe-measured: `Record<…> | PromiseLike<…>`) — the lazy extraction
         // stops at the first close-angle followed by union-or-end.
         const cxNoUndef = cxNormalized.replace(/\s*\|\s*undefined/g, "").trim();
         const cxRecMatch = cxNoUndef.match(/^Record<string,\s*(.+?)>\s*(\||$)/);
-        if (cxRecMatch) {
+        if (explicitRecordAnno && cxRecMatch) {
           let rv = cxRecMatch[1]!.trim();
           if (rv !== "" && !/^(unknown|any)$/.test(rv)) {
             const rvNullish = /\s*\|\s*null\s*$/.test(rv);
