@@ -29,7 +29,7 @@ import type { CsStmt } from "./csharp-emit.js";
 import { emitStatements, emitExpr } from "./csharp-emit.js";
 import { convertStatements, typeNodeToCs } from "./convert-stmt.js";
 import { ConversionUnsupported, convertExpr } from "./convert-expr.js";
-import { csIdent, pascal, resolveTypeViaChecker } from "./transpile.js";
+import { csIdent, pascal, resolveTypeViaChecker, resolveStructuralText } from "./transpile.js";
 import { buildCtx, inferUnannotatedReturnCs, type ConversionExtras } from "./convert-module.js";
 
 export interface ClassConversionResult {
@@ -148,6 +148,13 @@ function annotationToCs(typeNode: TypeNode | undefined, typeParamsInScope: Reado
       }
       return analyzed.carrierName;
     }
+    // round-15 wave-G inc-7 — the phase-flattened erasure lives in the
+    // TEXTUAL channel (typeNodeToCs, convert-stmt.ts), never here: the
+    // measured shape `SequenceRowSpec & { partitions: SequencePartitions;
+    // at?: Date }` (repository.ts:1907) only ever appears NESTED inside
+    // Promise<> — the generic-application recursion is text-based, so a
+    // node-kind branch in this position would be dead speculative machinery.
+    // Both sides still couple on the shared PHASE_FLATTENED_MEMBERS key set.
   }
   // round-15 wave-G increment-4 M2 — primitive string-or-array union erasure
   // (the matchBy family: `string | readonly string[] | undefined`). The union
@@ -213,6 +220,21 @@ function annotationToCs(typeNode: TypeNode | undefined, typeParamsInScope: Reado
       } catch {
         return resolved;
       }
+    }
+    // round-15 wave-G inc-7 — structural fallback for type-computation
+    // annotations, the declType doctrine (convert-stmt.ts) extended to the
+    // signature channel. The measured case: `Awaited<ReturnType<
+    // Repository["sequenceSpecFor"]>>` (allocateAndRender's spec parameter,
+    // repository.ts:1935) — the name resolution is null (intersections are
+    // anonymous), but the checker's own evaluation prints the expanded
+    // intersection `SequenceRowSpec & { partitions: SequencePartitions;
+    // at?: Date }`, which the phase-flattened erasure in the textual channel
+    // resolves exactly. Ordered AFTER the name resolution so every existing
+    // conversion keeps its current path bit-for-bit; the structural print
+    // re-enters the SAME textual table, so anything unhandled stays loud.
+    const structural = resolveStructuralText(typeNode);
+    if (structural !== null && structural !== text) {
+      return typeNodeToCs(structural, typeParamsInScope);
     }
     throw e;
   }

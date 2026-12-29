@@ -350,6 +350,22 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
             if (uAllObject) {
               const uAliasType = (aliasedDecl as import("ts-morph").TypeAliasDeclaration).getType() as import("ts-morph").Type;
               if (uAliasType.isUnion()) {
+                // round-15 wave-G inc-7 — the union-carrier TYPE POSITION
+                // cross-assembly qualification (the measured SequenceDirective
+                // family, sequenceSpecFor signature — the CS0246 census). The
+                // owner module emits the flattened carrier in its own assembly;
+                // the union-registration below covers member-access identity
+                // only, and the generic alias fallthrough never maps a union
+                // of literals — so type positions in the consuming module fell
+                // to the verbatim passthrough and compiled against a type that
+                // does not exist in this assembly. Same ownership oracle as the
+                // interface/class branch below — never a second rule.
+                {
+                  const uDeclPath = aliasedDecl.getSourceFile().getFilePath().replace(/\\/g, "/");
+                  if (uDeclPath.includes("/primebrick-v3-core/") && target.targetRepo !== "core-cs" && !(localName in FRAME_CARRIERS)) {
+                    mirrors.set(localName, `global::PrimeBrick.Core.${aliasedSym?.getName() ?? localName}`);
+                  }
+                }
                 const uOwner = aliasedSym?.getName() ?? localName;
                 for (const constituent of uAliasType.getUnionTypes()) {
                   const ct = constituent.compilerType as object;
@@ -707,6 +723,23 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
           considerTypeNode(meth.getReturnTypeNode(), `${methName}Frame`);
           for (const param of meth.getParameters()) {
             considerTypeNode(param.getTypeNode(), `${methName}${pascal(param.getName())}Frame`);
+          }
+          // round-15 wave-G inc-7 — local arrow annotations inside method
+          // bodies (the measured sequenceSpecFor base-helper census:
+          // `ctx: { partitions: SequencePartitions; at?: Date }` at
+          // repository.ts:1911). The scan never descended into bodies, so
+          // object-literal parameter shapes of local arrows dangled unmapped
+          // even though the frame registry and the emission-side resolution
+          // already exist. Same positions doctrine as the method level
+          // (return + parameters), scanned AFTER the method's own positions
+          // so first-wins ordering for outer shapes is bit-for-bit preserved;
+          // emission stays demand-driven through the scan gate, registration
+          // alone never materializes a carrier.
+          for (const arrow of meth.getDescendantsOfKind(SyntaxKind.ArrowFunction)) {
+            considerTypeNode(arrow.getReturnTypeNode(), `${methName}ArrowFrame`);
+            for (const param of arrow.getParameters()) {
+              considerTypeNode(param.getTypeNode(), `${methName}${pascal(param.getName())}Frame`);
+            }
           }
         }
       }

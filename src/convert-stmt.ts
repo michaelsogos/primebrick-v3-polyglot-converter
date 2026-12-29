@@ -13,6 +13,7 @@ import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr, CsStmt } from "./csharp-emit.js";
 import { convertExpr, convertCondition, ConversionUnsupported, pushScope, popScope, resolveIdent, recordNumKind, mirrorNumKind, registerParamNumKinds, narrowIntArg, type ConversionContext } from "./convert-expr.js";
 import { csIdent, mapType, resolveStructuralText, isStringUnionAlias, frameShapeCarrier, normalizeTypeText } from "./transpile.js";
+import { PHASE_FLATTENED_MEMBERS } from "./support-emit.js";
 export { normalizeTypeText } from "./transpile.js";
 
 const exprStmt = (expr: CsExpr): CsStmt => ({ kind: "expr", expr });
@@ -67,6 +68,71 @@ export function typeNodeToCs(typeText: string, typeParamsInScope: ReadonlySet<st
         return `WriteOptions<${args.join(", ")}>`;
       }
       return "WriteOptions<dynamic>";
+    }
+  }
+  // round-15 wave-G inc-7 — phase-flattened intersection erasure, the
+  // TEXTUAL channel (the only channel the measured family reaches: the
+  // shape nests inside Promise<> and the generic-application recursion is
+  // text-based). Measured shape repository.ts:1907: `SequenceRowSpec &
+  // { partitions: SequencePartitions; at?: Date }` — a table-registered
+  // carrier reference intersected with an inline literal whose members
+  // are EXACTLY the resolution-time additions the carrier physically
+  // flattened in (the shared PHASE_FLATTENED_MEMBERS key set couples the
+  // two sides — erasure without the physical enrichment would be silent
+  // semantic loss). The validation is exact member-set equality: any
+  // deviation — extra literal member, missing member, foreign reference —
+  // falls loud through the normal unsupported path, never approximates.
+  if (t.includes(" & ")) {
+    const parts: string[] = [];
+    let pfDepth = 0; let pfCur = "";
+    for (let ci = 0; ci < t.length; ci++) {
+      const ch = t[ci]!;
+      if (ch === "<" || ch === "{" || ch === "(" || ch === "[") pfDepth++;
+      if (ch === ">" || ch === "}" || ch === ")" || ch === "]") pfDepth--;
+      if (ch === "&" && pfDepth === 0) {
+        parts.push(pfCur.trim());
+        pfCur = "";
+        continue;
+      }
+      pfCur += ch;
+    }
+    parts.push(pfCur.trim());
+    if (parts.length >= 2) {
+      let refName: string | null = null;
+      let pfOk = true;
+      const litNames: string[] = [];
+      for (const p of parts) {
+        if (/^[A-Z]\w*$/.test(p)) {
+          if (refName !== null || !(p in PHASE_FLATTENED_MEMBERS)) { pfOk = false; break; }
+          refName = p;
+        } else if (p.startsWith("{") && p.endsWith("}")) {
+          const litInner = p.slice(1, -1);
+          let liDepth = 0; let liCur = "";
+          const segs: string[] = [];
+          for (let li = 0; li < litInner.length; li++) {
+            const lc = litInner[li]!;
+            if (lc === "<" || lc === "{" || lc === "(" || lc === "[") liDepth++;
+            if (lc === ">" || lc === "}" || lc === ")" || lc === "]") liDepth--;
+            if (lc === ";" && liDepth === 0) {
+              segs.push(liCur.trim());
+              liCur = "";
+              continue;
+            }
+            liCur += lc;
+          }
+          if (liCur.trim().length > 0) segs.push(liCur.trim());
+          for (const s of segs) {
+            const nm = s.match(/^([\w$]+)\s*\??\s*:/);
+            if (!nm) { pfOk = false; break; }
+            litNames.push(nm[1]!);
+          }
+        } else { pfOk = false; break; }
+      }
+      if (pfOk && refName !== null) {
+        const flattened = PHASE_FLATTENED_MEMBERS[refName]!.map(([mn]) => mn);
+        const exact = litNames.length === flattened.length && litNames.every((ln) => flattened.includes(ln));
+        if (exact) return refName;
+      }
     }
   }
   if (t === "SqlOperator" || t === "SqlSortDirection" || t === "SqlJoinType" || t === "SqlExpressionOperand") return "string";

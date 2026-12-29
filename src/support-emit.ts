@@ -174,6 +174,19 @@ export function convertInterfaceToClass(iface: InterfaceDeclaration): string {
  * Demand-driven: conversion happens only for names the emission scan
  * already references — dead carriers impossible by construction.
  */
+/** round-15 wave-G inc-7 — the phase-flattened resolution-time member table,
+ *  SHARED between the carrier enrichment (convertInternalInterfaceCarrier)
+ *  and the annotation-side erasure (convert-class.ts intersection branch):
+ *  the two sides couple on these exact keys — erasure without the physical
+ *  enrichment would be silent semantic loss, enrichment without the erasure
+ *  would be dead weight. Bounded by measurement: a shape enters the table
+ *  only after the reference construction AND consumption census proves
+ *  absent-in-phase is the runtime truth (the SequenceDecl/uuid-name doctrine
+ *  precedent — the ratified template text in this file). */
+export const PHASE_FLATTENED_MEMBERS: Readonly<Record<string, readonly (readonly [string, string])[]>> = {
+  SequenceRowSpec: [["partitions", "SequencePartitions"], ["at", "Date"]],
+};
+
 export function convertInternalInterfaceCarrier(
   iface: import("ts-morph").InterfaceDeclaration,
   memberMapper: (typeText: string, optional: boolean) => string = mapPublicMemberType,
@@ -201,6 +214,25 @@ export function convertInternalInterfaceCarrier(
     const zeroInit = needsNullForgiving ? " = null!;" : ";";
     lines.push(`    /// <summary>Wire field ${propName}.</summary>\n`);
     lines.push(`    public ${mapped} ${propName}${zeroInit}\n`);
+  }
+  // round-15 wave-G inc-7 — phase-flattened resolution-time members, the
+  // ratified SequenceDecl/uuid-name doctrine applied to the internal-interface
+  // channel (the precedent template text lives in this same file). The
+  // reference return type `SequenceRowSpec & { partitions: SequencePartitions;
+  // at?: Date }` (repository.ts:1907) intersects the row shape with the
+  // resolution-phase additions: the construction ALWAYS writes partitions
+  // (merged, possibly empty) and writes `at` only when present (probe
+  // repository.ts:1912); every consumer reads `spec.at ?? new Date()` —
+  // absent-in-phase IS the runtime truth. The members map through the SAME
+  // memberMapper as the declared properties — never hand-written types —
+  // and the annotation-side erasure (convert-class.ts intersection branch)
+  // is keyed on this exact shape: the two sides couple here, erasure without
+  // the physical enrichment would be silent semantic loss.
+  for (const [flatName, flatTypeText] of PHASE_FLATTENED_MEMBERS[name] ?? []) {
+    const mapped = memberMapper(flatTypeText, true);
+    const nullable = mapped.endsWith("?") || mapped === "object?" ? mapped : `${mapped}?`;
+    lines.push(`    /// <summary>Resolution-time field ${flatName} — phase-flattened from the reference intersection: the row shape never carries it, the resolution copy fills it. Absent-in-phase IS the runtime truth — the ratified union-flattened carrier doctrine applied across the phase boundary.</summary>\n`);
+    lines.push(`    public ${nullable} ${flatName};\n`);
   }
   lines.push("}\n");
   return lines.join("\n");
