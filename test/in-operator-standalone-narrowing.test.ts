@@ -82,8 +82,8 @@ describe("CS-W65 increment-6 — standalone in-operator narrowing: the sequenceS
       `the neighboring frontier (uniqueConflictGroups) moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
     );
     assert.ok(
-      detail.includes("sequenceAnalyze body: unsupported construct: Promise.all"),
-      `the sequenceAnalyze frontier moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
+      detail.includes("getClient body: unsupported construct: Object.assign"),
+      `the getClient frontier moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
     );
   });
 });

@@ -458,6 +458,52 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
           throw new ConversionUnsupported("nested binding pattern", "nested destructuring is composition machinery — loud, never verbatim");
         }
       }
+      // CS-W65 inc-8 — the Promise.all heterogeneous parallel join:
+      // `const [a, b] = await Promise.all([E1, E2])` is a CONCURRENCY
+      // statement, not a value construction — the two interrogations must
+      // travel concurrently on the driver, serializing them is a behavioral
+      // reduction. The exact mirror is the canonical heterogeneous C#
+      // idiom: hot task locals (C# tasks start synchronously like JS
+      // promises), the Task.WhenAll join, then per-task await extraction —
+      // awaiting a completed task yields the result with no AggregateException
+      // wrapping (never `.Result`). The error path converges: rejection and
+      // fault both propagate as the method throw; the timing difference
+      // (fast-reject JS vs complete-all C#) is unobservable for side-effect-
+      // free queries. Bounded strict: exact arity, array-literal argument,
+      // await position — every other Promise.all shape stays loud.
+      {
+        const isPromiseAllAwait = init.getKind() === SyntaxKind.AwaitExpression
+          && (init as import("ts-morph").AwaitExpression).getExpression().getKind() === SyntaxKind.CallExpression
+          && ((init as import("ts-morph").AwaitExpression).getExpression() as import("ts-morph").CallExpression).getExpression().getText() === "Promise.all";
+        if (isPromiseAllAwait) {
+          const paCall = (init as import("ts-morph").AwaitExpression).getExpression() as import("ts-morph").CallExpression;
+          const paArgs = paCall.getArguments();
+          if (paArgs.length !== 1 || paArgs[0]!.getKind() !== SyntaxKind.ArrayLiteralExpression) {
+            throw new ConversionUnsupported("Promise.all(...) with non-literal argument", "only the array-literal join mirrors — a computed promise array is a conversion decision");
+          }
+          const taskExprs = (paArgs[0] as import("ts-morph").ArrayLiteralExpression).getElements();
+          if (taskExprs.length !== elements.length) {
+            throw new ConversionUnsupported("Promise.all destructuring arity mismatch", "the join arity must match the bindings exactly — partial extraction is a conversion decision");
+          }
+          const pairs: readonly (readonly [string, string])[] = elements.map((el, idx) => {
+            const binding = el as import("ts-morph").BindingElement;
+            const emittedName = csIdent(resolveIdent(ctx, binding.getName()));
+            const taskName = emittedName + "Task";
+            out.push({ kind: "decl", typeName: "var", name: taskName, init: convertExpr(taskExprs[idx]!, ctx) });
+            return [emittedName, taskName] as const;
+          });
+          const whenAllCall: CsExpr = {
+            kind: "call",
+            target: { kind: "raw", text: "global::System.Threading.Tasks.Task.WhenAll" } as CsExpr,
+            args: pairs.map(([, tn]) => ({ kind: "ident", name: tn }) as CsExpr),
+          };
+          out.push({ kind: "expr", expr: { kind: "await", operand: whenAllCall } as CsExpr });
+          for (const [emittedName, taskName] of pairs) {
+            out.push({ kind: "decl", typeName: "var", name: emittedName, init: { kind: "await", operand: { kind: "ident", name: taskName } as CsExpr } as CsExpr });
+          }
+          continue;
+        }
+      }
       const csInit = convertExpr(init, ctx);
       const tmpCount = (ctx.renameCounters.get("destructureTmp") ?? 0) + 1;
       ctx.renameCounters.set("destructureTmp", tmpCount);
