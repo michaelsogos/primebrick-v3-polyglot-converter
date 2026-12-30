@@ -5561,7 +5561,55 @@ function projectStructurally(
       const narrowed = narrowIntArg(cs, ctx);
       if (narrowed !== cs) return narrowed;
     }
-    if (!ptText.startsWith("{")) return cs;
+    if (!ptText.startsWith("{")) {
+      // CS-W68 wave-2 — the scalar/named any-boundary. Identical doctrine to
+      // the shape boundary below (TypeScript `any` flows silently into every
+      // parameter type — the explicit conversion is the honest mirror: it
+      // throws exactly where the reference silently computes garbage
+      // downstream, never earlier). The shape-only guard skipped exactly the
+      // positions the compile probe measured (object=>string x22 row-reads,
+      // object=>SequenceDecl x8, object=>DateTimeOffset x6): scalar/named
+      // params fed by any-typed receiver reads. Numeric positions are the
+      // narrowing machinery's territory above — never blind-cast here.
+      if (ptText === "number") return cs;
+      const argNodeScalar = args[i]!;
+      const scalarArgTypeText = argNodeScalar.getType().getText();
+      // v2 classification (measured repository.ts:1234): the row receiver is
+      // NOT any — the reference statically types query rows (prev.expire_at IS
+      // Date). The mirror degrades rows to the ext-json tree by design, so the
+      // author's static assertion is the shape proof — the cast is its honest
+      // mirror. Two admission channels: the classic any-erasure, or reference
+      // types matching exactly (the checker-proven sound position) where the
+      // converted expression reads through the tree (the degradation sites).
+      const scalarAny = scalarArgTypeText === "any";
+      if (!scalarAny) {
+        if (normalizeTypeShape(scalarArgTypeText) !== ptText) return cs;
+        const treeRead = (e: CsExpr): boolean => {
+          if (e.kind === "nullforgive") return treeRead(e.operand);
+          if (e.kind === "cast") return treeRead((e as { expr: CsExpr }).expr);
+          if (e.kind === "index") return true;
+          if (e.kind === "call") {
+            const t = (e as { target: CsExpr }).target;
+            if (t.kind === "member") {
+              const n = (t as { name: string }).name;
+              if (n === "GetOrNull" || n === "MapGetOrNull") return true;
+            }
+          }
+          return false;
+        };
+        if (!treeRead(cs)) return cs;
+      }
+      let scalarTarget: string;
+      try {
+        scalarTarget = typeNodeToCs(ptText);
+      } catch {
+        return cs;
+      }
+      if (scalarTarget === "object" || scalarTarget === "object?" || scalarTarget === "void") return cs;
+      if (!/^(string|bool|double|long|int|global::[\w.]+|[A-Z]\w*)\??$/.test(scalarTarget)) return cs;
+      const scalarForgiven = cs.kind === "nullforgive" ? cs : ({ kind: "nullforgive", operand: cs } as CsExpr);
+      return { kind: "cast", typeName: scalarTarget, expr: scalarForgiven } as CsExpr;
+    }
     let carrier: string;
     try {
       carrier = typeNodeToCs(ptText);
