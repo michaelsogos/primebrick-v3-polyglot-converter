@@ -428,7 +428,85 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
       const init = decl.getInitializer();
       if (!init) throw new ConversionUnsupported("object destructuring without initializer", "cannot extract members from nothing");
       const csInit = convertExpr(init, ctx);
-      for (const el of (nameNode as import("ts-morph").ObjectBindingPattern).getElements()) {
+      const bindingElements = (nameNode as import("ts-morph").ObjectBindingPattern).getElements();
+      // CS-W65 increment-4 — the rest-element strip idiom. Measured shape
+      // (repository.ts:999, findByPage): `const { _total_records, ...rest } =
+      // x as any` — the window-function computed column extracted and the
+      // remainder object kept. The reference NEVER mutates the source
+      // (destructuring is pure), the rows are ExtJsonObject in the mirror —
+      // the exact behavioral mirror is the copy-enumeration skipping the
+      // extracted keys; member extraction is the tree-channel GetOrNull
+      // (missing-key tolerant exactly like the dynamic read it mirrors).
+      // Bounded exact-shape: the initializer is the explicit dynamic erasure
+      // (`as any`/`as unknown` — the author telling the destructuring is a
+      // dynamic operation TS cannot type), every binding a plain identifier,
+      // no defaults, no nested patterns, the rest element LAST with a plain
+      // identifier name. Carrier-static operands and every other shape stay
+      // loud exactly like before — never measured, never admitted.
+      const restBinding = bindingElements.find((el) => (el as import("ts-morph").BindingElement).getDotDotDotToken() !== undefined) as import("ts-morph").BindingElement | undefined;
+      if (restBinding !== undefined) {
+        let unwrapped: import("ts-morph").Node = init;
+        while (unwrapped.getKind() === SyntaxKind.ParenthesizedExpression) {
+          unwrapped = (unwrapped as import("ts-morph").ParenthesizedExpression).getExpression();
+        }
+        const erasure = unwrapped.getKind() === SyntaxKind.AsExpression
+          ? (unwrapped as import("ts-morph").AsExpression).getTypeNode()?.getText().trim()
+          : undefined;
+        if (erasure !== "any" && erasure !== "unknown") {
+          throw new ConversionUnsupported(
+            "object destructuring rest element",
+            "the strip mirror covers the explicit dynamic erasure (as any/as unknown) over tree rows only — static operands are unmeasured territory",
+          );
+        }
+        const lastEl = bindingElements[bindingElements.length - 1]!;
+        if (lastEl !== (restBinding as unknown as import("ts-morph").Node) && bindingElements.indexOf(restBinding as never) !== bindingElements.length - 1) {
+          throw new ConversionUnsupported("object destructuring rest element not in tail position", "the strip mirror covers the trailing-rest shape only");
+        }
+        if (restBinding.getNameNode().getKind() !== SyntaxKind.Identifier) {
+          throw new ConversionUnsupported("object destructuring rest with non-identifier target", "the remainder must bind a plain name — loud, never verbatim");
+        }
+        const extractedKeys: string[] = [];
+        for (const el of bindingElements) {
+          const binding = el as import("ts-morph").BindingElement;
+          if (binding.getDotDotDotToken()) continue;
+          if (binding.getInitializer()) {
+            throw new ConversionUnsupported("object destructuring default value", "undefined-triggered defaults are type-directed nullability machinery — loud, never verbatim");
+          }
+          if (binding.getNameNode().getKind() !== SyntaxKind.Identifier) {
+            throw new ConversionUnsupported("nested binding pattern", "nested destructuring is composition machinery — loud, never verbatim");
+          }
+          const localName = binding.getName();
+          const propNode = binding.getPropertyNameNode();
+          const propName = propNode ? propNode.getText() : localName;
+          extractedKeys.push(propName);
+          const emittedName = csIdent(resolveIdent(ctx, localName));
+          const getInit: CsExpr = { kind: "call", target: { kind: "member", obj: csInit, name: "GetOrNull" }, args: [{ kind: "str", value: propName } as CsExpr] };
+          out.push({ kind: "decl", typeName: "var", name: emittedName, init: getInit });
+          recordNumKind(ctx, emittedName, getInit);
+        }
+        // the remainder copy — enumerate-copy skipping the extracted keys.
+        // The loop variable names synthesize through the same counter
+        // machinery as destructureTmp — collision-free by construction.
+        const restName = csIdent(resolveIdent(ctx, restBinding.getName()));
+        const kvCount = (ctx.renameCounters.get("restStripKv") ?? 0) + 1;
+        ctx.renameCounters.set("restStripKv", kvCount);
+        const kvName = "restStripKv" + String(kvCount);
+        out.push({ kind: "decl", typeName: "var", name: restName, init: { kind: "raw", text: "new global::PrimeBrick.Core.ExtJsonObject()" } as CsExpr });
+        const kvIdent: CsExpr = { kind: "ident", name: kvName };
+        const kvKey: CsExpr = { kind: "member", obj: kvIdent, name: "Key" };
+        const skipCond: CsExpr = extractedKeys.length === 0
+          ? { kind: "raw", text: "true" }
+          : extractedKeys.length === 1
+            ? { kind: "bin", op: "!=", left: kvKey, right: { kind: "str", value: extractedKeys[0]! } as CsExpr }
+            : extractedKeys.slice(1).reduce<CsExpr>((acc, key) => ({ kind: "bin", op: "&&", left: acc, right: { kind: "bin", op: "!=", left: kvKey, right: { kind: "str", value: key } as CsExpr } as CsExpr }), { kind: "bin", op: "!=", left: kvKey, right: { kind: "str", value: extractedKeys[0]! } as CsExpr } as CsExpr);
+        const copyAssign: CsStmt = { kind: "expr", expr: { kind: "assign", op: "=", target: { kind: "index", obj: { kind: "ident", name: restName }, index: kvKey }, value: { kind: "member", obj: kvIdent, name: "Value" } } as CsExpr };
+        const copyBody: readonly CsStmt[] = extractedKeys.length === 0
+          ? [copyAssign]
+          : [{ kind: "if", cond: skipCond, then: [copyAssign], else: null }];
+        out.push({ kind: "foreach", typeName: "var", name: kvName, iterable: csInit, body: copyBody });
+        continue;
+      }
+      for (const el of bindingElements) {
         const binding = el as import("ts-morph").BindingElement;
         if (binding.getDotDotDotToken()) {
           throw new ConversionUnsupported(
