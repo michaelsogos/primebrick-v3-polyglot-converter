@@ -249,6 +249,35 @@ export function typeNodeToCs(typeText: string, typeParamsInScope: ReadonlySet<st
     const inner = typeNodeToCs(t.slice(0, -12).trim(), typeParamsInScope);
     return inner.endsWith("?") ? inner : inner + "?";
   }
+  // CS-W66 — AsyncIterable<X> — the lazy async-stream type. The exact
+  // mirror is IAsyncEnumerable<X>: same pull-based lazy iteration contract,
+  // same single-pass semantics — the C# 8 async-iterator construct is the
+  // structural mirror of the JS async generator, zero invention.
+  if (t.startsWith("AsyncIterable<") && t.endsWith(">")) {
+    const el = typeNodeToCs(t.slice("AsyncIterable<".length, -1).trim(), typeParamsInScope);
+    return `global::System.Collections.Generic.IAsyncEnumerable<${el}>`;
+  }
+  // CS-W66 — the buffered-or-streaming union erasure: `X[] | AsyncIterable<X>`
+  // (the findAll return, repository.ts:854). The two members discriminate at
+  // consumption by caller KNOWLEDGE (stream:true was passed or not — measured
+  // entity-service.ts:2067/509-593: consumers cast without ever inspecting),
+  // never by runtime shape. No static type in the mirror expresses the union;
+  // object is the exact honest carrier — both members assign, consumers cast
+  // exactly like the reference does. Position-independent: the union means
+  // the same in every position. Bounded exact-shape: one array member + one
+  // AsyncIterable member over the same element type — anything else falls
+  // loud exactly like before.
+  {
+    const unionParts = t.split(" | ").map((pp) => pp.trim());
+    if (unionParts.length === 2) {
+      const arrayPart = unionParts.find((pp) => pp.endsWith("[]"));
+      const streamPart = unionParts.find((pp) => pp.startsWith("AsyncIterable<") && pp.endsWith(">"));
+      if (arrayPart !== undefined && streamPart !== undefined
+        && arrayPart.slice(0, -2) === streamPart.slice("AsyncIterable<".length, -1)) {
+        return "object";
+      }
+    }
+  }
   // fabric ordered-set — insertion-ordered set semantics (the contract of
   // [...set] iteration order); the support type emits with the module.
   if (t === "ReadonlySet<string>" || t === "Set<string>") return "OrderedSet<string>";
@@ -947,6 +976,15 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
 
   if (kind === SyntaxKind.ExpressionStatement) {
     const expr = (node as import("ts-morph").ExpressionStatement).getExpression();
+    // CS-W66 — the yield statement inside generator bodies: `yield expr` is
+    // an expression-statement wrapping the yield expression in the TS tree.
+    // The exact mirror is C# `yield return` — same lazy single-value
+    // production inside the iterator construct, zero invention.
+    if (expr.getKind() === SyntaxKind.YieldExpression) {
+      const yieldExpr = (expr as import("ts-morph").YieldExpression).getExpression();
+      if (yieldExpr === undefined) throw new ConversionUnsupported("bare yield", "yield without a value is iterator-control surface, never data — a conversion decision");
+      return [{ kind: "yieldreturn", expr: convertExpr(yieldExpr, ctx) }];
+    }
     // round-15 wave-G inc-3 — the .catch promise family in statement position
     // (measured shapes, reference repository.ts:584/:730/:1676/:1681/:2460+).
     // The verbatim chain can never survive: Promise is lib surface and the
@@ -1366,6 +1404,10 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
       kind: "foreach", typeName: "var", name: csIdent(decl.getName()),
       iterable,
       body: convertBody(fo.getStatement(), ctx),
+      // CS-W66 — for-await carries the await modifier into the mirror:
+      // `await foreach` is the exact C# mirror of the JS async iteration
+      // protocol (IAsyncEnumerable consumption inside the async iterator).
+      ...(fo.getAwaitKeyword() !== undefined ? { isAwait: true } : {}),
     }];
   }
 
@@ -1373,6 +1415,45 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
     const rs = node as import("ts-morph").ReturnStatement;
     const expr = rs.getExpression();
     if (!expr) return [{ kind: "return", expr: null }];
+    // CS-W66 — the async-generator IIFE return: `return (async function* ():
+    // AsyncIterable<T> { … })()`. C# forbids async-iterator lambdas by
+    // language design, so the exact structural mirror is the hoisted local
+    // async-iterator function — same lazy pull semantics, same closure
+    // capture (C# local functions capture exactly like JS closures), plus
+    // the invocation at the return. One-to-many statement expansion, the
+    // inc-4 precedent. Bounded exact-shape: zero-argument invocation of a
+    // (possibly parenthesized) async generator function expression —
+    // anything else falls to the standard conversion loud.
+    if (expr.getKind() === SyntaxKind.CallExpression) {
+      const iife = expr as import("ts-morph").CallExpression;
+      let genNode: import("ts-morph").Node = iife.getExpression();
+      if (genNode.getKind() === SyntaxKind.ParenthesizedExpression) {
+        genNode = (genNode as import("ts-morph").ParenthesizedExpression).getExpression();
+      }
+      if ((iife.getArguments() ?? []).length === 0 && genNode.getKind() === SyntaxKind.FunctionExpression) {
+        const genFn = genNode as import("ts-morph").FunctionExpression;
+        if (genFn.isAsync() && genFn.getAsteriskToken() !== undefined) {
+          const genBody = genFn.getBody();
+          if (genBody === undefined) throw new ConversionUnsupported("bodyless generator expression", "arity violation in reference");
+          const retAnn = genFn.getReturnTypeNode();
+          const innerT = retAnn !== undefined && retAnn.getText().startsWith("AsyncIterable<")
+            ? typeNodeToCs(retAnn.getText(), ctx.typeParamNames ?? new Set<string>())
+            : "global::System.Collections.Generic.IAsyncEnumerable<object?>";
+          const genName = "__streamGen";
+          pushScope(ctx, []);
+          let genStmts: readonly CsStmt[];
+          try {
+            genStmts = convertStatements((genBody as import("ts-morph").Block).getStatements(), ctx);
+          } finally {
+            popScope(ctx);
+          }
+          return [
+            { kind: "localfunc", name: genName, typeParams: [], params: [], returnType: innerT, body: genStmts, isAsync: true },
+            { kind: "return", expr: { kind: "call", target: { kind: "ident", name: genName }, args: [] } as CsExpr },
+          ];
+        }
+      }
+    }
     let converted = convertExpr(expr, ctx);
     // async flattening mirror — TS `return promise` inside an async function
     // flattens the promise into the async return; the C# mirror must await
@@ -1492,6 +1573,15 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
   if (kind === SyntaxKind.Block) {
     return [{ kind: "block", body: convertStatements((node as import("ts-morph").Block).getStatements(), ctx) }];
   }
+
+  // CS-W66 — body-local type aliases erase wholesale: a TypeAliasDeclaration
+  // is compile-time-only in every world — no runtime artifact exists to
+  // mirror. Its uses sit in local bookkeeping positions (the measured
+  // uniqueConflictGroups family: `{ … Col[] }[]` annotations) whose shapes
+  // resolve through the frame channel or erase through the positional
+  // inc-7 doctrine — the alias name inside them never needs substitution
+  // because the erasure keys on the outer shape, never the inner members.
+  if (kind === SyntaxKind.TypeAliasDeclaration) return [];
 
   throw new ConversionUnsupported(node.getKindName(), `statement kind not in the conversion table: ${node.getText().slice(0, 60)}`);
 }

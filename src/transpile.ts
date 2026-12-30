@@ -352,7 +352,14 @@ export function registerStringUnionAliases(names: readonly string[]): void {
 // alike: keys and lookups converge by construction, never by parallel
 // reimplementation.
 export function normalizeTypeText(typeText: string): string {
-  return typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim();
+  // CS-W66 — the pipe-first union formatting strip: TypeScript admits the
+  // leading-pipe union style (`| A | B` — the fleDecryptPorts return
+  // annotation, repository.ts:718) as pure formatting; the pipe carries
+  // zero semantics and no valid type annotation begins with a semantic
+  // pipe, so stripping exactly the leading occurrence is lossless. Without
+  // it the normalized key never converges with the same union written
+  // pipe-last — the frame lookup died on the formatting artifact.
+  return typeText.replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim().replace(/^\|\s+/, "");
 }
 
 export function isStringUnionAlias(name: string): boolean {

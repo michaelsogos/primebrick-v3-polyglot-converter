@@ -643,7 +643,31 @@ function resolveTypeArgNode(ta: import("ts-morph").TypeNode): string {
   } catch (e) {
     if (!(e instanceof ConversionUnsupported)) throw e;
     const structural = resolveStructuralText(ta);
-    if (structural !== null) return typeNodeToCs(structural);
+    if (structural !== null) {
+      try {
+        return typeNodeToCs(structural);
+      } catch (e2) {
+        if (!(e2 instanceof ConversionUnsupported)) throw e2;
+        // fall through to the positional erasure below — the structural
+        // expansion succeeded but the inflated shape owns members outside
+        // the type table (the uniqueConflictGroups column-meta expansion,
+        // CS-W66 measured).
+      }
+    }
+    // CS-W66 — the inline object-literal array erasure, LAST RESORT and
+    // tail-inserted exactly like the inc-7 declType doctrine: frames resolve
+    // through the channels above first; only when nothing owns the shape
+    // does the bookkeeping erasure fire. Positional honesty: this channel
+    // serves `new Map`/`new WeakMap` constructor type arguments exclusively
+    // (the only two call sites) — pure expression positions, never a
+    // signature. A `{…}[]` type argument is a shape born and consumed inside
+    // one method body (the measured `Map<string, { col: Col; order }[]>`):
+    // the dynamic list is the exact mirror, every consumption owns dynamic
+    // machinery.
+    const annText = ta.getText().trim();
+    if (annText.startsWith("{") && annText.endsWith("}[]")) {
+      return "global::System.Collections.Generic.List<global::PrimeBrick.Core.ExtJsonObject>";
+    }
     throw e;
   }
 }
@@ -3009,6 +3033,46 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         }
         return member(call(member(ident("Spread"), "Enumerate"), [convertExpr(args[0]!, ctx)]), "Values");
       }
+      // CS-W66 — Object.assign(client, { release: () => {} }): the release-
+      // neutralization monkey-patch (the getClient shared-client path). JS
+      // patches the method in place; the static mirror world cannot — the
+      // exact mirror of method-replacement is decoration: a delegating
+      // wrapper whose release no-ops. The wrapper lives in the hand-written
+      // driver seam (Connection/Queryable.cs — MG2 shell territory, the
+      // generated reference resolves verbatim like PoolClient/Queryable).
+      // Behavioral exactness is measured, not assumed: zero reference sites
+      // call this.db.release() directly — every release flows through the
+      // getClient-obtained reference, so wrapping at return propagates the
+      // neutralization exactly. Bounded exact-shape: two arguments, the
+      // second an object literal whose sole member is `release` assigned a
+      // bodyless arrow/function, the first seam-typed (the closed driver
+      // set) — anything else is a different construct, loud below.
+      if (methodName === "assign" && recvNode.getText() === "Object" && args.length === 2) {
+        const patch = args[1];
+        if (patch !== undefined && patch.getKind() === SyntaxKind.ObjectLiteralExpression) {
+          const props = (patch as import("ts-morph").ObjectLiteralExpression).getProperties();
+          const sole = props.length === 1 ? props[0] : undefined;
+          if (sole !== undefined && sole.getKind() === SyntaxKind.PropertyAssignment
+            && (sole as import("ts-morph").PropertyAssignment).getName() === "release") {
+            const init = (sole as import("ts-morph").PropertyAssignment).getInitializer();
+            const isNoop = init !== undefined
+              && (init.getKind() === SyntaxKind.ArrowFunction || init.getKind() === SyntaxKind.FunctionExpression)
+              && (init as import("ts-morph").ArrowFunction).getParameters().length === 0
+              && (init as import("ts-morph").ArrowFunction).getBody().getKind() === SyntaxKind.Block
+              && ((init as import("ts-morph").ArrowFunction).getBody() as import("ts-morph").Block).getStatements().length === 0;
+            if (isNoop) {
+              const targetTypeText = args[0]!.getType().getText();
+              const targetSym = args[0]!.getType().getSymbol()?.getName() ?? "";
+              const targetAlias = args[0]!.getType().getAliasSymbol()?.getName() ?? "";
+              const seamNames = new Set(["Pool", "PoolClient", "ClientBase", "PoolClientBase", "Client", "Queryable"]);
+              if (seamNames.has(targetSym) || seamNames.has(targetAlias) || seamNames.has(targetTypeText)) {
+                return { kind: "new", typeName: "NoReleasePoolClient", args: [convertExpr(args[0]!, ctx)] };
+              }
+              throw new ConversionUnsupported("Object.assign release-neutralization on a non-seam receiver", `receiver type '${targetTypeText.slice(0, 50)}' outside the closed driver set — the wrapper mirror is seam vocabulary`);
+            }
+          }
+        }
+      }
       // Object.fromEntries(recv.map(p => [k, v])) — the reshape composition
       // (round-15 wave-G inc-7: the pgType-map construction in ram-index
       // refreshRow). The pair-array intermediate is JS-only theater — the
@@ -3734,6 +3798,23 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       }
       if (ctx.closureMethods.has(name)) {
         return call(ident(pascal(name)), projectStructurally(ce, args, args.map((a) => convertExpr(a, ctx)), ctx));
+      }
+      // CS-W66 — createStream(db, text, values): the excluded driver-seam
+      // module function (streaming.ts — MG2, never a conversion target).
+      // The mirror vocabulary is the `stream` member of the queryable seam:
+      // the first argument IS the receiver — streaming is a query-execution
+      // mode of the connection, exactly like query/connect/release. The type
+      // argument (Record<string, unknown>) drops: stream rows are the
+      // ext-json object tree in the mirror by seam contract. Owner proof
+      // flows through the aliased declaration path, never a bare name
+      // match — same doctrine as the decimal factories above.
+      if (name === "createStream" && args.length >= 1) {
+        const calleeSym = (exprNode as import("ts-morph").Identifier).getSymbol();
+        const aliasedSym = calleeSym?.getAliasedSymbol() ?? calleeSym;
+        const declPath = aliasedSym?.getDeclarations()?.[0]?.getSourceFile()?.getFilePath() ?? "";
+        if (declPath.includes("streaming")) {
+          return call(member(convertExpr(args[0]!, ctx), "stream"), args.slice(1).map((a) => convertExpr(a, ctx)));
+        }
       }
       // bare-identifier fallthrough — gated on LOCALITY (round-13): the
       // verbatim name is exact exactly for function-valued LOCALS — arrow

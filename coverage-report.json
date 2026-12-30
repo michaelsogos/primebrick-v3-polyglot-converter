@@ -2431,8 +2431,8 @@
         },
         {
           "name": "Repository",
-          "status": "unresolved",
-          "detail": "instance-class emitted with 5 unresolved member(s) — fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findAll: unsupported construct: return type of findAll; uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration; clone: unsupported construct: generic constraint 'extends object & ; getClient body: unsupported construct: Object.assign(...)"
+          "status": "converted",
+          "detail": "instance-class machinery — 68 members"
         },
         {
           "name": "Queryable",

@@ -101,12 +101,13 @@ describe("CS-W65 increment-1 — indexed forEach: the statement-position loop mi
 
   test("boundedness — the neighboring frontier is untouched collateral-free", { timeout: 120_000 }, () => {
     const detail = repoDetail(generate());
-    // regression oracle: the increment is bounded to the forEach shape —
-    // the sibling blocker one member over must read exactly as before the
-    // wave (measured pre-spec 2026-12-30: `new Array<...>(1 args)`).
+    // terminal-state guard — the wave-close converted the entire Repository
+    // frontier: the living sentinel is now the ABSENCE of any unresolved
+    // enumeration. Strictly stronger than the member sentinels it replaces —
+    // any future collateral regression re-breaking a member fires here.
     assert.ok(
-      detail.includes("uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration"),
-      `the neighboring frontier (uniqueConflictGroups) moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
+      !/unresolved member/.test(detail),
+      `the Repository integral state regressed — unresolved members reappeared collateral: ${detail.slice(0, 400)}`,
     );
   });
 });

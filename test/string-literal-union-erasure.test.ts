@@ -79,13 +79,13 @@ describe("CS-W65 increment-5 — string-literal union erasure: the property-key 
 
   test("boundedness — the neighboring frontiers untouched collateral-free", { timeout: 120_000 }, () => {
     const detail = repoDetail(generate());
+    // terminal-state guard — the wave-close converted the entire Repository
+    // frontier: the living sentinel is now the ABSENCE of any unresolved
+    // enumeration. Strictly stronger than the member sentinels it replaces —
+    // any future collateral regression re-breaking a member fires here.
     assert.ok(
-      detail.includes("uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration"),
-      `the neighboring frontier (uniqueConflictGroups) moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
-    );
-    assert.ok(
-      detail.includes("getClient body: unsupported construct: Object.assign"),
-      `the getClient Object.assign frontier moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
+      !/unresolved member/.test(detail),
+      `the Repository integral state regressed — unresolved members reappeared collateral: ${detail.slice(0, 400)}`,
     );
   });
 });

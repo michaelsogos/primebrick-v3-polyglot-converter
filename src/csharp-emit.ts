@@ -221,14 +221,15 @@ export type CsStmt =
   | { readonly kind: "if"; readonly cond: CsExpr; readonly then: readonly CsStmt[]; readonly else: readonly CsStmt[] | null }
   | { readonly kind: "while"; readonly cond: CsExpr; readonly body: readonly CsStmt[] }
   | { readonly kind: "for"; readonly init: readonly CsStmt[]; readonly cond: CsExpr | null; readonly inc: readonly CsExpr[]; readonly body: readonly CsStmt[] }
-  | { readonly kind: "foreach"; readonly typeName: string | null; readonly name: string; readonly iterable: CsExpr; readonly body: readonly CsStmt[] }
+  | { readonly kind: "foreach"; readonly typeName: string | null; readonly name: string; readonly iterable: CsExpr; readonly body: readonly CsStmt[]; readonly isAwait?: boolean }
   | { readonly kind: "return"; readonly expr: CsExpr | null }
   | { readonly kind: "throw"; readonly expr: CsExpr }
   | { readonly kind: "break" }
   | { readonly kind: "continue" }
+  | { readonly kind: "yieldreturn"; readonly expr: CsExpr }
   | { readonly kind: "try"; readonly body: readonly CsStmt[]; readonly catchBody?: readonly CsStmt[]; readonly catchVar?: string; readonly finallyBody?: readonly CsStmt[] }
   | { readonly kind: "switch"; readonly expr: CsExpr; readonly cases: readonly SwitchCase[] }
-  | { readonly kind: "localfunc"; readonly name: string; readonly typeParams: readonly string[]; readonly params: readonly (readonly [string, string])[]; readonly returnType: string; readonly body: readonly CsStmt[] }
+  | { readonly kind: "localfunc"; readonly name: string; readonly typeParams: readonly string[]; readonly params: readonly (readonly [string, string])[]; readonly returnType: string; readonly body: readonly CsStmt[]; readonly isAsync?: boolean }
   | { readonly kind: "block"; readonly body: readonly CsStmt[] };
 
 /** one switch section — test null is the default clause. */
@@ -286,11 +287,12 @@ function emitStatement(s: CsStmt, opt: EmitOptions, level: number, pad: string):
       const incText = s.inc.map((i) => emitExpr(i)).join(", ");
       return `${pad}for (${initText}; ${s.cond ? emitExpr(s.cond) : ""}; ${incText})\n${pad}{\n${inner(s.body)}${pad}}\n`;
     }
-    case "foreach": return `${pad}foreach (${s.typeName ?? "var"} ${s.name} in ${emitExpr(s.iterable)})\n${pad}{\n${inner(s.body)}${pad}}\n`;
+    case "foreach": return `${pad}${s.isAwait === true ? "await " : ""}foreach (${s.typeName ?? "var"} ${s.name} in ${emitExpr(s.iterable)})\n${pad}{\n${inner(s.body)}${pad}}\n`;
+    case "yieldreturn": return `${pad}yield return ${emitExpr(s.expr)};\n`;
     case "localfunc": {
       const tps = s.typeParams.length > 0 ? `<${s.typeParams.join(", ")}>` : "";
       const ps = s.params.map(([t, n]) => `${t} ${n}`).join(", ");
-      return `${pad}${s.returnType} ${s.name}${tps}(${ps})
+      return `${pad}${s.isAsync === true ? "async " : ""}${s.returnType} ${s.name}${tps}(${ps})
 ${pad}{
 ${inner(s.body)}${pad}}
 `;

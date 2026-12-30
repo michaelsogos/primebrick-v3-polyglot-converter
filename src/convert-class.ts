@@ -128,6 +128,19 @@ function annotationToCs(typeNode: TypeNode | undefined, typeParamsInScope: Reado
   // outside the bounded shape (non-object members, uncollapsible unions)
   // falls through to the loud path exactly like before.
   if (typeNode && typeNode.getKind() === SyntaxKind.IntersectionType) {
+    // CS-W66 — `EntityClass & { new (): TEntity }` (the clone entity
+    // parameter): the constructor-signature member is compile-time
+    // constructorness evidence. In the mirror world System.Type IS the
+    // constructor carrier intrinsically — entity instantiation happens
+    // through the reflection seam on the Type itself — so the intersection
+    // adds zero information the plain EntityClass mirror lacks. Erasure to
+    // System.Type is exact, never lossy. Bounded exact-shape: EntityClass
+    // head + constructor-only literal member; anything richer falls to the
+    // general analysis below.
+    const ixText = text.replace(/\s+/g, " ").trim();
+    if (/^EntityClass\s*&\s*\{\s*new\s*\(\s*\)\s*:\s*[A-Z][A-Za-z0-9_]*\s*;?\s*\}$/.test(ixText)) {
+      return "global::System.Type";
+    }
     const analyzed = analyzeInlineIntersection(typeNode as import("ts-morph").IntersectionTypeNode);
     if (analyzed !== null) {
       // round-15 wave-G inc-7 wide-carrier collapse (TIC ledger 2026-12-29):
@@ -293,6 +306,17 @@ function analyzeGenerics(method: MethodDeclaration): GenericInfo {
         // extends object — TS non-nullability over type parameters; the C#
         // mirror is the notnull constraint, exact since nullable reference
         // types carry the same statics-only semantics.
+        wheres.push(`where ${name} : notnull`);
+      } else if (/^object\s*&\s*[A-Z][A-Za-z0-9_]*(?:\s*&\s*[A-Z][A-Za-z0-9_]*)*\s*$/.test(cText)) {
+        // CS-W66 — intersection constraint `object & IAuditableEntity & …`:
+        // the tail members are compile-time-only capability marker interfaces
+        // (types/entities.ts — never a conversion target, zero existence in
+        // the mirror program). The capability enforcement is runtime metadata
+        // in both worlds (the bodies read meta.columns, never the static
+        // constraint) — the constraint is documentation. The object head
+        // still mirrors notnull. Bounded exact-shape: only bare identifier
+        // members (no generics, no indexed access, no unions) — anything
+        // richer stays loud below.
         wheres.push(`where ${name} : notnull`);
       } else {
         throw new ConversionUnsupported(`generic constraint 'extends ${cText.slice(0, 40)}'`, "only 'extends object' is in the constraint table — a conversion decision is required");
