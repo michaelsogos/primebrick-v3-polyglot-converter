@@ -182,6 +182,41 @@ export function typeNodeToCs(typeText: string, typeParamsInScope: ReadonlySet<st
   // a type, verbatim is always a silent lie (the RenderTimeToken leak —
   // the Sequence.cs compile census).
   if (isStringUnionAlias(t)) return "string";
+  // CS-W65 increment-5 — the INLINE string-literal union collapse, the same
+  // ratified doctrine as the registered-alias family above with no alias
+  // name: `"sez" | "sez2" | "sez3"` (sequenceRevive's revive_slot cast,
+  // repository.ts) is the compile-time refinement of the string domain —
+  // the value is a runtime string in every position and the consumption is
+  // dynamic-key (the keyof erasure doctrine exactly). Bounded exact-shape:
+  // every member a double-quoted string literal — single-quote spellings
+  // and mixed unions stay loud, never approximated. The split tracks the
+  // quote state: a `|` inside a literal never splits.
+  if (t.startsWith("\"")) {
+    const luMembers: string[] = [];
+    let luCur = "";
+    let luInQuote = false;
+    let luEscaped = false;
+    let luOk = true;
+    for (let ci = 0; ci < t.length; ci++) {
+      const ch = t[ci]!;
+      if (luEscaped) { luCur += ch; luEscaped = false; continue; }
+      if (ch === "\\" && luInQuote) { luCur += ch; luEscaped = true; continue; }
+      if (ch === "\"") { luCur += ch; luInQuote = !luInQuote; continue; }
+      if (ch === "|" && !luInQuote) {
+        luMembers.push(luCur.trim());
+        luCur = "";
+        continue;
+      }
+      luCur += ch;
+    }
+    if (luCur.trim().length > 0) luMembers.push(luCur.trim());
+    if (luMembers.length >= 2) {
+      for (const m of luMembers) {
+        if (!/^"([^"\\]|\\.)*"$/.test(m)) { luOk = false; break; }
+      }
+      if (luOk) return "string";
+    }
+  }
   if (t === "Buffer") return "byte[]";
   if (t === "Buffer | null") return "byte[]?";
   if (t === "Uint8Array") return "byte[]"; // Web Crypto era byte buffer — same mirror as Buffer

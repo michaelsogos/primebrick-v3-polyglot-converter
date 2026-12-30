@@ -3842,7 +3842,11 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // concrete logic below, never a special shape.
       const castText = typeNode.getText();
       let erasedTarget: string | null = null;
-      if (castText.includes(" & ")) {
+      // CS-W65 increment-5 — quote-leading cast texts (string-literal unions,
+      // the property-key vocabulary family) join the same diversion: no type
+      // ever starts with a quote outside this family, and every one of them
+      // throws in resolveFallback today — drift-free by the same construction.
+      if (castText.includes(" & ") || castText.startsWith("\"")) {
         try {
           erasedTarget = typeNodeToCs(castText, ctx.typeParamNames ?? new Set<string>());
         } catch {
