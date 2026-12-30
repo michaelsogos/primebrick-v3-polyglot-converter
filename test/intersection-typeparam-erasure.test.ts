@@ -128,8 +128,8 @@ describe("CS-W65 increment-3 — type-param intersection erasure: the computed-c
   test("boundedness — the named-type intersection and new Array frontiers untouched collateral-free", { timeout: 120_000 }, () => {
     const detail = repoDetail(generate());
     assert.ok(
-      detail.includes("sequenceReviveAxesUpdate body: unsupported construct: type fallback 'ValidationError &"),
-      `the named-type intersection frontier moved collaterally — the increment is not bounded to the type-param case: ${detail.slice(0, 400)}`,
+      detail.includes("getClient body: unsupported construct: Object.assign"),
+      `the getClient Object.assign frontier moved collaterally — the increment is not bounded to the type-param case: ${detail.slice(0, 400)}`,
     );
     assert.ok(
       detail.includes("uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration"),

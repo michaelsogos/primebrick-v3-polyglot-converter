@@ -2432,7 +2432,7 @@
         {
           "name": "Repository",
           "status": "unresolved",
-          "detail": "instance-class emitted with 6 unresolved member(s) — fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findAll: unsupported construct: return type of findAll; sequenceReviveAxesUpdate body: unsupported construct: type fallback 'ValidationError & { is; uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration; clone: unsupported construct: generic constraint 'extends object & ; getClient body: unsupported construct: Object.assign(...)"
+          "detail": "instance-class emitted with 5 unresolved member(s) — fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findAll: unsupported construct: return type of findAll; uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration; clone: unsupported construct: generic constraint 'extends object & ; getClient body: unsupported construct: Object.assign(...)"
         },
         {
           "name": "Queryable",

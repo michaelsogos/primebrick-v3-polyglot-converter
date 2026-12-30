@@ -1480,6 +1480,55 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         if (lobj.getType().getText().startsWith("Record<") && hasStringIndexSignature(lobj)) {
           return { kind: "assign", op, target: { kind: "index", obj: convertExpr(lobj, ctx), index: str(lpa.getName()) }, value: convertExpr(rightNode, ctx) } as CsExpr;
         }
+        // CS-W65 increment-9 — the error-enrichment write. The platform
+        // validation channel: `err.issues = [...]` on a validation error
+        // physically carries the payload to the RFC 7807 wire (rpc-router
+        // reads it duck-typed into extra.issues — the FE error viewer's
+        // table). In TS every object is extensible, so the write just
+        // works; the mirror error is a static class and the verbatim write
+        // would be the fail-open lie (the member exists in NO mirror form).
+        // The exact BCL-native channel is Exception.Data — designed for
+        // "additional user-defined information about the exception", zero
+        // invented structure. Detection is type-directed and exact: the
+        // receiver type prints as the augmentation intersection and the
+        // property name lives in the LITERAL part — in a type-correct
+        // reference that membership exists only because the cast declared
+        // the enrichment, never because the class carries it. Anything
+        // outside the shape flows to the verbatim path unchanged.
+        {
+          const recvText = lobj.getType().getText().replace(/import\("[^"]*"\)\./g, "");
+          if (recvText.includes(" & ")) {
+            const ewParts: string[] = [];
+            let ewDepth = 0; let ewCur = "";
+            for (let ci = 0; ci < recvText.length; ci++) {
+              const ch = recvText[ci]!;
+              if (ch === "<" || ch === "{" || ch === "(" || ch === "[") ewDepth++;
+              if (ch === ">" || ch === "}" || ch === ")" || ch === "]") ewDepth--;
+              if (ch === "&" && ewDepth === 0) {
+                ewParts.push(ewCur.trim());
+                ewCur = "";
+                continue;
+              }
+              ewCur += ch;
+            }
+            ewParts.push(ewCur.trim());
+            const litPart = ewParts.find((p) => p.startsWith("{") && p.endsWith("}"));
+            if (litPart !== undefined) {
+              const litInner = litPart.slice(1, -1);
+              const memNames = litInner.split(";").map((s) => s.trim()).filter((s) => s.length > 0)
+                .map((s) => /^([\w$]+)\s*\??\s*:/.exec(s)?.[1])
+                .filter((n): n is string => n !== undefined);
+              if (memNames.includes(lpa.getName())) {
+                const dataTarget: CsExpr = {
+                  kind: "index",
+                  obj: { kind: "member", obj: convertExpr(lobj, ctx), name: "Data" } as CsExpr,
+                  index: str(lpa.getName()),
+                };
+                return { kind: "assign", op, target: dataTarget, value: convertExpr(rightNode, ctx) } as CsExpr;
+              }
+            }
+          }
+        }
       }
       const left = convertExpr(leftNode, ctx);
       const right = convertExpr(rightNode, ctx);
@@ -3881,6 +3930,51 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           erasedTarget = typeNodeToCs(castText, ctx.typeParamNames ?? new Set<string>());
         } catch {
           // outside the bounded shape — the normal resolution below owns it loud
+        }
+        // CS-W65 increment-9 — the named-class intersection cast erasure,
+        // POSITION-AWARE by construction (the inc-7 lesson: the shared table
+        // is position-blind, and in signature positions the same shape must
+        // stay loud — a frame intersection physically carries the extra
+        // members in the mirror, erasing them would be a silent lie). In
+        // cast position the erasure is exact in every world: a cast is a
+        // runtime no-op, the object already physically is whatever it is —
+        // `new ValidationError(m) as ValidationError & { issues?: unknown[] }`
+        // (repository.ts:1342, the platform error-enrichment channel) carries
+        // zero runtime semantics in the intersection. Bounded exact-shape:
+        // exactly two top-level members, the head a bare PascalCase reference
+        // (no type arguments, no qualification — a generic or dotted head is
+        // a different family), the literal members ALL optional. The head
+        // resolves through the normal table — never approximated textually.
+        if (erasedTarget === null && castText.includes(" & ")) {
+          const ciParts: string[] = [];
+          let ciDepth = 0; let ciCur = "";
+          for (let ci = 0; ci < castText.length; ci++) {
+            const ch = castText[ci]!;
+            if (ch === "<" || ch === "{" || ch === "(" || ch === "[") ciDepth++;
+            if (ch === ">" || ch === "}" || ch === ")" || ch === "]") ciDepth--;
+            if (ch === "&" && ciDepth === 0) {
+              ciParts.push(ciCur.trim());
+              ciCur = "";
+              continue;
+            }
+            ciCur += ch;
+          }
+          ciParts.push(ciCur.trim());
+          if (ciParts.length === 2) {
+            const [ciHead, ciLit] = ciParts;
+            if (ciHead !== undefined && ciLit !== undefined && /^[A-Z][\w$]*$/.test(ciHead) && ciLit.startsWith("{") && ciLit.endsWith("}")) {
+              const ciInner = ciLit.slice(1, -1);
+              const ciSegs = ciInner.split(";").map((s) => s.trim()).filter((s) => s.length > 0);
+              const ciAllOptional = ciSegs.length > 0 && ciSegs.every((s) => /^[\w$]+\?\s*:/.test(s));
+              if (ciAllOptional) {
+                try {
+                  erasedTarget = typeNodeToCs(ciHead, ctx.typeParamNames ?? new Set<string>());
+                } catch {
+                  // the head itself outside resolution — the normal channel owns it loud
+                }
+              }
+            }
+          }
         }
       }
       const targetMapped = erasedTarget ?? mapType(typeNode.getText()) ?? resolveFallback(typeNode.getText());

@@ -84,8 +84,8 @@ describe("CS-W65 increment-5 — string-literal union erasure: the property-key 
       `the neighboring frontier (uniqueConflictGroups) moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
     );
     assert.ok(
-      detail.includes("sequenceReviveAxesUpdate body: unsupported construct: type fallback 'ValidationError &"),
-      `the named-type intersection frontier moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
+      detail.includes("getClient body: unsupported construct: Object.assign"),
+      `the getClient Object.assign frontier moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
     );
   });
 });
