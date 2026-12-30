@@ -1430,8 +1430,8 @@ public sealed class VersionExtractionFrame
   SeqGroupFrame: `/// <summary>Frame carrier converted from the reference anonymous type <c>{ dir: SequenceDirective | null; idxs: number[] }</c> — mutable fields, object-literal population.</summary>
 public sealed class SeqGroupFrame
 {
-    /// <summary>Frame field dir — SequenceDirective is dependency-web, resolves when the web converts.</summary>
-    public SequenceDirective? dir;
+    /// <summary>Frame field dir — the flattened SequenceDirective carrier lives in PrimeBrick.Core (sequence.ts converted); cross-assembly qualified exactly like the type-position registry mirror.</summary>
+    public global::PrimeBrick.Core.SequenceDirective? dir;
     /// <summary>Frame field idxs.</summary>
     public global::System.Collections.Generic.List<int> idxs = null!;
 }
