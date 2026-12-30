@@ -2119,6 +2119,16 @@ export function mapDalMemberType(typeText: string, optional: boolean): string {
   switch (t) {
     case "string": return opt("string");
     case "number": return opt("int");
+    // round-16 CS-W67 inc-3 — nullable numerics in member positions mirror
+    // long? exactly like every other channel (the ratified epoch-ms doctrine
+    // of convert-stmt typeNodeToCs: value payloads never index machinery,
+    // uniform widening needs zero flow analysis). The member channel bypassed
+    // the doctrine through the generalized oracle (number → double there):
+    // same annotation `number | null`, two mirrors — the BulkBeginFrame.
+    // deadline incoherence measured in the probe (double? => long? x22).
+    case "number | null": return "long?";
+    case "number | undefined": return "long?";
+    case "number | null | undefined": return "long?";
     case "boolean": return opt("bool");
     case "unknown": return "object?";
     case "unknown[]": return opt("global::System.Collections.Generic.List<object?>");
