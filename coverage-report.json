@@ -321,6 +321,317 @@
       ]
     },
     {
+      "source": "src/field-validation.ts",
+      "targetFile": "src/PrimeBrick.Core/Generated/FieldValidation.cs",
+      "symbols": [
+        {
+          "name": "isValidUrl",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "isValidNatsSubject",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "isIsoDate",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "scheduleEveryMs",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "scheduleSpecError",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "isValidScheduleSpec",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "nextScheduleFire",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "parseSequenceDirective",
+          "status": "fragment",
+          "detail": "T3 fragment woven — ledger hash 1fd85b55de02491b — conversion-resistant residual: the ctx local is a dual-nature object — dynamic-key writes in the validation loop (ctx[k] over a closed tuple), static member reads (ctx"
+        },
+        {
+          "name": "jsonSchemaCheck",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "checkFieldValue",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "checkEntityFields",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "jobTriggerShapeIssues",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "sequenceReviveShapeIssues",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "resolveSourceSchema",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "pathCompatible",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "walkSchemaProps",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "schemaHonestyIssue",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "payloadMapConformance",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "payloadPassthroughConformance",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "FieldIssue",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "CheckEntityFieldsOptions",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "ResolvedKeyDecl",
+          "status": "excluded",
+          "detail": "internal key-declaration carrier — outside the parseSequenceDirective footprint; converts with the map-validation cluster wave"
+        },
+        {
+          "name": "ScheduleSpecError",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "SequenceReviveSlot",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "issue",
+          "status": "excluded",
+          "detail": "internal issue-builder helper — outside the parseSequenceDirective footprint; converts with the validation-cluster wave"
+        },
+        {
+          "name": "kmsg",
+          "status": "excluded",
+          "detail": "internal message helper — outside the parseSequenceDirective footprint; converts with the validation-cluster wave"
+        },
+        {
+          "name": "EMAIL_REGEX",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "isEmail",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "SUBJECT_SEGMENT",
+          "status": "excluded",
+          "detail": "internal subject-validation constant — outside the parseSequenceDirective footprint; converts with the validation-cluster wave"
+        },
+        {
+          "name": "isColorHex",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "isClockTime",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "isDateTime",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "isPhone",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "EVERY_RE",
+          "status": "excluded",
+          "detail": "internal cron-every regex — outside the parseSequenceDirective footprint; converts with the cron-validation cluster wave"
+        },
+        {
+          "name": "EVERY_UNIT_MS",
+          "status": "excluded",
+          "detail": "internal cron-unit millisecond table — outside the parseSequenceDirective footprint; converts with the cron-validation cluster wave"
+        },
+        {
+          "name": "MIN_SCHEDULE_INTERVAL_MS",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "CRON_NAMES",
+          "status": "excluded",
+          "detail": "internal cron-validation table — outside the parseSequenceDirective footprint; converts with the cron-validation cluster wave"
+        },
+        {
+          "name": "CRON_RANGES",
+          "status": "excluded",
+          "detail": "internal cron-validation range table — outside the parseSequenceDirective footprint; converts with the cron-validation cluster wave"
+        },
+        {
+          "name": "IDENTIFIER_RE",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "isIdentifier",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "SNAKE_KEY_RE",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "isSnakeKey",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "DOTTED_KEY_RE",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "isDottedKey",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "DOTTED_GLOB_RE",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "isDottedGlob",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "SLUG_RE",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "isSlug",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "NO_SPACE_RE",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "isNoSpace",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "LANG_RE",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "isLang",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "FORMAT_CHECKS",
+          "status": "excluded",
+          "detail": "internal format-validation table — outside the parseSequenceDirective footprint; converts with the validation-cluster wave"
+        },
+        {
+          "name": "VALIDATION_FORMAT_KEY",
+          "status": "excluded",
+          "detail": "internal format-validation key — outside the parseSequenceDirective footprint; converts with the validation-cluster wave"
+        },
+        {
+          "name": "EXPECTED_TYPE_NAMES",
+          "status": "excluded",
+          "detail": "internal validation type-name table — outside the parseSequenceDirective footprint; converts with the validation-cluster wave"
+        },
+        {
+          "name": "expectedTypeMsg",
+          "status": "excluded",
+          "detail": "internal validation message helper — outside the parseSequenceDirective footprint; converts with the validation-cluster wave"
+        },
+        {
+          "name": "jsonValueEquals",
+          "status": "excluded",
+          "detail": "internal json-comparison helper — outside the parseSequenceDirective footprint; converts with the validation-cluster wave"
+        },
+        {
+          "name": "joinPath",
+          "status": "excluded",
+          "detail": "internal path-formatting helper — outside the parseSequenceDirective footprint; converts with the validation-cluster wave"
+        },
+        {
+          "name": "JOB_TRIGGER_RUN_AS_VOCAB",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "SEQUENCE_REVIVE_SLOTS",
+          "status": "excluded",
+          "detail": "validation grammar / schedule / schema machinery outside the seq-directive perimeter (CS-W65 inc-2 — the partial-module target covers parseSequenceDirective alone, the critical-path blocker of the Repository sequence write-path); conversion belongs to the validation-surface era, never silently dropped"
+        },
+        {
+          "name": "XSATISFIED",
+          "status": "excluded",
+          "detail": "internal satisfies-probe constant — outside the parseSequenceDirective footprint; converts with the validation-cluster wave"
+        }
+      ]
+    },
+    {
       "source": "src/nats/message-envelope.ts",
       "targetFile": "src/PrimeBrick.Sdk/Generated/MessageEnvelope.cs",
       "symbols": [
@@ -2121,7 +2432,7 @@
         {
           "name": "Repository",
           "status": "unresolved",
-          "detail": "instance-class emitted with 14 unresolved member(s) — fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findAll: unsupported construct: return type of findAll; vectorSearch: unsupported construct: return type of vectorSearch; findByPage body: unsupported construct: type fallback 'Array<TResult & { _tot; sequenceRevive body: unsupported construct: type fallback '\"sez\" | \"sez2\" | \"sez3; sequenceReviveAxesUpdate body: unsupported construct: type fallback 'ValidationError & { is; sequenceAnalyze body: unsupported construct: Promise.all(...); sequenceSpecFor body: unsupported construct: in operator over '({ uuid: string; } ; resolveSeqColumns body: unsupported construct: bare call 'parseSequenceDirective(...; resolveSeqRows body: unsupported construct: rows.forEach(...); uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration; extractExpectedVersions body: unsupported construct: new Array<...>(1 args); clone: unsupported construct: generic constraint 'extends object & ; getClient body: unsupported construct: Object.assign(...)"
+          "detail": "instance-class emitted with 12 unresolved member(s) — fleDecryptPorts: unsupported construct: return type of fleDecryptPorts; findAll: unsupported construct: return type of findAll; vectorSearch: unsupported construct: return type of vectorSearch; findByPage body: unsupported construct: type fallback 'Array<TResult & { _tot; sequenceRevive body: unsupported construct: type fallback '\"sez\" | \"sez2\" | \"sez3; sequenceReviveAxesUpdate body: unsupported construct: type fallback 'ValidationError & { is; sequenceAnalyze body: unsupported construct: Promise.all(...); sequenceSpecFor body: unsupported construct: in operator over '({ uuid: string; } ; uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration; extractExpectedVersions body: unsupported construct: new Array<...>(1 args); clone: unsupported construct: generic constraint 'extends object & ; getClient body: unsupported construct: Object.assign(...)"
         },
         {
           "name": "Queryable",

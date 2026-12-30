@@ -21,6 +21,13 @@
       "fragmentFile": "fragments/column-pg-io.pgValueToJsValue.csfragment",
       "motivation": "reflection-revival seam: the constructor-revive branch probes statics dynamically (typeof cls.fromJson) and rebuilds instances through the prototype chain \u2014 JavaScript object machinery with no type-level mirror. The fragment restates the exact branch semantics over the mirror-world representations: constructor values ARE System.Type (IsInstanceOfType, reflection method probe with both casings \u2014 the conversion naming convention is unsettled for userland value types), uninitialized-instance revival with tree-member copying, bigint normalization over the integral driver-value family, decimal through the owner-resolved BigDecimal parse, dates through the probe-verified JsDate.ParseOrNull seam. The Vector branch references the same verbatim surface the converted sibling emission carries \u2014 compile resolution lands with the Vector conversion round, exactly like the converted branches.",
       "pipelineVersion": "0.1.0-w01"
+    },
+    "1fd85b55de02491b": {
+      "module": "src/field-validation.ts",
+      "symbol": "parseSequenceDirective",
+      "fragmentFile": "fragments/field-validation.parseSequenceDirective.csfragment",
+      "motivation": "conversion-resistant residual: the ctx local is a dual-nature object \u2014 dynamic-key writes in the validation loop (ctx[k] over a closed tuple), static member reads (ctx.at/ctx.sez), and spread into shaped wire literals ({...decl, ...ctx}). TypeScript structural typing tolerates the pun; no exact static mirror exists without restructuring, which DR-9/10/11 forbids. The fragment mirrors every statement exactly over the ExtJsonObject wire carrier \u2014 insertion-order key semantics, upsert writes, missing-key-tolerant reads \u2014 because the objects ARE wire shapes (the union cases collapse to object? in the flattened carrier, seq is a wire object by contract). Seams probe-verified in the existing generated surface: JsDate.ParseOrNull for the invalid-date rejection, TimeZoneInfo.FindSystemTimeZoneById for the tz validation (same IANA tzdata as ICU on Linux). Bounded divergences ledgered: date leniency outside the RFC3339 envelope (JS and invariant TryParse are lenient differently \u2014 unobservable for wire-conformant input), tz-id acceptance edge cases beyond the probe-verified operational envelope.",
+      "pipelineVersion": "0.1.0-w01"
     }
   }
 }

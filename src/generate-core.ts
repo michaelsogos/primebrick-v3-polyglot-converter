@@ -1058,6 +1058,7 @@ ${bodyText}    }
   // conversion artifacts (state classes, boxes) existing in the scan set. ──
   for (const fn of analysis.internalFunctions) {
     const name = fn.getName() ?? "<anonymous>";
+    if (target.exclusions?.[name]) continue; // the exclusion path counts it in coverage — census-scoped internal members never convert
     try {
       const arrowDecls = (fn.getBodyOrThrow() as import("ts-morph").Block).getStatements()
         .filter((s) => s.getKindName() === "VariableStatement")
@@ -1360,6 +1361,11 @@ ${bodyText}    }
   // internal (non-exported) interfaces keep the private nested emission.
   for (const iface of analysis.interfaces) {
     const iname = iface.getName();
+    const ifaceExclusion = target.exclusions?.[iname];
+    if (ifaceExclusion) {
+      coverageSymbols.push({ name: iname, status: "excluded", detail: ifaceExclusion });
+      continue;
+    }
     if (iface.isExported()) {
       const hasMethods = iface.getMembers().some((m) => m.getKind() === SyntaxKind.MethodSignature);
       const hasProps = iface.getMembers().some((m) => m.getKind() === SyntaxKind.PropertySignature);
@@ -1392,6 +1398,11 @@ ${bodyText}    }
 
   // exported string-valued enums — static const-string classes.
   for (const en of analysis.enums) {
+    const enumExclusion = target.exclusions?.[en.getName()];
+    if (enumExclusion) {
+      coverageSymbols.push({ name: en.getName(), status: "excluded", detail: enumExclusion });
+      continue;
+    }
     try {
       const text = convertStringEnum(en);
       publicTypes.push(text);
@@ -1706,6 +1717,7 @@ ${bodyText}    }
     + members.map((m) => m.parameters.map((pp) => pp.csType).join(" ") + " " + m.returnType).join("\n");
   const internalAliasTypes: string[] = [];
   for (const alias of analysis.internalTypeAliases) {
+    if (target.exclusions?.[alias.getName()]) continue; // the exclusion path counts it in coverage — never demand-materialize a census-excluded carrier
     if (!preScanText.includes(alias.getName())) continue;
     try {
       const imapper = target.memberSemantics === "internal" ? mapDalMemberType : undefined;
@@ -1774,6 +1786,7 @@ ${bodyText}    }
   const internalIfaceTypes: string[] = [];
   for (const iface of analysis.interfaces) {
     if (iface.isExported()) continue;
+    if (target.exclusions?.[iface.getName()]) continue; // the exclusion path counts it in coverage — never demand-materialize a census-excluded carrier
     if (!preScanText.includes(iface.getName())) continue;
     try {
       const imapper = target.memberSemantics === "internal" ? mapDalMemberType : undefined;
@@ -1909,7 +1922,6 @@ ${bodyText}    }
   // the same assembly forces the ownership design through the compile gate
   // — loud by construction, same doctrine as the assembly-support family.
   if (scanText.includes("IntlDateTime")) supportTypes.push(INTL_PART_TYPE);
-  if (scanText.includes("JsDate.")) supportTypes.push(JS_DATE_TYPE);
   // assembly-local support ownership — the second consumer arrived in
   // CS-W03 batch-12 (EntityDecorators joins Repository inside dal-cs, both
   // scan Spread/MapAccess): per-target scan-driven emission duplicates the
@@ -1960,6 +1972,16 @@ ${bodyText}    }
     // randomUUID chain in repository) never in the owner (round-15 wave-G
     // inc-7).
     supportTypes.push(JS_STR_TYPE);
+    // JS_DATE assembly-level exactly like MAP_ACCESS — measured defect
+    // CS-W65 inc-2: the scan-driven per-module emission duplicated the class
+    // in the core-cs assembly the moment a second module (field-validation,
+    // the parseSequenceDirective fragment) scanned `JsDate.` — CS0101/CS0111
+    // poisoned every compile-inclusion oracle of the assembly. Sequence is
+    // the owner here, types/types.ts in dal-cs (ColumnPgIo consumer): both
+    // emit unconditionally, consumers reference same-assembly, inert when
+    // unused. INTL_PART scan-driven stays — measured single-emission in
+    // every assembly today (the latent sibling, ledgered in the lane plan).
+    supportTypes.push(JS_DATE_TYPE);
   }
   // transitive frame scan — nested frames referenced only inside another
   // carrier's own body (the batch-9 mega-frame family) never appear in the

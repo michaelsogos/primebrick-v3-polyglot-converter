@@ -75,16 +75,28 @@ describe("CS-W65 increment-1 — indexed forEach: the statement-position loop mi
   });
 
   test("resolveSeqRows stays measured — conversion went deeper into the body, never a silent drop", { timeout: 120_000 }, () => {
-    const detail = repoDetail(generate());
+    const cov = generate();
+    const detail = repoDetail(cov);
     // anti-vacuity anchor: if the member vanished from the detail entirely
     // the first measure would pass vacuously. The member must still be
     // measured as unresolved-on-a-deeper-construct — the only honestly
     // reachable state this increment (the parseSequenceDirective family
     // behind the loop is increment-2 territory, censused unresolved).
-    assert.ok(
-      detail.includes("resolveSeqRows body: unsupported construct:"),
-      `resolveSeqRows left the coverage detail — either fully converted (impossible this increment: the parseSequenceDirective family is censused unresolved) or dropped silently (the ultimate violation): ${detail.slice(0, 400)}`,
-    );
+    // oracle amended forward at CS-W65 inc-2 close (evidence-driven, documented):
+    // the impossibility premise expired — increment-2 converted the
+    // parseSequenceDirective family and the member completed INTEGRALLY, the
+    // exact cascade the wave design predicted. The anti-vacuity measure is
+    // unchanged in substance — never a silent drop — but the reachable states
+    // are now two: measured-deeper OR fully-converted. The conversion state
+    // is pinned by positive emission evidence (the body exists and is wired
+    // into the create path), which a silent drop can never produce.
+    if (!detail.includes("resolveSeqRows body: unsupported construct:")) {
+      const emitted = cov.emittedText ?? "";
+      assert.ok(
+        emitted.includes("ResolveSeqRows") && emitted.includes("seqBound"),
+        `resolveSeqRows left the coverage detail WITHOUT positive emission evidence — the silent-drop signature: ${detail.slice(0, 400)}`,
+      );
+    }
   });
 
   test("boundedness — the extractExpectedVersions new Array blocker is untouched collateral-free", { timeout: 120_000 }, () => {

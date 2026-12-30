@@ -1,0 +1,92 @@
+// T3 fragment — hand-reviewed exact mirror of the reference body (field-validation.ts:269).
+// ctx is a dual-nature local in the reference (dynamic-key writes, static reads, spread into
+// shaped literals) — the mirror carries it as the ExtJsonObject wire object it serializes into.
+if (raw is not global::PrimeBrick.Core.ExtJsonObject rawObj) return null;
+var keys = rawObj.Keys;
+if (keys.Count != 1 || keys[0] != "seq") return null;
+var seq = rawObj.GetOrNull("seq");
+// `{seq:"<uuid>"}` — select by uuid.
+if (seq is string seqStr) return UuidRegex.IsMatch(seqStr) ? new SequenceDirective { seq = seqStr } : null;
+if (seq is not global::PrimeBrick.Core.ExtJsonObject s) return null;
+var skeys = s.Keys;
+// Allocation context — sez slot values + business date; allowed on every
+// object form, slot-compat checked against the pattern when it's known.
+var CTX = new string[] { "sez", "sez2", "sez3", "at" };
+var ctx = new global::PrimeBrick.Core.ExtJsonObject();
+foreach (var k in CTX)
+{
+    if (!s.ContainsKey(k)) continue;
+    var cv = s.GetOrNull(k);
+    if (cv is not string cvStr || cvStr.Length == 0) return null;
+    ctx[k] = cvStr;
+}
+if (ctx.GetOrNull("at") is string atStr && global::PrimeBrick.Core.JsDate.ParseOrNull(atStr) is null) return null;
+var baseKeys = new global::System.Collections.Generic.List<string>();
+foreach (var k in skeys)
+{
+    var isCtx = false;
+    foreach (var c in CTX) if (c == k) { isCtx = true; break; }
+    if (!isCtx) baseKeys.Add(k);
+}
+// `{seq:{uuid:"…"}}` — select an existing sequence (uuid is the ONLY
+// identity; a sequence `name` is display data, never an address).
+if (baseKeys.Count == 1 && baseKeys.Contains("uuid") && s.GetOrNull("uuid") is string uuidStr && UuidRegex.IsMatch(uuidStr))
+{
+    var sel = new global::PrimeBrick.Core.ExtJsonObject();
+    sel["uuid"] = uuidStr;
+    foreach (var kv in ctx) sel[kv.Key] = kv.Value;
+    return new SequenceDirective { seq = sel };
+}
+// `{seq:{pattern, step, start, tz?}}` — on-the-fly definition; the same
+// decl gate `@SequenceField` applies (closed key set, bigint-only
+// step/start — plain-JSON clients cannot express this form).
+foreach (var k in baseKeys)
+{
+    if (k != "pattern" && k != "step" && k != "start" && k != "tz") return null;
+}
+if (s.GetOrNull("pattern") is not string patternStr || patternStr.Length == 0) return null;
+global::PrimeBrick.Core.SequencePattern parsed;
+try
+{
+    parsed = global::PrimeBrick.Core.SequenceMeta.ParseSequencePattern(patternStr);
+}
+catch (global::System.Exception)
+{
+    return null;
+}
+if (s.GetOrNull("step") is not global::System.Numerics.BigInteger stepBi || stepBi.Sign == 0) return null;
+if (s.GetOrNull("start") is not global::System.Numerics.BigInteger startBi) return null;
+if (s.ContainsKey("tz") && s.GetOrNull("tz") is not null)
+{
+    if (s.GetOrNull("tz") is not string tzStr) return null;
+    try
+    {
+        global::System.TimeZoneInfo.FindSystemTimeZoneById(tzStr);
+    }
+    catch (global::System.Exception)
+    {
+        return null;
+    }
+}
+// Sez slots must match the pattern exactly — a missing slot or a surplus
+// key mis-keys the counter silently. The validation sees ONLY the slots:
+// `at` is allocation context (the business date), never a partition slot.
+var slots = new global::System.Collections.Generic.Dictionary<string, string>();
+if (ctx.GetOrNull("sez") is string sezStr) slots["sez"] = sezStr;
+if (ctx.GetOrNull("sez2") is string sez2Str) slots["sez2"] = sez2Str;
+if (ctx.GetOrNull("sez3") is string sez3Str) slots["sez3"] = sez3Str;
+try
+{
+    global::PrimeBrick.Core.SequenceMeta.ValidateSequencePartitions(parsed, slots);
+}
+catch (global::System.Exception)
+{
+    return null;
+}
+var declResult = new global::PrimeBrick.Core.ExtJsonObject();
+declResult["pattern"] = patternStr;
+declResult["step"] = stepBi;
+declResult["start"] = startBi;
+if (s.ContainsKey("tz")) declResult["tz"] = s.GetOrNull("tz");
+foreach (var kv in ctx) declResult[kv.Key] = kv.Value;
+return new SequenceDirective { seq = declResult };
