@@ -1277,7 +1277,37 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           && (conjParent as import("ts-morph").BinaryExpression).getOperatorToken().getKind() === SyntaxKind.AmpersandAmpersandToken;
         if (objectFamily && insideAnd) return raw("true");
       }
-      throw new ConversionUnsupported(`in operator over '${rightText.slice(0, 40)}'`, "the idiom covers Record-shaped receivers and &&-conjoined union-presence narrowing only");
+      // CS-W65 increment-6 — the standalone presence narrowing over the
+      // intersection/anonymous-shape union family (sequenceSpecFor's
+      // `"uuid" in s`, the titular member of the wave). Semantic foundation,
+      // census-closed in the lane plan: the union object forms of this
+      // family are physically dynamic objects in the mirror world (the
+      // parseSequenceDirective fragment constructs ExtJsonObject for every
+      // form) — key presence is genuine runtime information, so the exact
+      // mirror is the tree-channel membership test in the cast form the
+      // sequenceRevive emission established. A flattened carrier could never
+      // represent the distinction the test discriminates — which is exactly
+      // why this family never flattens. Bounded conservative: EVERY member
+      // must be an intersection or an anonymous object shape — a bare named
+      // reference in the union is the carrier-flattening family, owned by
+      // the fold doctrine above, and stays loud here.
+      {
+        const recvType = rightNode.getType();
+        if (recvType.isUnion()) {
+          const unionMembers = recvType.getUnionTypes();
+          const admissible = unionMembers.length >= 2 && unionMembers.every((m) => {
+            if (m.isIntersection()) return true;
+            if ((m.getFlags() & ts.TypeFlags.Object) === 0) return false;
+            const sym = m.getSymbol();
+            return !sym || sym.getName() === "__type";
+          });
+          if (admissible) {
+            const casted: CsExpr = { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject", expr: convertExpr(rightNode, ctx) };
+            return call(member(casted, "ContainsKey"), [convertExpr(leftNode, ctx)]);
+          }
+        }
+      }
+      throw new ConversionUnsupported(`in operator over '${rightText.slice(0, 40)}'`, "the idiom covers Record-shaped receivers, &&-conjoined union-presence narrowing, and standalone narrowing over intersection/anonymous-shape unions only");
     }
 
     // instanceof — the constructor type-test. The exact C# mirror is the
