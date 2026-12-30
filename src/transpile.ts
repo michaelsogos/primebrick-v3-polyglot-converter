@@ -419,7 +419,51 @@ export function frameCarrierNameInUse(name: string): boolean {
   return false;
 }
 export function frameShapeCarrier(shapeText: string): FrameShapeEntry | undefined {
-  return frameShapeCarriers.get(shapeText);
+  const hit = frameShapeCarriers.get(shapeText);
+  if (hit === undefined) return undefined;
+  // round-16 CS-W67 — width-subsumption unification. TS structural typing
+  // admits passing a WIDER object array where a narrower shape is declared
+  // (the measured bulkJoinPredicate family: the signature views matchCols as
+  // `{ sqlName: string }[]` while resolveBulkMatchColumns produces
+  // `{ sqlName, propertyKey, hints }[]` — legal width-subsumption in the
+  // reference, a nominal impossibility in C#). The exact mirror of the
+  // runtime truth — the objects flowing ARE the wider ones — is resolving
+  // the narrow view to the wider carrier: every consumer reads members the
+  // superset carries verbatim, so behavior is exact by construction. Guard:
+  // member types AND optionality must match exactly; ambiguity (two minimal
+  // supersets) refuses the unification — the narrow carrier stands, loud
+  // through the compile probe. Fresh narrow literals would surface as
+  // missing-member errors at their construction site — the probe judges
+  // them, none exist in the measured reference.
+  let current = hit;
+  for (let depth = 0; depth < 8; depth++) {
+    let best: FrameShapeEntry | undefined;
+    let ambiguous = false;
+    for (const candidate of frameShapeCarriers.values()) {
+      if (candidate === current) continue;
+      if (candidate.members.length <= current.members.length) continue;
+      const isSuperset = current.members.every((m) =>
+        candidate.members.some((cm) => cm.name === m.name && cm.typeText === m.typeText && cm.optional === m.optional),
+      );
+      if (!isSuperset) continue;
+      // widest-first: the production shape is the wide one — narrow views
+      // exist to consume it (the measured matchCols physics). A coincidental
+      // mid-width overlap (EntityUpdatedAtMetaColumnsFrame measured) is never
+      // the flowing type; choosing it redistributes the errors without
+      // closing any (the measured zero-delta probe). Widest-first is a
+      // decision procedure, not a semantics claim — a wrong choice fails
+      // loud through the compile probe, never silently.
+      if (best === undefined || candidate.members.length > best.members.length) {
+        best = candidate;
+        ambiguous = false;
+      } else if (candidate.members.length === best.members.length && candidate !== best) {
+        ambiguous = true;
+      }
+    }
+    if (best === undefined || ambiguous) return current === hit ? hit : current;
+    current = best;
+  }
+  return current;
 }
 /** enumeration over the registered frame shapes — the round-6 narrowing
  *  resolves carrier-name → members through the SAME registry, never a
