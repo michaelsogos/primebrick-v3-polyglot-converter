@@ -283,7 +283,7 @@ export const FRAME_SHAPES: readonly (readonly [string, string])[] = [
   ["{ as: string; sql: string }", "AsSqlFrame"],
   ["{ castRightTo?: string; castLeftTo?: string; rightExpr?: string }", "JoinOptionsFrame"],
   ["{ castRightTo?: string; castLeftTo?: string; rightExpr?: string; alias?: string; display?: { as: string; sql: string }; projections?: { as: string; sql: string }[] }", "JoinOptionsInputFrame"],
-  ["{ visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }", "ReturningRowFrame"],
+  ["{ visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }", "ReturningClauseFrame"], // CS-W68 — width-subsumption: the narrow view is statically curated, the dynamic registry never sees it; zero narrow constructions measured in the reference (only repository.ts:464 wide), the flowing objects ARE the clause frame — same doctrine as inc-2 timeout collapse
   ["{ expectedVersion: bigint; remainingPayload: Record<string, unknown> }", "VersionExtractionFrame"],
   ["{ dir: SequenceDirective | null; idxs: number[] }", "SeqGroupFrame"],
   ["{ partition_key: string; in_use: bigint; max_value: bigint | null }", "SeqPartitionFrame"],
