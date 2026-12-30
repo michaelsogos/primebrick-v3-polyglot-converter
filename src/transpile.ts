@@ -293,7 +293,18 @@ export const FRAME_SHAPES: readonly (readonly [string, string])[] = [
   ["{ name: string; sql: string; keyRefs: { sqlName: string; ref: string }[] }", "ConflictPredicateFrame"],
   ["{ name: string; sql: string; keys: string[] }", "BulkConflictPredicateFrame"],
   ["{ tableName?: string }", "TableNameOverrideFrame"],
-  ["{ timeoutMs?: number }", "TimeoutOverrideFrame"],
+  // round-16 CS-W67 inc-2 — the `{ timeoutMs?: number }` narrow view resolves
+  // to the unified wide carrier, never a dedicated frame: the measured
+  // perimeter is exactly ONE position (the private bulkBegin param,
+  // repository.ts:633) and EVERY call site passes algebraic-family options
+  // objects (the AuditableWriteOptions & … & BulkOptions intersection that
+  // the wide-carrier collapse already mirrors as WriteOptions<dynamic>) —
+  // homogeneous flow, zero fresh narrow literals, zero other consumers of
+  // the frame (the full census is ledgered in the lane plan). Width-
+  // subsumption is legal in the reference; the exact mirror of the values
+  // that actually flow is the wide carrier. A future heterogeneous position
+  // fails loud through the compile probe, never silently.
+  ["{ timeoutMs?: number }", "WriteOptions<dynamic>"],
   ["{ page?: number; page_size?: number; search?: string }", "AuditActorPageFrame"],
   ["{ actor: string }", "ActorFrame"],
   ["{ uuid: string }", "UuidFrame"],
