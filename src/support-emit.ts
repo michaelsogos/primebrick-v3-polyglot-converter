@@ -1205,7 +1205,7 @@ public sealed class RetentionOptsFrame
     public string duration = null!;
 }
 `,
-  EntityPersistenceColumnMeta: `/// <summary>Frame carrier converted from the reference anonymous type — the per-column persistence meta inside <c>EntityPersistenceMeta.columns</c> (indexed-access resolved shape, probe-exact). Enum-typed members mirror the const-class string values; jsType/seqBound collapse to object? — mixed-union/cross-repo shapes, opaque flow coverage-noted.</summary>
+  EntityPersistenceColumnMeta: `/// <summary>Frame carrier converted from the reference anonymous type — the per-column persistence meta inside <c>EntityPersistenceMeta.columns</c> (indexed-access resolved shape, probe-exact). Enum-typed members mirror the const-class string values; jsType collapses to object? — mixed string|constructor union, opaque flow coverage-noted. seqBound carries the typed SequenceDecl? mirror (wave-2e).</summary>
 public sealed class EntityPersistenceColumnMeta
 {
     /// <summary>Wire field propertyKey.</summary>
@@ -1256,8 +1256,8 @@ public sealed class EntityPersistenceColumnMeta
     public string? cloneType;
     /// <summary>Wire field refEntity.</summary>
     public string? refEntity;
-    /// <summary>Wire field seqBound — cross-repo intersection, opaque flow until the sequence module converts.</summary>
-    public object? seqBound;
+    /// <summary>Wire field seqBound — typed SequenceDecl? mirror (CS-W68 wave-2e: the sequence module HAS converted — the object? deferral was stale; the reference member type IS SequenceDecl exactly, entity-decorators.ts:218, and every write position materializes real SequenceDecl initializers).</summary>
+    public SequenceDecl? seqBound;
     /// <summary>Wire field ianaOf.</summary>
     public string? ianaOf;
     /// <summary>Wire field reasonOf.</summary>
