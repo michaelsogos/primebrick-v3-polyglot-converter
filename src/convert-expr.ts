@@ -74,6 +74,12 @@ export interface ConversionContext {
    */
   readonly scopes: ScopeFrame[];
   readonly renameCounters: Map<string, number>;
+  /** CS-W65 increment-3 — the generic type parameters in scope for the body
+   *  under conversion (the method's own `<TEntity, TResult>`). The type-param
+   *  intersection erasure (convert-stmt.ts typeNodeToCs) is keyed on ACTUAL
+   *  scope membership — a bare capitalized identifier is never assumed to be
+   *  a type parameter textually, concrete carriers keep the loud path. */
+  readonly typeParamNames?: ReadonlySet<string>;
   /**
    * Inside an unconstrained-generic local function body the absence literal
    * mirrors to `default`, never `null` — null never converts to a bare type
@@ -416,7 +422,14 @@ function stringTruthinessNegation(cs: CsExpr): CsExpr {
 
 function isArrayTyped(node: Node): boolean {
   const t = node.getType();
-  if (t.isArray() || t.isTuple() || typeText(node).endsWith("[]")) return true;
+  // CS-W65 increment-3 — the textual heuristic never fires on union prints:
+  // `string | number[]` ends with `[]` textually because the array member
+  // prints last, but the test over a heterogeneous union is the RUNTIME
+  // discriminator, never vacuous — folding it constant-true takes the array
+  // branch for the non-array members (measured on vectorSearch's
+  // vectorLiteral, repository.ts). The union branch below is the precise
+  // oracle: exactly one non-null member, itself array-shaped.
+  if (t.isArray() || t.isTuple() || (!t.isUnion() && typeText(node).endsWith("[]"))) return true;
   // nullable arrays — `X[] | undefined` flow types: the undefined member is
   // the nullability marker, never the element shape; the array test looks
   // through it exactly like the member-position nullable stripping.
@@ -3817,7 +3830,26 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // explicit conversion materialized. Theater-drop stays correct for
     // carrier-to-carrier assertions (same shape at runtime either way).
     if (typeNode) {
-      const targetMapped = mapType(typeNode.getText()) ?? resolveFallback(typeNode.getText());
+      // CS-W65 increment-3 — intersection cast types enter the shared textual
+      // table BEFORE the fallback: every intersection shape throws in
+      // resolveFallback by construction (the regex admits neither `&` nor
+      // braces), so diverting ` & `-carrying texts is drift-free by
+      // construction — nothing that resolves today changes path. The
+      // type-param erasure keys on the threaded scope; anything outside the
+      // bounded shape rethrows into the normal loud channel exactly like
+      // before. The resolution only feeds targetMapped — the EMISSION decision
+      // (materialize vs theater-drop) stays with the standard objectish/
+      // concrete logic below, never a special shape.
+      const castText = typeNode.getText();
+      let erasedTarget: string | null = null;
+      if (castText.includes(" & ")) {
+        try {
+          erasedTarget = typeNodeToCs(castText, ctx.typeParamNames ?? new Set<string>());
+        } catch {
+          // outside the bounded shape — the normal resolution below owns it loud
+        }
+      }
+      const targetMapped = erasedTarget ?? mapType(typeNode.getText()) ?? resolveFallback(typeNode.getText());
       // the checker reports the flow-NARROWED type at the cast site (TS
       // narrowing reaches across && chains) — but the mirror question is
       // about the DECLARED shape: a parameter typed unknown whose value was

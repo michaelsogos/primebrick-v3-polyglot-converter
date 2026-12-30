@@ -543,7 +543,13 @@ function convertMethod(
   const bodyLines: string[] = [];
   const body = method.getBody();
   if (body) {
-    const ctx = buildCtx(internalNames, moduleConsts, new Set(), interfaceNames, extras);
+    const baseCtx = buildCtx(internalNames, moduleConsts, new Set(), interfaceNames, extras);
+    // CS-W65 increment-3 — thread the method's own type parameters into the
+    // body conversion context: the type-param intersection erasure keys on
+    // actual scope membership, never on textual shape guesses.
+    const ctx: typeof baseCtx = generics.typeParamNames.length > 0
+      ? { ...baseCtx, typeParamNames: new Set(generics.typeParamNames) }
+      : baseCtx;
     try {
       const stmts: readonly CsStmt[] = convertStatements((body as import("ts-morph").Block).getStatements(), ctx);
       bodyLines.push(emitStatements(stmts, { indent: "    " }, 2));

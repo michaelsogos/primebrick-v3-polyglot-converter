@@ -134,6 +134,43 @@ export function typeNodeToCs(typeText: string, typeParamsInScope: ReadonlySet<st
         if (exact) return refName;
       }
     }
+    // CS-W65 increment-3 — the type-param intersection erasure. Measured
+    // family: `TResult & { similarity?: number; distance?: number }`
+    // (vectorSearch return, repository.ts) and `TResult & { _total_records?:
+    // bigint | null }` (findByPage cast) — an OPEN TYPE PARAMETER intersected
+    // with an inline literal of computed columns. The refinement has zero
+    // runtime presence (the evaporation doctrine — type parameters are
+    // compile-time precision, erased in TS exactly as in C#) and the mirror
+    // world carries the rows dynamically (HydrateEntityRows returns
+    // List<ExtJsonObject> — the computed-column reads convert through the
+    // tree channel whatever the annotation says), so the erasure to the head
+    // is behaviorally exact by construction. Bounded exact-shape: exactly two
+    // members, the head a type parameter IN SCOPE, the literal's members ALL
+    // optional (the computed-column refinement shape — a required member
+    // would be a semantic commitment the erasure could silently lose, never
+    // admitted). Anything wider stays loud through the normal path.
+    if (parts.length === 2) {
+      const [head, lit] = parts;
+      if (head !== undefined && lit !== undefined && typeParamsInScope.has(head) && lit.startsWith("{") && lit.endsWith("}")) {
+        const litInner = lit.slice(1, -1);
+        let tpDepth = 0; let tpCur = "";
+        const tpSegs: string[] = [];
+        for (let li = 0; li < litInner.length; li++) {
+          const lc = litInner[li]!;
+          if (lc === "<" || lc === "{" || lc === "(" || lc === "[") tpDepth++;
+          if (lc === ">" || lc === "}" || lc === ")" || lc === "]") tpDepth--;
+          if (lc === ";" && tpDepth === 0) {
+            tpSegs.push(tpCur.trim());
+            tpCur = "";
+            continue;
+          }
+          tpCur += lc;
+        }
+        if (tpCur.trim().length > 0) tpSegs.push(tpCur.trim());
+        const allOptional = tpSegs.length > 0 && tpSegs.every((s) => /^[\w$]+\?\s*:/.test(s));
+        if (allOptional) return typeNodeToCs(head, typeParamsInScope);
+      }
+    }
   }
   if (t === "SqlOperator" || t === "SqlSortDirection" || t === "SqlJoinType" || t === "SqlExpressionOperand") return "string";
   // registered string-literal union aliases — the module-local structural
