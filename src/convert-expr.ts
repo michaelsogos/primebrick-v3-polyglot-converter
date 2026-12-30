@@ -2093,6 +2093,36 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
             return { kind: "cast", typeName: `global::System.Collections.Generic.List<${elMapped}>?`, expr: getCall };
           }
         }
+        // CS-W68 wave-2d — the scalar/named member narrowing, same channel,
+        // same doctrine as the array slice above: the checker knows the
+        // member type at the access (measured repository.ts:1226/1234 —
+        // tz IS string|null, expire_at IS Date in the row shape) while the
+        // tree read is object? — without the narrowing cast the degradation
+        // poisons every downstream inference position (var tz = read ?? "UTC"
+        // infers object — the wave-2c residual family). The cast is inserted
+        // AT THE READ — one insertion types every consumption position
+        // downstream, exactly like the array precedent established. Numeric
+        // members are EXCLUDED: the numeric-width machinery owns them
+        // (int-vs-double doctrine, never a blind cast). Nullable always —
+        // the absent-member tolerance is the tree semantics, identical to
+        // the array slice and the typed-restoration channel above.
+        const scalarText = memberTypeText.replace(/\s*\|\s*undefined/g, "").trim();
+        const scalarBase = scalarText.replace(/\s*\|\s*null/g, "").trim();
+        if (scalarBase !== "" && scalarBase !== "number" && !scalarBase.includes("[")) {
+          const scalarMapped = mapType(scalarBase) ?? (/^[A-Z]\w*$/.test(scalarBase) ? scalarBase : null);
+          // container-shaped members are EXCLUDED — measured regression
+          // (wave-2d, sdk-cs MessageEnvelope.cs CS0019): a Record<string,string>
+          // member flowing into a heterogeneous ?? composition breaks — the
+          // reference union-types `read ?? fallback` where the fallback is a
+          // different shape, C# has no union and the operands must convert.
+          // Scalar/named narrowing stays exact: the author's member type IS
+          // the runtime truth, and the measured compositions are homogeneous.
+          if (scalarMapped !== null && scalarMapped !== "object?" && scalarMapped !== "object"
+            && !scalarMapped.includes("<") && !/^(Record|Dictionary|List|Array|global::System\.Collections)/.test(scalarBase) && !scalarBase.includes("<")) {
+            const nullableTarget = scalarMapped.endsWith("?") ? scalarMapped : `${scalarMapped}?`;
+            return { kind: "cast", typeName: nullableTarget, expr: getCall };
+          }
+        }
       }
       return getCall;
     }
