@@ -3246,7 +3246,53 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
             { kind: "newarray", elementType: "", items: args.map((a) => convertExpr(a, ctx)) } as CsExpr,
           ]);
         }
-        return call(member(convertExpr(recvNode, ctx), "Add"), args.map((a) => convertExpr(a, ctx)));
+        {
+          // CS-W68 wave-2c — element-type-directed boundary: push is rest-
+          // shaped in the reference signature, so the positional channel
+          // structurally cannot type the position — the array element type
+          // of the receiver IS the position truth (measured conflicts.push
+          // specimen: string[] fed by tree-read row values).
+          const convArgs = args.map((a) => convertExpr(a, ctx));
+          if (args.length === 1) {
+            const recvT = recvNode.getType();
+            const elemT = recvT.getArrayElementType?.() ?? (recvT.getTypeArguments?.() ?? [])[0];
+            if (elemT !== undefined) {
+              const et = normalizeTypeShape(elemT.getText());
+              const arg0 = args[0]!;
+              const argT = arg0.getType().getText();
+              const admissible = argT === "any" || normalizeTypeShape(argT) === et;
+              if (admissible && et !== "number" && et !== "any" && et !== "unknown") {
+                let targetCs: string | null = null;
+                try {
+                  targetCs = typeNodeToCs(et);
+                } catch {
+                  targetCs = null;
+                }
+                if (targetCs !== null && targetCs !== "object" && targetCs !== "object?"
+                  && /^(string|bool|double|long|int|global::[\w.]+|[A-Z]\w*)\??$/.test(targetCs)) {
+                  const treeProbe = (e: CsExpr): boolean => {
+                    if (e.kind === "nullforgive") return treeProbe(e.operand);
+                    if (e.kind === "cast") return treeProbe((e as { expr: CsExpr }).expr);
+                    if (e.kind === "index") return true;
+                    if (e.kind === "call") {
+                      const t = (e as { target: CsExpr }).target;
+                      if (t.kind === "member") {
+                        const n = (t as { name: string }).name;
+                        if (n === "GetOrNull" || n === "MapGetOrNull") return true;
+                      }
+                    }
+                    return false;
+                  };
+                  if (argT === "any" || treeProbe(convArgs[0]!)) {
+                    const forgiven = convArgs[0]!.kind === "nullforgive" ? convArgs[0]! : ({ kind: "nullforgive", operand: convArgs[0]! } as CsExpr);
+                    convArgs[0] = { kind: "cast", typeName: targetCs, expr: forgiven } as CsExpr;
+                  }
+                }
+              }
+            }
+          }
+          return call(member(convertExpr(recvNode, ctx), "Add"), convArgs);
+        }
       }
       // unshift — JS prepend: the exact List mirror is Insert(0, x). The JS
       // return value (new length) is never consumed at the reference sites
@@ -3726,10 +3772,10 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           d.getKind() === SyntaxKind.MethodDeclaration
           && (d as import("ts-morph").MethodDeclaration).getParent()?.getKind() === SyntaxKind.ClassDeclaration);
         if (isClassMethod) {
-          return call(member(convertExpr(recvNode, ctx), pascal(methodName)), args.map((a) => convertExpr(a, ctx)));
+          return call(member(convertExpr(recvNode, ctx), pascal(methodName)), projectStructurally(ce, args, args.map((a) => convertExpr(a, ctx)), ctx));
         }
       }
-      return call(member(convertExpr(recvNode, ctx), methodName), args.map((a) => convertExpr(a, ctx)));
+      return call(member(convertExpr(recvNode, ctx), methodName), projectStructurally(ce, args, args.map((a) => convertExpr(a, ctx)), ctx));
     }
 
     // plain function calls — internal module functions become static methods;
@@ -5555,6 +5601,10 @@ function projectStructurally(
     if (i >= params.length || i >= args.length) return cs;
     const pdecl = params[i]!.getDeclarations()[0];
     if (pdecl === undefined) return cs;
+    // rest parameters misalign the positional mapping — the reference rest
+    // array is one param covering many positions; casting positionally to
+    // the array type would be a lie. Never project across a rest boundary.
+    if ((pdecl as import("ts-morph").ParameterDeclaration).isRestParameter?.() === true) return cs;
     const ptype = (pdecl as import("ts-morph").ParameterDeclaration).getType?.() ?? (pdecl as Node).getType();
     const ptText = normalizeTypeShape(ptype.getText());
     if (ptText === "number" && ctx.numericNarrowing && !pdecl.getSourceFile().isDeclarationFile()) {
