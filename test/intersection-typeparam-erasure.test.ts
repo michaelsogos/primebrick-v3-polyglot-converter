@@ -132,8 +132,8 @@ describe("CS-W65 increment-3 — type-param intersection erasure: the computed-c
       `the named-type intersection frontier moved collaterally — the increment is not bounded to the type-param case: ${detail.slice(0, 400)}`,
     );
     assert.ok(
-      detail.includes("extractExpectedVersions body: unsupported construct: new Array"),
-      `the extractExpectedVersions frontier moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
+      detail.includes("uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration"),
+      `the neighboring frontier (uniqueConflictGroups) moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
     );
   });
 });

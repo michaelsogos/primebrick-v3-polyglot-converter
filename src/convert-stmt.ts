@@ -385,12 +385,37 @@ export function typeNodeToCs(typeText: string, typeParamsInScope: ReadonlySet<st
 function declType(decl: VariableDeclaration): string | null {
   const typeNode = decl.getTypeNode();
   if (typeNode) {
+    const annText = typeNode.getText();
     try {
-      return typeNodeToCs(typeNode.getText());
+      return typeNodeToCs(annText);
     } catch (e) {
       if (!(e instanceof ConversionUnsupported)) throw e;
+      let structuralFailed = false;
       const structural = resolveStructuralText(typeNode);
-      if (structural !== null) return typeNodeToCs(structural);
+      if (structural !== null) {
+        try {
+          return typeNodeToCs(structural);
+        } catch (e2) {
+          if (!(e2 instanceof ConversionUnsupported)) throw e2;
+          structuralFailed = true;
+        }
+      }
+      // CS-W65 increment-7 — the inline object-literal array erasure, LAST
+      // RESORT by construction: a local annotation `{...}[]` whose shape owns
+      // a registered frame resolves to the carrier through the structural
+      // path above (the EqualityLiteralFrame family — measured: preempting it
+      // destroyed correct carrier resolutions corpus-wide). Only when NO frame
+      // exists — the shape is born and consumed inside one method body, never
+      // crossing a boundary — the compile-time bookkeeping erases to the
+      // dynamic list: every consumption owns established dynamic machinery.
+      // Position-aware: this channel serves local variable declarations only;
+      // the shared textual table never sees this rule (measured: the
+      // unconditional placement broke the compile-inclusion oracles).
+      if (structuralFailed || structural === null) {
+        if (annText.startsWith("{") && annText.endsWith("}[]")) {
+          return "global::System.Collections.Generic.List<global::PrimeBrick.Core.ExtJsonObject>";
+        }
+      }
       throw e;
     }
   }

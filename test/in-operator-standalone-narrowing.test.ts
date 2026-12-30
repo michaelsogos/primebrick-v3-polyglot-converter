@@ -78,8 +78,8 @@ describe("CS-W65 increment-6 — standalone in-operator narrowing: the sequenceS
   test("boundedness — the neighboring frontiers untouched collateral-free", { timeout: 120_000 }, () => {
     const detail = repoDetail(generate());
     assert.ok(
-      detail.includes("extractExpectedVersions body: unsupported construct: new Array"),
-      `the extractExpectedVersions frontier moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
+      detail.includes("uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration"),
+      `the neighboring frontier (uniqueConflictGroups) moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
     );
     assert.ok(
       detail.includes("sequenceAnalyze body: unsupported construct: Promise.all"),

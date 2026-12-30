@@ -157,11 +157,11 @@ describe("CS-W65 increment-2 — parseSequenceDirective: the directive parser co
     }
   });
 
-  test("boundedness — the extractExpectedVersions new Array frontier untouched collateral-free", { timeout: 120_000 }, () => {
+  test("boundedness — the neighboring frontier untouched collateral-free", { timeout: 120_000 }, () => {
     const detail = repoDetail(generate());
     assert.ok(
-      detail.includes("extractExpectedVersions body: unsupported construct: new Array"),
-      `the extractExpectedVersions frontier moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
+      detail.includes("uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration"),
+      `the neighboring frontier (uniqueConflictGroups) moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
     );
   });
 });

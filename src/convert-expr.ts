@@ -4224,14 +4224,36 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     if (typeText2 === "Array") {
       const typeArgs = ne.getTypeArguments();
       const newArgs = ne.getArguments() ?? [];
-      if (typeArgs.length !== 1 || newArgs.length !== 1) {
-        throw new ConversionUnsupported(`new Array<...>(${newArgs.length} args)`, "only the single-length preallocation form is in the constructor table");
+      let elemCs: string | null = null;
+      if (typeArgs.length === 1 && newArgs.length === 1) {
+        try {
+          elemCs = typeNodeToCs(typeArgs[0]!.getText());
+        } catch {
+          throw new ConversionUnsupported(`new Array<${typeArgs[0]!.getText().slice(0, 40)}>(len)`, "element type outside the internal type table");
+        }
+      } else if (typeArgs.length === 0 && newArgs.length === 1) {
+        // CS-W65 increment-7 — the contextual-inference channel: the reference
+        // writes `new Array(rows.length)` relying on inference, but the
+        // checker reports the bare constructor as any[] (probe-measured —
+        // the lib declares the single-length overload so). The element type
+        // truth lives in the variable annotation. Bounded exact shape: the
+        // new is the direct initializer of a VariableDeclaration annotated
+        // with the T[] array spelling whose element resolves through the
+        // internal table — any other shape is a conversion decision, loud.
+        const parent = ne.getParent();
+        if (parent?.getKind() === SyntaxKind.VariableDeclaration) {
+          const annText = (parent as import("ts-morph").VariableDeclaration).getTypeNode()?.getText();
+          if (annText?.endsWith("[]")) {
+            try {
+              elemCs = typeNodeToCs(annText.slice(0, -2).trim());
+            } catch {
+              // element outside the internal table — the loud throw below owns it
+            }
+          }
+        }
       }
-      let elemCs: string;
-      try {
-        elemCs = typeNodeToCs(typeArgs[0]!.getText());
-      } catch {
-        throw new ConversionUnsupported(`new Array<${typeArgs[0]!.getText().slice(0, 40)}>(len)`, "element type outside the internal type table");
+      if (elemCs === null) {
+        throw new ConversionUnsupported(`new Array<...>(${newArgs.length} args)`, "only the single-length preallocation form is in the constructor table — explicit or variable-annotation element type");
       }
       // the length slot is a converter-known int-required position (same
       // doctrine family as UtcMs): the array length IS an integer by

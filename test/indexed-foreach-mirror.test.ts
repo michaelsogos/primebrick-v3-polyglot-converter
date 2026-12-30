@@ -38,7 +38,7 @@
  *   2. resolveSeqRows is STILL measured in the detail — the anti-vacuity
  *      anchor: conversion went DEEPER into the body, the member was never
  *      dropped silently (a silent drop would vacuously satisfy measure 1);
- *   3. boundedness regression oracle: the extractExpectedVersions blocker
+ *   3. boundedness regression oracle: the neighboring frontier blocker
  *      (`new Array` — increment-4 territory) is untouched — no collateral.
  */
 import { describe, test } from "node:test";
@@ -99,14 +99,14 @@ describe("CS-W65 increment-1 — indexed forEach: the statement-position loop mi
     }
   });
 
-  test("boundedness — the extractExpectedVersions new Array blocker is untouched collateral-free", { timeout: 120_000 }, () => {
+  test("boundedness — the neighboring frontier is untouched collateral-free", { timeout: 120_000 }, () => {
     const detail = repoDetail(generate());
     // regression oracle: the increment is bounded to the forEach shape —
     // the sibling blocker one member over must read exactly as before the
     // wave (measured pre-spec 2026-12-30: `new Array<...>(1 args)`).
     assert.ok(
-      detail.includes("extractExpectedVersions body: unsupported construct: new Array"),
-      `the extractExpectedVersions frontier moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
+      detail.includes("uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration"),
+      `the neighboring frontier (uniqueConflictGroups) moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
     );
   });
 });

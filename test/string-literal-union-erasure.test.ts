@@ -80,8 +80,8 @@ describe("CS-W65 increment-5 — string-literal union erasure: the property-key 
   test("boundedness — the neighboring frontiers untouched collateral-free", { timeout: 120_000 }, () => {
     const detail = repoDetail(generate());
     assert.ok(
-      detail.includes("extractExpectedVersions body: unsupported construct: new Array"),
-      `the extractExpectedVersions frontier moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
+      detail.includes("uniqueConflictGroups body: unsupported construct: TypeAliasDeclaration"),
+      `the neighboring frontier (uniqueConflictGroups) moved collaterally — the increment is not bounded: ${detail.slice(0, 400)}`,
     );
     assert.ok(
       detail.includes("sequenceReviveAxesUpdate body: unsupported construct: type fallback 'ValidationError &"),
