@@ -9,6 +9,7 @@ import path from "node:path";
 import { coverageReportFile, loadManifest, NO_TARGETS_MESSAGE, parseLangArg } from "./shared.js";
 import { generateAll, PIPELINE_VERSION } from "./generate-core.js";
 import { RS_PIPELINE_VERSION } from "./rs-emit.js";
+import { GO_PIPELINE_VERSION } from "./go-emit.js";
 
 const root = process.cwd();
 const langArg = parseLangArg(process.argv.slice(2));
@@ -43,7 +44,7 @@ for (const r of results) {
 }
 
 const coverageReport = {
-  pipelineVersion: results[0] ? (lang === "rs" ? RS_PIPELINE_VERSION : PIPELINE_VERSION) : "unknown",
+  pipelineVersion: results[0] ? (lang === "rs" ? RS_PIPELINE_VERSION : lang === "go" ? GO_PIPELINE_VERSION : PIPELINE_VERSION) : "unknown",
   generatedAt: "deterministic — never a timestamp", // the report is regeneration input; timestamps would poison byte-comparison habits downstream
   targets: [...results.map((r) => r.coverage), ...nativeCoverages],
 };

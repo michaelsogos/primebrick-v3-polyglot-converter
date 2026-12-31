@@ -1,0 +1,207 @@
+// SerializeExtJSON renders a typed value to its compact ext-json wire form —
+// object keys in insertion order, bigint as bare digits at arbitrary
+// precision, floats ECMAScript-exact, decimal degraded to its
+// self-describing wire string through the single ToWire mechanism.
+// Non-finite floats are DATA and serialize as null, the JSON.stringify
+// concession (see printFloat below).
+func SerializeExtJSON(v Value) string {
+	var sb strings.Builder
+	writeValue(&sb, v, 0, 0)
+	return sb.String()
+}
+
+// SerializeExtJSONIndent renders with the reference `space` parameter —
+// mirror of JSON.stringify(value, null, space): each item on its own line
+// indented by space*depth, a single space after the key colon, empty
+// containers compact. Space clamps to 10 and non-positive values degrade
+// to the compact form — the exact ECMA semantics.
+func SerializeExtJSONIndent(v Value, space int) string {
+	if space > 10 {
+		space = 10
+	}
+	var sb strings.Builder
+	writeValue(&sb, v, space, 0)
+	return sb.String()
+}
+
+func newlineIndent(sb *strings.Builder, space, depth int) {
+	sb.WriteByte('\n')
+	for range space * depth {
+		sb.WriteByte(' ')
+	}
+}
+
+func writeValue(sb *strings.Builder, v Value, space, depth int) {
+	switch v.kind {
+	case KindNull:
+		sb.WriteString("null")
+	case KindBool:
+		if v.b {
+			sb.WriteString("true")
+		} else {
+			sb.WriteString("false")
+		}
+	case KindNumber:
+		sb.WriteString(printFloat(v.n))
+	case KindBigInt:
+		sb.WriteString(v.bi.String())
+	case KindString:
+		writeString(sb, v.s)
+	case KindDecimal:
+		// semantic kinds serialize through their wire degradation — one
+		// mechanism, defined once on the value model, so the emitted bytes
+		// are the degraded tree by construction (mirror rs D-RS8).
+		writeValue(sb, v.ToWire(), space, depth)
+	case KindArray:
+		sb.WriteByte('[')
+		for i, item := range v.arr {
+			if i > 0 {
+				sb.WriteByte(',')
+			}
+			if space > 0 {
+				newlineIndent(sb, space, depth+1)
+			}
+			writeValue(sb, item, space, depth+1)
+		}
+		if len(v.arr) > 0 && space > 0 {
+			newlineIndent(sb, space, depth)
+		}
+		sb.WriteByte(']')
+	case KindObject:
+		writeObject(sb, v.obj, space, depth)
+	}
+}
+
+func writeObject(sb *strings.Builder, o *OrderedObject, space, depth int) {
+	sb.WriteByte('{')
+	for i := 0; i < o.Len(); i++ {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		if space > 0 {
+			newlineIndent(sb, space, depth+1)
+		}
+		k, val := o.At(i)
+		writeString(sb, k)
+		sb.WriteByte(':')
+		if space > 0 {
+			sb.WriteByte(' ')
+		}
+		writeValue(sb, val, space, depth+1)
+	}
+	if o.Len() > 0 && space > 0 {
+		newlineIndent(sb, space, depth)
+	}
+	sb.WriteByte('}')
+}
+
+// writeString renders a Go string as a JSON string token — escape `"` and
+// `\` unconditionally, control characters with the short forms where they
+// exist else \u00XX, everything else raw: multi-byte UTF-8 passes through
+// byte-exact, exactly as JSON.stringify emits it.
+func writeString(sb *strings.Builder, s string) {
+	sb.WriteByte('"')
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch c {
+		case '"':
+			sb.WriteString(`\"`)
+		case '\\':
+			sb.WriteString(`\\`)
+		case '\b':
+			sb.WriteString(`\b`)
+		case '\f':
+			sb.WriteString(`\f`)
+		case '\n':
+			sb.WriteString(`\n`)
+		case '\r':
+			sb.WriteString(`\r`)
+		case '\t':
+			sb.WriteString(`\t`)
+		default:
+			if c < 0x20 {
+				sb.WriteString(`\u00`)
+				sb.WriteByte("0123456789abcdef"[c>>4])
+				sb.WriteByte("0123456789abcdef"[c&0xf])
+			} else {
+				sb.WriteByte(c)
+			}
+		}
+	}
+	sb.WriteByte('"')
+}
+
+// ── the ECMAScript-exact float formatting layer: the wire contract prints
+// IEEE754 doubles exactly as JavaScript does (ECMA-262 Number::toString) —
+// shortest roundtrip digits, ECMA notation policy. Measured arbitration
+// (go-lane TIC GO-W02, 250,215 doubles compared — boundary cases plus 200k
+// random bit patterns): Go strconv produces the SAME shortest digits as
+// JavaScript in 100% of cases — the divergences are notation policy alone
+// plus negative zero. printFloat is the policy layer over the stdlib digit
+// generation — zero dependencies, exactly as the arbitration ratified.
+// printFloat renders v exactly as ECMAScript's number-to-string, with the
+// JSON.stringify non-finite concession: NaN and ±Infinity serialize as the
+// `null` token (the JSON.stringify behavior the reference wire rides on —
+// JSON has no non-finite literal).
+func printFloat(v float64) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return "null"
+	}
+	if v == 0 {
+		// covers -0: JavaScript prints negative zero as "0" unconditionally
+		return "0"
+	}
+	neg := math.Signbit(v)
+	a := math.Abs(v)
+
+	// strconv 'e' format with precision -1: shortest-roundtrip digits in
+	// normalized scientific form d[.ddd]e±XX — one digit before the point,
+	// so the exponent is the decimal point position minus one in ECMA terms.
+	s := strconv.FormatFloat(a, 'e', -1, 64)
+	ePos := strings.IndexByte(s, 'e')
+	mantissa := s[:ePos]
+	exp, _ := strconv.Atoi(s[ePos+1:])
+
+	digits := mantissa[:1]
+	if dot := strings.IndexByte(mantissa, '.'); dot >= 0 {
+		digits += mantissa[dot+1:]
+	}
+	k := len(digits)
+	n := exp + 1 // value = digits × 10^(n-k), ECMA's canonical decomposition
+
+	var out string
+	switch {
+	case k <= n && n <= 21:
+		// integer form: digits followed by zeros — 42, 1e20
+		out = digits + strings.Repeat("0", n-k)
+	case 0 < n && n <= 21:
+		// point inside the digits — 1.5, 123.456
+		out = digits[:n] + "." + digits[n:]
+	case -6 < n && n <= 0:
+		// small fractional: 0.000001 — leading zeros then digits
+		out = "0." + strings.Repeat("0", -n) + digits
+	default:
+		// scientific: 1e+21, 1.5e-7 — ECMA writes the exponent of the FIRST
+		// digit position (n-1) with an explicit sign always
+		var sb strings.Builder
+		sb.WriteByte(digits[0])
+		if k > 1 {
+			sb.WriteByte('.')
+			sb.WriteString(digits[1:])
+		}
+		sb.WriteByte('e')
+		e := n - 1
+		if e >= 0 {
+			sb.WriteByte('+')
+		} else {
+			sb.WriteByte('-')
+			e = -e
+		}
+		sb.WriteString(strconv.Itoa(e))
+		out = sb.String()
+	}
+	if neg {
+		return "-" + out
+	}
+	return out
+}

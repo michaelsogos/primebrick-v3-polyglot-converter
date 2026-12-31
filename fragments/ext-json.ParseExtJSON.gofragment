@@ -1,0 +1,451 @@
+// ── the ext-json wire codec: the ONLY sanctioned parse/serialize path for
+// Primebrick wire payloads. Port of the TypeScript reference
+// (primebrick-v3-core/src/ext-json.ts) — strict, byte-contractual.
+//
+// DES — strict single-pass parse, the reference three-stage pipeline fused
+// into one scan (the reference splits validation/materialization because
+// JSON.parse is a black box; a hand-written parser knows its tokens
+// directly). The scan state machine, the error texts and the error
+// POSITIONS are ported byte-exact — the frozen corpus measures them:
+//
+//   - full grammar validation, trailing-comma rejection
+//   - duplicate-key rejection on the RAW key bytes as written (an escaped
+//     key spelled differently is not a duplicate — reference semantics)
+//   - ALL integer-valued numbers materialize as bigint — pure digit
+//     tokens at arbitrary precision, plus float-notation forms whose
+//     double value is a safe integer (1e3 → 1000, 1.0 → 1); non-integral
+//     floats stay Number. No number|bigint ambiguity for consumers — the
+//     typed value model makes the discrimination compile-time visible.
+//   - ONE exception, by shape never by key: inside an RFC7807
+//     problem-details object (type+title+detail strings present) an
+//     integer status stays Number — the error model is HTTP-native,
+//     its status is never a domain integer. An integer status anywhere
+//     else is a domain integer and stays bigint, always.
+//
+// SER — bigint serializes as bare JSON digits at arbitrary precision;
+// floats print ECMAScript-exact (the printFloat policy layer, woven in
+// the serializer fragment); object keys in insertion order; decimal
+// degrades to its self-describing wire string through the single
+// Value.ToWire mechanism. Compact by default; SerializeExtJSONIndent
+// mirrors the reference `space` parameter.
+
+const (
+	stKey = iota
+	stVal
+	stSep
+)
+
+type scope struct {
+	obj    bool
+	st     int
+	first  bool
+	keys   map[string]bool // raw key tokens as written — dup detection bytes
+	objVal *OrderedObject
+	arrVal []Value
+	key    string // decoded key awaiting its value
+}
+
+type parser struct {
+	t      string
+	i      int
+	n      int
+	stack  []scope
+	result Value
+}
+
+var (
+	numLiteralRe = regexp.MustCompile(`^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$`)
+	intTokenRe   = regexp.MustCompile(`^-?\d+$`)
+)
+
+// ParseExtJSON parses an ext-json document strictly — the contract documented
+// at the package level. Malformed input, trailing commas and duplicate keys
+// at every depth fail with *SyntaxError carrying the contractual position.
+// The returned tree is typed over the seven base kinds — decimal never
+// emerges from parsing (it enters by construction or PG hydration).
+func ParseExtJSON(text string) (Value, error) {
+	p := &parser{
+		t:     text,
+		n:     len(text),
+		stack: []scope{{obj: false, st: stVal, first: true}},
+	}
+	if err := p.run(); err != nil {
+		return Value{}, err
+	}
+	return p.result, nil
+}
+
+// ParseExtJSONMust is the panic convenience mirror of ParseExtJSON — for
+// wiring and test contexts where malformed input is a programmer error.
+func ParseExtJSONMust(text string) Value {
+	v, err := ParseExtJSON(text)
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+func (p *parser) fail(msg string) error {
+	return &SyntaxError{Message: msg + " @" + strconv.Itoa(p.i)}
+}
+
+func (p *parser) ws() {
+	for p.i < p.n && p.t[p.i] <= 32 {
+		p.i++
+	}
+}
+
+func (p *parser) top() *scope { return &p.stack[len(p.stack)-1] }
+
+// attach completes a value into the current container — or captures the
+// document root at depth one.
+func (p *parser) attach(v Value) {
+	if len(p.stack) == 1 {
+		p.result = v
+		return
+	}
+	top := p.top()
+	if top.obj {
+		top.objVal.Set(top.key, v)
+	} else {
+		top.arrVal = append(top.arrVal, v)
+	}
+}
+
+func (p *parser) run() error {
+	for {
+		p.ws()
+		if p.i >= p.n {
+			break
+		}
+		if err := p.token(); err != nil {
+			return err
+		}
+	}
+	if len(p.stack) != 1 || p.stack[0].st != stSep {
+		return p.fail("unclosed or truncated input")
+	}
+	return nil
+}
+
+func (p *parser) token() error {
+	p.ws()
+	if p.i >= p.n {
+		return p.fail("unexpected end of input")
+	}
+	c := p.t[p.i]
+	top := p.top()
+	valPos := top.st == stVal
+
+	if c == '"' {
+		return p.stringToken()
+	}
+
+	if top.st == stSep {
+		switch {
+		case c == ',':
+			p.i++
+			if top.obj {
+				top.st = stKey
+			} else {
+				top.st = stVal
+			}
+			return nil
+		case c == '}' && top.obj:
+			return p.closeObject()
+		case c == ']' && !top.obj:
+			return p.closeArray()
+		}
+		return p.fail("expected ',' or closing bracket")
+	}
+
+	if c == '{' && valPos {
+		top.first = false
+		top.st = stSep
+		p.i++
+		p.stack = append(p.stack, scope{obj: true, keys: map[string]bool{}, st: stKey, first: true, objVal: NewOrderedObject()})
+		return nil
+	}
+	if c == '[' && valPos {
+		top.first = false
+		top.st = stSep
+		p.i++
+		p.stack = append(p.stack, scope{obj: false, st: stVal, first: true})
+		return nil
+	}
+	if c == '}' && top.obj && top.st == stKey && top.first {
+		return p.closeObject()
+	}
+	if c == ']' && !top.obj && top.st == stVal && top.first {
+		return p.closeArray()
+	}
+	if c == '}' || c == ']' {
+		return p.fail("mismatched closing bracket or trailing comma")
+	}
+	if top.obj && top.st == stKey {
+		return p.fail("expected key string")
+	}
+	if top.st != stVal {
+		return p.fail("expected value")
+	}
+
+	// literal scan — stops at the structural delimiters exactly as the
+	// reference (colon is NOT a delimiter: port, never editorialization)
+	j := p.i
+	for j < p.n && !strings.ContainsRune(",}] \t\n\r", rune(p.t[j])) {
+		j++
+	}
+	lit := p.t[p.i:j]
+	p.i = j
+	switch lit {
+	case "true":
+		p.attach(Bool(true))
+	case "false":
+		p.attach(Bool(false))
+	case "null":
+		p.attach(Null())
+	default:
+		if !numLiteralRe.MatchString(lit) {
+			return p.fail("invalid literal " + lit)
+		}
+		p.attach(numberValue(lit))
+	}
+	top.first = false
+	top.st = stSep
+	return nil
+}
+
+// numberValue materializes a validated number literal — the integer/float
+// discrimination IS the contract: pure digit tokens become bigint at
+// arbitrary precision (math/big parses them exactly, always — the reference
+// unsafe-digit ceremony exists only because JavaScript materials float64
+// first); float-notation literals become bigint when their double value is
+// a safe integer, otherwise stay Number.
+func numberValue(lit string) Value {
+	if intTokenRe.MatchString(lit) {
+		bi, _ := new(big.Int).SetString(lit, 10)
+		return BigInt(bi)
+	}
+	f, err := strconv.ParseFloat(lit, 64)
+	if err != nil {
+		// ErrRange overflow/underflow still yields the value (±Inf or 0) —
+		// the exact double JSON.parse produces for the same literal.
+		if numErr, ok := err.(*strconv.NumError); !ok || numErr.Err != strconv.ErrRange {
+			return Number(f) // unreachable for grammar-valid literals — defensive
+		}
+	}
+	if isSafeInteger(f) {
+		return BigInt(big.NewInt(int64(f)))
+	}
+	return Number(f)
+}
+
+// isSafeInteger mirrors Number.isSafeInteger: finite, integral, |v| ≤ 2^53-1.
+func isSafeInteger(f float64) bool {
+	return !math.IsNaN(f) && !math.IsInf(f, 0) && f == math.Trunc(f) && math.Abs(f) <= 9007199254740991
+}
+
+func (p *parser) stringToken() error {
+	// scan the raw token honoring backslash parity — a quote preceded by an
+	// odd number of backslashes is escaped, never a terminator (ported scan)
+	j := p.i + 1
+	for {
+		q := strings.IndexByte(p.t[j:], '"')
+		if q < 0 {
+			return p.fail("unterminated string")
+		}
+		q += j
+		b := 0
+		for k := q - 1; p.t[k] == '\\'; k-- {
+			b++
+		}
+		j = q + 1
+		if b%2 == 0 {
+			break
+		}
+	}
+	raw := p.t[p.i:j]
+	p.i = j
+	top := p.top()
+	if top.obj && top.st == stKey {
+		p.ws()
+		if p.i >= p.n || p.t[p.i] != ':' {
+			return p.fail("expected ':'")
+		}
+		p.i++
+		if top.keys[raw] {
+			return p.fail("duplicate key " + raw)
+		}
+		top.keys[raw] = true
+		decoded, err := decodeStringContent(raw)
+		if err != nil {
+			return err
+		}
+		top.key = decoded
+		top.first = false
+		top.st = stVal
+		return nil
+	}
+	if top.st == stVal {
+		decoded, err := decodeStringContent(raw)
+		if err != nil {
+			return err
+		}
+		p.attach(Str(decoded))
+		top.first = false
+		top.st = stSep
+		return nil
+	}
+	return p.fail("string in wrong position")
+}
+
+func (p *parser) closeObject() error {
+	closed := p.stack[len(p.stack)-1]
+	p.stack = p.stack[:len(p.stack)-1]
+	p.i++
+	obj := closed.objVal
+	rfc7807Adjust(obj)
+	p.attach(Object(obj))
+	return nil
+}
+
+func (p *parser) closeArray() error {
+	closed := p.stack[len(p.stack)-1]
+	p.stack = p.stack[:len(p.stack)-1]
+	p.i++
+	p.attach(Value{kind: KindArray, arr: closed.arrVal})
+	return nil
+}
+
+// rfc7807Adjust applies the problem-details shape exemption at object close:
+// type+title+detail strings present AND status materialized as an integer
+// bigint → status reverts to Number. The reference never converts it (the
+// exemption fires before the bigint walk); converting back loses precision
+// beyond 2^53 exactly as the reference never having it — same outcomes,
+// and HTTP status codes never leave the safe domain regardless.
+func rfc7807Adjust(obj *OrderedObject) {
+	t, ok1 := obj.Get("type")
+	ti, ok2 := obj.Get("title")
+	d, ok3 := obj.Get("detail")
+	if !ok1 || !ok2 || !ok3 {
+		return
+	}
+	if _, ok := t.AsString(); !ok {
+		return
+	}
+	if _, ok := ti.AsString(); !ok {
+		return
+	}
+	if _, ok := d.AsString(); !ok {
+		return
+	}
+	sv, ok := obj.Get("status")
+	if !ok {
+		return
+	}
+	if bi, isBig := sv.AsBigInt(); isBig {
+		f, _ := strconv.ParseFloat(bi.String(), 64)
+		obj.Set("status", Number(f))
+	}
+}
+
+// hex4 parses exactly four hexadecimal digits — the XXXX grammar. The
+// value accumulates in the rune domain: four digits bound it to 0xFFFF,
+// the surrogate combination to 0x10FFFF — no narrowing conversion ever
+// exists on this path, by construction.
+func hex4(s string) (rune, bool) {
+	if len(s) != 4 {
+		return 0, false
+	}
+	var v rune
+	for i := 0; i < 4; i++ {
+		c := s[i]
+		var d rune
+		switch {
+		case c >= '0' && c <= '9':
+			d = rune(c - '0')
+		case c >= 'a' && c <= 'f':
+			d = rune(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			d = rune(c-'A') + 10
+		default:
+			return 0, false
+		}
+		v = v*16 + d
+	}
+	return v, true
+}
+
+// decodeStringContent decodes a raw string token (quotes included) — JSON
+// escape semantics with surrogate-pair combination. Lone surrogates decode
+// to U+FFFD (Go strings are UTF-8; the UTF-16 lone-surrogate values of the
+// JavaScript world have no byte representation — documented lossy edge,
+// outside the frozen corpus). Raw control characters and malformed escapes
+// are strict rejections; their error text is NOT contractual (the reference
+// delegates them to the engine JSON.parse).
+func decodeStringContent(raw string) (string, error) {
+	var sb strings.Builder
+	sb.Grow(len(raw))
+	for i := 1; i < len(raw)-1; {
+		c := raw[i]
+		if c == '\\' {
+			if i+1 >= len(raw)-1 {
+				return "", &SyntaxError{Message: "invalid escape in string"}
+			}
+			switch raw[i+1] {
+			case '"':
+				sb.WriteByte('"')
+				i += 2
+			case '\\':
+				sb.WriteByte('\\')
+				i += 2
+			case '/':
+				sb.WriteByte('/')
+				i += 2
+			case 'b':
+				sb.WriteByte('\b')
+				i += 2
+			case 'f':
+				sb.WriteByte('\f')
+				i += 2
+			case 'n':
+				sb.WriteByte('\n')
+				i += 2
+			case 'r':
+				sb.WriteByte('\r')
+				i += 2
+			case 't':
+				sb.WriteByte('\t')
+				i += 2
+			case 'u':
+				if i+6 > len(raw)-1 {
+					return "", &SyntaxError{Message: "invalid unicode escape in string"}
+				}
+				cp, ok := hex4(raw[i+2 : i+6])
+				if !ok {
+					return "", &SyntaxError{Message: "invalid unicode escape in string"}
+				}
+				i += 6
+				if cp >= 0xD800 && cp <= 0xDBFF && i+6 <= len(raw)-1 && raw[i] == '\\' && raw[i+1] == 'u' {
+					if lo, ok2 := hex4(raw[i+2 : i+6]); ok2 && lo >= 0xDC00 && lo <= 0xDFFF {
+						cp = 0x10000 + (cp-0xD800)*0x400 + (lo - 0xDC00)
+						i += 6
+					}
+				}
+				if cp >= 0xD800 && cp <= 0xDFFF {
+					cp = 0xFFFD
+				}
+				sb.WriteRune(cp)
+			default:
+				return "", &SyntaxError{Message: "invalid escape in string"}
+			}
+			continue
+		}
+		if c < 0x20 {
+			return "", &SyntaxError{Message: "raw control character in string"}
+		}
+		sb.WriteByte(c)
+		i++
+	}
+	return sb.String(), nil
+}

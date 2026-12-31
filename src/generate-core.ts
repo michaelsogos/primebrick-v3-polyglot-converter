@@ -19,6 +19,7 @@ import { convertInterfaceToClass, convertPublicInterface, convertErrorClass, con
 import { emitStatements } from "./csharp-emit.js";
 import { structuralHash, loadLedger, lookupFragment } from "./fragments.js";
 import { generateTargetRs } from "./rs-emit.js";
+import { generateTargetGo } from "./go-emit.js";
 
 export const PIPELINE_VERSION = "0.1.0-w01";
 
@@ -2119,11 +2120,14 @@ export function generateAll(converterRoot: string, manifest: ConversionManifest)
       });
       continue;
     }
-    // Lane dispatch — the two emission paths share the input channel
+    // Lane dispatch — the emission paths share the input channel
     // doctrine (ts-morph analysis of the fingerprinted TS source) and the
     // result/coverage shapes, never the conversion machinery: cs converts
-    // T1/T2-first, rust is fragment-first (rs-emit.ts header documents why).
-    const r = target.lang === "rs" ? generateTargetRs(converterRoot, target) : generateTarget(converterRoot, target, resolution, emittedFrameOwners);
+    // T1/T2-first, rust and go are fragment-first (rs-emit.ts/go-emit.ts
+    // headers document why).
+    const r = target.lang === "rs" ? generateTargetRs(converterRoot, target)
+      : target.lang === "go" ? generateTargetGo(converterRoot, target)
+      : generateTarget(converterRoot, target, resolution, emittedFrameOwners);
     if (isFailure(r)) failures.push(r);
     else results.push(r);
   }

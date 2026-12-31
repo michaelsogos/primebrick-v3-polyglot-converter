@@ -24,12 +24,20 @@
 # never conversion measurement).
 set -euo pipefail
 
-LANE=/ws/_lanes/cs
-SRC=/hostws/_lanes/cs
+# lane parameterization (GO-W03, additive — the cs defaults keep every
+# pre-existing invocation byte-compatible): the pattern is lane-local by
+# design, and the go lane runs the same physics on its own trees. TESTBOX_LANE
+# selects the lane root; TESTBOX_TREES the reference repo list copied and
+# dist-guarded (space-separated, lane-root-relative) — the go fragment-first
+# emission measures against primebrick-v3-core alone in wave-1, copying
+# dal/sdk/decimal would be dead weight.
+LANE=/ws/_lanes/${TESTBOX_LANE:-cs}
+SRC=/hostws/_lanes/${TESTBOX_LANE:-cs}
+TREES="${TESTBOX_TREES:-primebrick-v3-core primebrick-dal-v3 primebrick-v3-sdk primebrick-decimal}"
 
 if [ "${TESTBOX_SKIP_COPY:-0}" != "1" ]; then
-  for pos in primebrick-v3-core primebrick-dal-v3 primebrick-v3-sdk primebrick-decimal node_modules; do
-    [ -d "/hostws/_lanes/cs/$pos" ] || { echo "testbox-entrypoint: copy source $pos missing — the /hostws bind is required" >&2; exit 1; }
+  for pos in $TREES node_modules; do
+    [ -d "$SRC/$pos" ] || { echo "testbox-entrypoint: copy source $pos missing — the /hostws bind is required" >&2; exit 1; }
   done
 
   copy_tree() {
@@ -38,10 +46,9 @@ if [ "${TESTBOX_SKIP_COPY:-0}" != "1" ]; then
   }
 
   t0=$SECONDS
-  copy_tree primebrick-v3-core &
-  copy_tree primebrick-dal-v3 &
-  copy_tree primebrick-v3-sdk &
-  copy_tree primebrick-decimal &
+  for pos in $TREES; do
+    copy_tree "$pos" &
+  done
   copy_tree primebrick-v3-polyglot-converter/node_modules &
 
   # the pnpm store dominates (274MB) — parallelize inside it: symlink farms at
@@ -61,7 +68,7 @@ if [ "${TESTBOX_SKIP_COPY:-0}" != "1" ]; then
   # .js never landed — write-loss, cause unresolved). Every src .ts (minus
   # tests/declarations) must have its dist .js or every conversion measurement
   # downstream is corrupted input — fail loud, never measure on quicksand.
-  for repo in primebrick-decimal primebrick-v3-core primebrick-dal-v3 primebrick-v3-sdk; do
+  for repo in $TREES; do
     # mirrors the repos' tsconfig exclusion exactly — spec files inside
     # __tests__ never emit by design, counting them is a false mismatch
     srcn=$(find "$LANE/$repo/src" -name '*.ts' ! -name '*.d.ts' ! -name '*.test.ts' ! -path '*/__tests__/*' 2>/dev/null | wc -l)

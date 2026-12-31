@@ -28,6 +28,14 @@ const rsTarget = {
   targetFile: "src/generated/ext_json.rs",
   targetRepo: "core-rs",
 };
+const goTarget = {
+  lang: "go",
+  source: "src/ext-json.ts",
+  referenceRepo: "core",
+  targetNamespace: "generated",
+  targetFile: "internal/generated/extjson.go",
+  targetRepo: "core-go",
+};
 
 const withManifest = (targets: unknown[], fn: (root: string) => void) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "lang-filter-"));
@@ -45,17 +53,19 @@ describe("parseLangArg — the CLI gate", () => {
     assert.deepEqual(r, { ok: true, lang: "cs" });
   });
 
-  test("--lang cs and --lang rs parse in both spellings", () => {
+  test("--lang cs, --lang rs and --lang go parse in both spellings", () => {
     assert.deepEqual(parseLangArg(["--lang", "cs"]), { ok: true, lang: "cs" });
     assert.deepEqual(parseLangArg(["--lang", "rs"]), { ok: true, lang: "rs" });
+    assert.deepEqual(parseLangArg(["--lang", "go"]), { ok: true, lang: "go" });
     assert.deepEqual(parseLangArg(["--lang=rs"]), { ok: true, lang: "rs" });
     assert.deepEqual(parseLangArg(["--lang=cs"]), { ok: true, lang: "cs" });
+    assert.deepEqual(parseLangArg(["--lang=go"]), { ok: true, lang: "go" });
   });
 
   test("an unknown language value is rejected fail-closed", () => {
     const r = parseLangArg(["--lang", "python"]);
     assert.equal(r.ok, false);
-    if (!r.ok) assert.ok(r.error.includes('"cs" or "rs"'));
+    if (!r.ok) assert.ok(r.error.includes('"cs"') && r.error.includes('"rs"') && r.error.includes('"go"'));
   });
 
   test("unknown flags are rejected — never silently ignored", () => {
@@ -75,9 +85,10 @@ describe("manifest validation — the lang field", () => {
     assert.equal(validateManifest({ schemaVersion: 1, targets: [csTarget] }).ok, true);
   });
 
-  test("accepts lang cs and lang rs explicitly", () => {
+  test("accepts lang cs, lang rs and lang go explicitly", () => {
     assert.equal(validateManifest({ schemaVersion: 1, targets: [{ ...csTarget, lang: "cs" }] }).ok, true);
     assert.equal(validateManifest({ schemaVersion: 1, targets: [rsTarget] }).ok, true);
+    assert.equal(validateManifest({ schemaVersion: 1, targets: [goTarget] }).ok, true);
   });
 
   test("rejects unknown lang values — exactness, never tolerance", () => {
@@ -110,6 +121,22 @@ describe("loadManifest — lane filtering", () => {
     });
   });
 
+  test("go lane selects only go-declared targets", () => {
+    withManifest([csTarget, rsTarget, goTarget], (root) => {
+      const load = loadManifest(root, "go");
+      assert.equal(load.state, "loaded");
+      if (load.state === "loaded") {
+        assert.equal(load.manifest.targets.length, 1);
+        assert.equal(load.manifest.targets[0]?.targetRepo, "core-go");
+      }
+      // and the sibling lanes never see the go target
+      const csLoad = loadManifest(root, "cs");
+      if (csLoad.state === "loaded") assert.equal(csLoad.manifest.targets.length, 1);
+      const rsLoad = loadManifest(root, "rs");
+      if (rsLoad.state === "loaded") assert.equal(rsLoad.manifest.targets.length, 1);
+    });
+  });
+
   test("a lane with zero declared targets fails closed as no-targets", () => {
     withManifest([csTarget], (root) => {
       assert.equal(loadManifest(root, "rs").state, "no-targets");
@@ -133,5 +160,20 @@ describe("loadManifest — lane filtering", () => {
     }
     const csLoad = loadManifest(process.cwd(), "cs");
     assert.equal(csLoad.state, "loaded");
+  });
+
+  test("the current committed manifest carries the go ext-json target (GO-W03)", () => {
+    const load = loadManifest(process.cwd(), "go");
+    assert.equal(load.state, "loaded");
+    if (load.state === "loaded") {
+      assert.deepEqual(
+        load.manifest.targets.map((t) => t.source),
+        ["src/ext-json.ts"],
+      );
+      for (const t of load.manifest.targets) assert.equal(t.targetRepo, "core-go");
+      const t = load.manifest.targets[0];
+      assert.equal(t?.targetFile, "internal/generated/extjson.go");
+      assert.equal(t?.supportOwner, true);
+    }
   });
 });

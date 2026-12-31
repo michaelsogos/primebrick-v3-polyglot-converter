@@ -1,0 +1,72 @@
+{
+  "pipelineVersion": "0.1.0-go-w03",
+  "generatedAt": "deterministic — never a timestamp",
+  "targets": [
+    {
+      "source": "src/ext-json.ts",
+      "targetFile": "internal/generated/extjson.go",
+      "symbols": [
+        {
+          "name": "BSLASH",
+          "status": "excluded",
+          "detail": "byte literal inlined at the scan sites inside the fragment — a two-use one-character constant adds no meaning"
+        },
+        {
+          "name": "QUOTE",
+          "status": "excluded",
+          "detail": "byte literal inlined at the scan sites inside the fragment — same motivation as BSLASH"
+        },
+        {
+          "name": "INT_TOKEN",
+          "status": "excluded",
+          "detail": "the reference pattern semantics are ported as the compiled intTokenRe package var inside the fragment — the constant indirection evaporates into the bundle"
+        },
+        {
+          "name": "NUM_LITERAL",
+          "status": "excluded",
+          "detail": "the reference pattern semantics are ported as the compiled numLiteralRe package var inside the fragment — same motivation as INT_TOKEN"
+        },
+        {
+          "name": "Scope",
+          "status": "excluded",
+          "detail": "scanner-state shape internal to the validateStrict port — the scope type is bundled inside the parse fragment, never a module-level item"
+        },
+        {
+          "name": "validateStrict",
+          "status": "excluded",
+          "detail": "semantics woven inside the extJsonParse T3 fragment — the direct-scanner architecture restructure: a hand-written parser knows its tokens directly, so the reference three-stage pipeline (validate/parse/walk) fuses into one strict scan"
+        },
+        {
+          "name": "bigintWalk",
+          "status": "excluded",
+          "detail": "dropped by architecture, honestly accounted: the walk exists only to re-type the JavaScript engine's lossy parse tree — the go scanner materializes values with correct types from birth, no re-typing pass exists"
+        },
+        {
+          "name": "extJsonParse",
+          "status": "fragment",
+          "detail": "T3 fragment woven — go-ledger hash 10521a30f6bf53f8 — fragment-first go lane (go-emit"
+        },
+        {
+          "name": "jsonBigInstance",
+          "status": "excluded",
+          "detail": "host-engine serialization binding — no json-bigint engine exists in go; the fragment serializer writes the wire format directly over the typed value model"
+        },
+        {
+          "name": "rawJSON",
+          "status": "excluded",
+          "detail": "host-engine feature detection — no JSON.rawJSON exists outside JavaScript engines"
+        },
+        {
+          "name": "hasRawJSON",
+          "status": "excluded",
+          "detail": "host-engine feature detection — same as rawJSON"
+        },
+        {
+          "name": "extJsonStringify",
+          "status": "fragment",
+          "detail": "T3 fragment woven — go-ledger hash 270f7fa7eac4abce — engine-binding residual: the TS body is a JSON"
+        }
+      ]
+    }
+  ]
+}
