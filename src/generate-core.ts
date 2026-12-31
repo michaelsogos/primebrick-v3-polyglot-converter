@@ -1024,7 +1024,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
     );
     return owners.size === 1 ? [...owners][0] : undefined;
   })();
-  const extras = { importedSymbols, interfaceMembers, genericCarriers, unionCaseTypes: unionCaseTypeObjects, frameTypes: frameTypeObjects, unionCaseOwners, ...(target.memberSemantics === "internal" ? { numericNarrowing: true, moduleConstKinds } : {}), unionMemberNullable, unionMemberCollapsed, dataObjectConsts, frameTypeNames, ...(moduleOpsClass !== undefined ? { moduleOpsClass } : {}) };
+  const extras = { importedSymbols, interfaceMembers, genericCarriers, unionCaseTypes: unionCaseTypeObjects, frameTypes: frameTypeObjects, unionCaseOwners, ...(target.memberSemantics === "internal" || target.numericNarrowing === true ? { numericNarrowing: true } : {}), ...(target.memberSemantics === "internal" ? { moduleConstKinds } : {}), unionMemberNullable, unionMemberCollapsed, dataObjectConsts, frameTypeNames, ...(moduleOpsClass !== undefined ? { moduleOpsClass } : {}) };
   const ledger = loadLedger(converterRoot);
   const auxTypes: string[] = [];
   const internalMethods: string[] = [];

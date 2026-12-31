@@ -208,7 +208,7 @@ export function mirrorNumKind(e: CsExpr, ctx: ConversionContext): NumKind | unde
       return undefined;
     }
     case "bin": {
-      if (!["+", "-", "*", "/", "%"].includes(e.op)) return undefined;
+      if (!["+", "-", "*", "/", "%", "??"].includes(e.op)) return undefined;
       return joinNumKind(mirrorNumKind(e.left, ctx), mirrorNumKind(e.right, ctx));
     }
     case "un": {
@@ -258,6 +258,13 @@ export function mirrorNumKind(e: CsExpr, ctx: ConversionContext): NumKind | unde
       // collection are int by the platform contract — self-knowledge of the
       // mirror surface, never a guess about the reference.
       if (["Day", "Year", "Month", "Hour", "Minute", "Second", "Millisecond", "Count", "Length"].includes(e.name)) return "int";
+      // CS-W68 wave-2j — the class-B shell self-knowledge: Queryable result
+      // rowCount is long? by the nullable-numeric doctrine (the shell is
+      // hand-written mirror surface — converter self-knowledge, never a
+      // guess). camelCase-lowercase can never collide with a wire-named
+      // frame member: D-CS5 ratifies snake_case on every data surface, so
+      // no reference shape can carry a `rowCount` member.
+      if (e.name === "rowCount") return "long";
       return undefined;
     }
     case "nullforgive":
@@ -2470,9 +2477,65 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
             return (f & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0 || mt.isObject() || (f & ts.TypeFlags.String) !== 0;
           });
           if (nullableMembers) {
+            // CS-W68 wave-2j M1 — the arm channel follows the MIRROR receiver
+            // type, never the reference shape alone. Probe-measured census of
+            // the four firing positions: carrier-backed receivers (the named
+            // SequenceRowSpec interface, AND the anonymous allocate-shape the
+            // signature scan materialized as SeqAllocateSpec — sym=__type yet
+            // direct access compiles green) keep the direct member read;
+            // union-collapsed receivers (s — the string|shape union mirror
+            // object?) and tree rows (prev — the query row anonymous shape)
+            // mirror object where direct access cannot compile — the arm
+            // carries the per-key tree read, compile-time literal inside,
+            // exactly the same explosion semantics. The oracle is carrier
+            // MATERIALIZATION, never the symbolic form: the frame registry
+            // type-object identity (the scan's own capture) or the named-
+            // interface registry — both module-truth, both probe-verified.
+            const keyofFrameCarrier = ctx.frameTypeNames?.get(recvType.compilerType as object) !== undefined;
+            const keyofRecvName = recvType.getSymbol()?.getName() ?? recvType.getAliasSymbol()?.getName() ?? "";
+            const keyofNamedCarrier = !recvType.isUnion() && keyofRecvName !== "" && keyofRecvName !== "__type" && ctx.interfaceNames.has(keyofRecvName);
+            // the curated frame-shape oracle — the shape keys are authored-text
+            // truth (zero of 51 curated entries carry interior undefined, probe-
+            // verified), while the checker type print decorates every optional
+            // member with ` | undefined` — a pure formatting artifact: stripping
+            // every occurrence converges optional members to the authored form
+            // regardless of union printing order, and can never false-hit a
+            // table that holds no undefined-bearing key.
+            const keyofShapeKey = recvText.replace(/import\("[^"]+"\)\./g, "").replace(/\/\*\*[^]*?\*\//g, " ").replace(/\s+/g, " ").replace(/;\s*\}/g, " }").trim()
+              .replace(/\s*\|\s*undefined\b/g, "");
+            // mapType is THE one oracle — it consults the curated FRAME_MAP
+            // first and the scan registry second, exactly the same resolution
+            // that materializes the signature positions. frameShapeCarrier alone
+            // never sees the curated table (scan-only registry, probe-measured):
+            // SeqAnalyzeSpec positions regressed to tree-reads that cannot
+            // compile against the carrier-typed mirror signature.
+            const keyofMapped = keyofShapeKey.startsWith("{") ? mapType(keyofShapeKey) : null;
+            let keyofCuratedCarrier = keyofMapped !== null && keyofMapped !== "object" && keyofMapped !== "object?"
+              && !keyofMapped.startsWith("global::System");
+            if (!keyofCuratedCarrier && recvNode.getKind() === SyntaxKind.Identifier) {
+              // the param-annotation channel: the receiver's declared type
+              // NODE text is the exact oracle the signature mirror resolves —
+              // the checker print decorates optionals with undefined artifacts
+              // and reorders nothing, but the authored annotation IS the key
+              // the curated table was written against (SeqAnalyzeSpec measured:
+              // the checker print never converges, the annotation hits exactly).
+              const decl = recvNode.getSymbol()?.getDeclarations()[0];
+              if (decl !== undefined && decl.getKind() === SyntaxKind.Parameter) {
+                const tn = (decl as import("ts-morph").ParameterDeclaration).getTypeNode();
+                if (tn !== undefined) {
+                  const annoKey = normalizeTypeText(tn.getText()).replace(/\s*\|\s*undefined\b/g, "");
+                  const annoMapped = annoKey.startsWith("{") ? mapType(annoKey) : null;
+                  if (annoMapped !== null && annoMapped !== "object" && annoMapped !== "object?" && !annoMapped.startsWith("global::System")) keyofCuratedCarrier = true;
+                }
+              }
+            }
+            const keyofDirect = keyofFrameCarrier || keyofNamedCarrier || keyofCuratedCarrier;
+            const keyofTreeRecv: CsExpr = { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject", expr: recv };
             const arms: (readonly [CsExpr | null, CsExpr])[] = keyLits.map((lit) => [
               { kind: "str", value: lit } as CsExpr,
-              member(recv, lit),
+              keyofDirect
+                ? member(recv, lit)
+                : call(member(keyofTreeRecv, "GetOrNull"), [{ kind: "str", value: lit } as CsExpr]),
             ] as const);
             arms.push([null, { kind: "raw", text: "null" }]);
             return { kind: "switchexpr", expr: idx, arms } as CsExpr;
@@ -3322,7 +3385,41 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         if (!isStatementLevel) {
           return call(member(convertExpr(recvNode, ctx), "MapSetChain"), [convertExpr(kArg, ctx), convertExpr(vArg, ctx)]);
         }
-        return { kind: "assign", op: "=", target: { kind: "index", obj: convertExpr(recvNode, ctx), index: convertExpr(kArg, ctx) }, value: convertExpr(vArg, ctx) } as CsExpr;
+        // CS-W68 wave-2j M3 — guard-proven nullable narrowing at the set
+        // value position, the F3 physics extended beyond call arguments:
+        // the Map value type is checker-known non-null (Map<string, bigint>
+        // — the RamIndex versionByUuid census), the argument identifier is
+        // declared as the nullable union and the reference flow type at the
+        // use is already the non-null residue (the `version !== undefined`
+        // guard — ram-index.ts:161). .Value throws only on the path the
+        // guard proved unreachable — never a fabrication. The idiom channel
+        // bypasses projectStructurally by construction, so the proof runs
+        // here at the exact conversion position.
+        const setVal = convertExpr(vArg, ctx);
+        const setRecvTypeArgs = recvNode.getType().getTypeArguments();
+        if (vArg.getKind() === SyntaxKind.Identifier && setRecvTypeArgs.length === 2) {
+          const vtText = normalizeTypeShape(setRecvTypeArgs[1]!.getText());
+          if ((vtText === "bigint" || vtText === "number" || vtText === "boolean" || vtText === "Date")
+            && normalizeTypeShape(vArg.getType().getText()) === vtText) {
+            const vSym = (vArg as import("ts-morph").Identifier).getSymbol();
+            const vDecl = vSym?.getDeclarations()?.[0];
+            if (vDecl !== undefined) {
+              const vdRaw = vDecl.getType().getText().replace(/import\("[^"]+"\)\./g, "").replace(/\s+/g, " ").trim();
+              let vdStripped = vdRaw;
+              let vdStrippedAny = false;
+              for (;;) {
+                const next = vdStripped.replace(/\s*\|\s*(null|undefined)$/, "").replace(/^(null|undefined)\s*\|\s*/, "").trim();
+                if (next === vdStripped) break;
+                vdStrippedAny = true;
+                vdStripped = next;
+              }
+              if (vdStrippedAny && vdStripped === vtText) {
+                return { kind: "assign", op: "=", target: { kind: "index", obj: convertExpr(recvNode, ctx), index: convertExpr(kArg, ctx) }, value: { kind: "member", obj: setVal, name: "Value" } as CsExpr } as CsExpr;
+              }
+            }
+          }
+        }
+        return { kind: "assign", op: "=", target: { kind: "index", obj: convertExpr(recvNode, ctx), index: convertExpr(kArg, ctx) }, value: setVal } as CsExpr;
       }
       if (methodName === "has") {
         const mirror = isMapRecv ? "ContainsKey" : "Contains";
@@ -5175,18 +5272,44 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
         }
       }
       if (hit !== undefined || interfaceCarrier !== undefined || aliasCarrier !== undefined) {
+        // CS-W68 wave-2j — contextual-member numeric narrowing: the carrier's
+        // own member declarations are the width oracle (checker truth through
+        // the type object, never a registry): a number-typed member fed by a
+        // long/double-mirror initializer narrows with the explicit cast — the
+        // measured BulkResult affected-count flow (rowCount is long by the
+        // shell contract, the count domain is integer-ratified). Union
+        // contextuals resolve per-constituent — the property lives on exactly
+        // the object constituent that proved the carrier above.
+        const cxMemberTypeText = (name: string): string | undefined => {
+          const cxParts = cxType.isUnion() ? cxType.getUnionTypes() : [cxType];
+          for (const cxPart of cxParts) {
+            const sym = cxPart.getProperty(name);
+            const decl = sym?.getDeclarations()[0];
+            if (decl === undefined) continue;
+            const tn = (decl as import("ts-morph").PropertySignature).getTypeNode?.();
+            if (tn !== undefined) return tn.getText();
+          }
+          return undefined;
+        };
+        const cxNarrowEntry = (name: string, v: CsExpr): CsExpr => {
+          if (!ctx.numericNarrowing) return v;
+          if (cxMemberTypeText(name) !== "number") return v;
+          const kind = mirrorNumKind(v, ctx);
+          if (kind === "double" || kind === "long") return { kind: "cast", typeName: "int", expr: v } as CsExpr;
+          return v;
+        };
         const cxEntries: [string, CsExpr][] = [];
         let cxOk = !hasSpread;
         if (cxOk) {
           for (const prop of props) {
             if (prop.getKind() === SyntaxKind.PropertyAssignment) {
               const pa = prop as import("ts-morph").PropertyAssignment;
-              cxEntries.push([pa.getName(), convertExpr(pa.getInitializerOrThrow(), ctx)]);
+              cxEntries.push([pa.getName(), cxNarrowEntry(pa.getName(), convertExpr(pa.getInitializerOrThrow(), ctx))]);
               continue;
             }
             if (prop.getKind() === SyntaxKind.ShorthandPropertyAssignment) {
               const spa = prop as import("ts-morph").ShorthandPropertyAssignment;
-              cxEntries.push([spa.getName(), convertExpr(spa.getNameNode() as unknown as Expression, ctx)]);
+              cxEntries.push([spa.getName(), cxNarrowEntry(spa.getName(), convertExpr(spa.getNameNode() as unknown as Expression, ctx))]);
               continue;
             }
             cxOk = false;
@@ -5755,7 +5878,16 @@ function normalizeTypeShape(text: string): string {
 // excluded by source-file kind — their mirror keeps the double contract.
 export function narrowIntArg(cs: CsExpr, ctx: ConversionContext): CsExpr {
   if (!ctx.numericNarrowing) return cs;
-  if (mirrorNumKind(cs, ctx) !== "double") return cs;
+  // CS-W68 wave-2j — the long kind joins the channel: the reference unifies
+  // every numeric in `number`, so the mirror lattice split IS the artifact.
+  // long→int truncation is identity on every value that can actually flow
+  // at the integer-domain positions (the rowCount census — DML counts
+  // int4-bounded in the PG protocol for a single statement). The lattice is
+  // the conservative oracle: undefined never narrows, and every position
+  // the cast lands on is diff-audited against the probe — the epoch-ms
+  // domain never reaches an int param in the measured corpus.
+  const nk = mirrorNumKind(cs, ctx);
+  if (nk !== "double" && nk !== "long") return cs;
   return { kind: "cast", typeName: "int", expr: cs } as CsExpr;
 }
 

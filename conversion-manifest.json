@@ -582,6 +582,7 @@
     },
     {
       "source": "src/repository/repository.ts",
+      "numericNarrowing": true,
       "referenceRepo": "dal",
       "targetNamespace": "PrimeBrick.Dal.Pg",
       "targetFile": "src/PrimeBrick.Dal.Pg/Generated/Repository.cs",

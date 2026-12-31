@@ -28,6 +28,15 @@ export interface ConversionTarget {
    *  double, the exact TS mirror) vs "internal" (dal machinery — number narrows
    *  to int per the T2 internal precedent). */
   readonly memberSemantics?: "wire" | "internal";
+  /** CS-W68 wave-2j — per-target integer-domain ratification. The internal
+   *  memberSemantics bundle carries numeric narrowing together with the wire
+   *  member mapping, but measured wire-facing modules (repository: every
+   *  number signature position mirrors int — page/recordsPerPage/count/
+   *  affected) are integer-domain in their INTERNAL machinery while staying
+   *  wire-shaped at the boundary. The flag enables exactly the numeric-kind
+   *  bookkeeping and the int-narrowing at number-typed parameter positions,
+   *  nothing else — the member mapper stays the wire one. */
+  readonly numericNarrowing?: boolean;
   /**
    * Exported-symbol placement map (§6.4: extJsonParse → ExtJson.Parse only when
    * the manifest declares it). Key: TS exported symbol name; value: the C#
@@ -108,7 +117,7 @@ export function validateManifest(raw: unknown): ManifestValidation {
     errors.push("targets must be an array");
     return { ok: false, errors };
   }
-  const allowedTarget = new Set(["lang", "source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions", "supportOwner", "orderedSetOwner", "assemblySupportOwner", "memberSemantics", "frameExclusions", "preamble", "nativeShell"]);
+  const allowedTarget = new Set(["lang", "source", "referenceRepo", "targetNamespace", "targetFile", "targetRepo", "symbols", "exclusions", "supportOwner", "orderedSetOwner", "assemblySupportOwner", "memberSemantics", "numericNarrowing", "frameExclusions", "preamble", "nativeShell"]);
   (raw["targets"] as unknown[]).forEach((t, i) => {
     if (!isRecord(t)) {
       errors.push(`targets[${i}] must be an object`);
