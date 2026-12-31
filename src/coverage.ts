@@ -37,10 +37,11 @@ if (failures.length > 0) {
 }
 
 const report = {
-  pipelineVersion: lang === "rs" ? RS_PIPELINE_VERSION : lang === "go" ? GO_PIPELINE_VERSION : PIPELINE_VERSION,
+  pipelineVersion: results[0] ? (lang === "rs" ? RS_PIPELINE_VERSION : lang === "go" ? GO_PIPELINE_VERSION : PIPELINE_VERSION) : "unknown",
+  generatedAt: "deterministic — never a timestamp", // same shape as generate.ts — the report is regeneration input; timestamps would poison byte-comparison habits downstream
   targets: results.map((r) => r.coverage),
 };
-fs.writeFileSync(path.join(root, "coverage-report.json"), JSON.stringify(report, null, 2) + "\n");
+fs.writeFileSync(path.join(root, coverageReportFile(lang)), JSON.stringify(report, null, 2) + "\n");
 
 for (const t of report.targets) {
   console.log(`coverage: ${t.source}`);
