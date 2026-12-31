@@ -1907,12 +1907,57 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       const shellCarrierHit = carrierMapped !== null
         && carrierMapped.startsWith("global::PrimeBrick.")
         && !carrierMapped.includes("ExtJson");
+      // CS-W68 wave-2i — declared-type carrier fallback. Flow narrowing
+      // defeats every channel above: inside a discriminator branch the
+      // receiver prints the narrowed case shape (structural, aliasless), and
+      // cross-module unions never register in the module-scoped identity
+      // probe (generate-core.ts:195 — analysis.typeAliases of the converting
+      // module only; probe-measured on the SequenceSegment-in-dal family).
+      // The runtime truth is the DECLARED type: narrowing never retypes the
+      // object — it IS the union carrier whatever the branch. Retry the
+      // identical textual detection at the symbol declaration, where control
+      // -flow narrowing does not exist. Anything the guard position detects,
+      // the declaration detects at least as well.
+      let declaredUnionType: import("ts-morph").Type | undefined;
+      let declaredCarrierHit = false;
+      if (identityProbe === null && !(carrierMapped !== null && /^[A-Z]\w*$/.test(carrierMapped)) && !shellCarrierHit && !frameExactHit && unifiedFrame === null
+        && !ctx.interfaceNames.has(normalized) && !ctx.interfaceNames.has(simple)
+        && objNode.getKind() === SyntaxKind.Identifier) {
+        const sym = (objNode as import("ts-morph").Identifier).getSymbol();
+        const decl = sym?.getDeclarations()?.[0];
+        if (decl !== undefined) {
+          const declType = decl.getType();
+          const dNormalized = normalizeTypeShape(declType.getText());
+          const dSimple = simpleTypeName(dNormalized);
+          const dMapped = mapType(dNormalized);
+          const dShellHit = dMapped !== null && dMapped.startsWith("global::PrimeBrick.") && !dMapped.includes("ExtJson");
+          declaredCarrierHit =
+            (dMapped !== null && /^[A-Z]\w*$/.test(dMapped))
+            || dShellHit
+            || ctx.interfaceNames.has(dNormalized) || ctx.interfaceNames.has(dSimple);
+          if (declaredCarrierHit && declType.isUnion()) {
+            // object-only proof — the flattened carrier materializes only
+            // for unions whose every non-nullish constituent is an object
+            // type. Mixed unions mirror to object instead — the measured
+            // regression: EntityEventsConfig = false | { except?... } hit
+            // the textual PascalCase gate and the direct access compile-
+            // broke (CS1061 on object) where the tree-read compiled green.
+            const nonNullishU = declType.getUnionTypes().filter((u) => !u.isUndefined() && !u.isNull());
+            if (nonNullishU.length === 0 || !nonNullishU.every((u) => u.isObject())) {
+              declaredCarrierHit = false;
+            } else {
+              declaredUnionType = declType;
+            }
+          }
+        }
+      }
       const isCarrier =
         identityProbe !== null
         || (carrierMapped !== null && /^[A-Z]\w*$/.test(carrierMapped))
         || shellCarrierHit
         || frameExactHit
         || unifiedFrame !== null
+        || declaredCarrierHit
         || ctx.interfaceNames.has(normalized) || ctx.interfaceNames.has(simple);
       if (isCarrier) {
         // verbatim member names — D-CS5 'niente rename/DTO' applied to
@@ -1983,6 +2028,35 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
               }
             }
             return forgiven;
+          }
+        }
+        // CS-W68 wave-2i — cross-module union-case member restoration. The
+        // in-module extraction above keys on registries the cross-module
+        // receiver never enters; the checker-directed replacement needs no
+        // registry: the member is CASE-SPECIFIC when absent in at least one
+        // declared-union constituent (hence nullable on the flattened
+        // carrier), and every surviving reference access is presence-proven
+        // by construction — TS static typing rejects the un-narrowed access,
+        // so the access exists only inside the discriminator guard. The
+        // non-null flow type at the access is the proof receipt: value types
+        // extract .Value (throw only on the unreachable path), reference
+        // types carry the null-forgiving (fabricates nothing — the
+        // impossible absence propagates as the null it is).
+        if (declaredUnionType !== undefined && accessKind === "member") {
+          const parts = declaredUnionType.getUnionTypes().filter((u) => !u.isUndefined() && !u.isNull());
+          const caseSpecific = parts.length > 0 && parts.some((part) => part.getProperty(propName) === undefined);
+          if (caseSpecific) {
+            const flowMember = objNode.getType().getProperty(propName);
+            const fmt = flowMember?.getTypeAtLocation(objNode).getText() ?? "";
+            const fbase = fmt.replace(/ \| undefined/g, "").replace(/^import\("[^"]*"\)\./, "").trim();
+            const flowProven = fmt !== "" && !/\bundefined\b/.test(fmt) && !/\bnull\b/.test(fmt);
+            if (flowProven) {
+              if (fbase === "number" || fbase === "boolean" || fbase === "Date" || fbase === "bigint") {
+                const forgivenV: CsExpr = { kind: "nullforgive", operand: access };
+                return { kind: "member", obj: forgivenV, name: "Value" } as CsExpr;
+              }
+              return forgiveOnce(access);
+            }
           }
         }
         // round-15 W-F increment-14 C1 — intersection-flattened carriers:
@@ -5047,7 +5121,60 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
       // registry is the exact gate, the same one the member machinery uses.
       const cxSimple = cxNormalized.replace(/^import\("[^"]*"\)\./, "");
       const interfaceCarrier = hit === undefined && /^[A-Z]\w*$/.test(cxSimple) && ctx.interfaceNames.has(cxSimple) ? cxSimple : undefined;
-      if (hit !== undefined || interfaceCarrier !== undefined) {
+      // CS-W68 wave-2i — alias-named object contextuals resolved through the
+      // TYPE OBJECT, never text. The async-return position prints the union
+      // `BulkResult | PromiseLike<BulkResult>` (probe-measured): textual
+      // lookups never hit — registry keys are structural shapes, and object
+      // aliases NEVER register the outer shape by design (round-15 W-D:
+      // they convert through their own carrier path). The type object is
+      // the exact oracle: absence (undefined/null) and promise constituents
+      // strip — a present object literal can never materialize either — and
+      // a single remaining object constituent whose declaration is a
+      // data-shape alias or interface IS the carrier, verbatim name (D-CS5).
+      // The literal members conforming to the type properties is the
+      // construction proof — partial overlaps fall through loud.
+      let aliasCarrier: string | undefined;
+      if (hit === undefined && interfaceCarrier === undefined) {
+        const cxParts = cxType.isUnion() ? cxType.getUnionTypes() : [cxType];
+        const objParts = cxParts.filter((pt) => {
+          if (pt.isUndefined() || pt.isNull()) return false;
+          const symName = pt.getAliasSymbol()?.getName() ?? pt.getSymbol()?.getName() ?? "";
+          if (symName === "PromiseLike" || symName === "Promise") return false;
+          return pt.getProperties().length > 0;
+        });
+        if (objParts.length === 1) {
+          const part = objParts[0]!;
+          const carrierName = part.getAliasSymbol()?.getName() ?? part.getSymbol()?.getName() ?? "";
+          if (/^[A-Z]\w*$/.test(carrierName)) {
+            const decls = (part.getAliasSymbol() ?? part.getSymbol())?.getDeclarations() ?? [];
+            const dataCarrier = decls.some((d) => {
+              if (d.getKind() === SyntaxKind.InterfaceDeclaration) return true;
+              if (d.getKind() === SyntaxKind.TypeAliasDeclaration) {
+                return (d as import("ts-morph").TypeAliasDeclaration).getTypeNode()?.getKind() === SyntaxKind.TypeLiteral;
+              }
+              return false;
+            });
+            // generic bail — the verbatim bare name cannot construct a
+            // parameterized carrier (the measured regression: FieldRef<T,
+            // K> at the QueryDsl return emitted `new FieldRef` arity-less,
+            // CS0305). The pre-existing channels below construct the full
+            // parameterized name correctly — fall through, never pre-empt.
+            if (dataCarrier && part.getTypeArguments().length === 0 && part.getAliasTypeArguments().length === 0) {
+              const conforms = props.every((prop) => {
+                if (prop.getKind() === SyntaxKind.PropertyAssignment) {
+                  return part.getProperty((prop as import("ts-morph").PropertyAssignment).getName()) !== undefined;
+                }
+                if (prop.getKind() === SyntaxKind.ShorthandPropertyAssignment) {
+                  return part.getProperty((prop as import("ts-morph").ShorthandPropertyAssignment).getName()) !== undefined;
+                }
+                return false;
+              });
+              if (conforms) aliasCarrier = carrierName;
+            }
+          }
+        }
+      }
+      if (hit !== undefined || interfaceCarrier !== undefined || aliasCarrier !== undefined) {
         const cxEntries: [string, CsExpr][] = [];
         let cxOk = !hasSpread;
         if (cxOk) {
@@ -5066,7 +5193,7 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
             break;
           }
         }
-        const cxCarrier = hit !== undefined ? frameCarrierReference(hit) : interfaceCarrier!;
+        const cxCarrier = hit !== undefined ? frameCarrierReference(hit) : (interfaceCarrier ?? aliasCarrier)!;
         if (cxOk) return { kind: "objinit", typeName: cxCarrier, entries: narrowNumericEntries(cxCarrier, cxEntries, ctx) } as CsExpr;
       }
     }
@@ -5697,6 +5824,43 @@ function projectStructurally(
       const scalarAny = scalarArgTypeText === "any";
       if (!scalarAny) {
         if (normalizeTypeShape(scalarArgTypeText) !== ptText) return cs;
+        // CS-W68 wave-2i — guard-proven nullable narrowing. The reference flow
+        // type matches the parameter exactly (the gate above), but the mirror
+        // variable carries nullable: the DECLARED type is the nullable union
+        // and the narrowing lives in the reference's own guard (if x !== null)
+        // — C# flow analysis never inherits it across the mirrored boundary.
+        // The declared/flow split is the exact receipt: the identifier
+        // declared as a null/undefined union whose non-nullish residue is the
+        // parameter type, with the flow type at the use already non-null.
+        // .Value throws only on the path the guard proved unreachable —
+        // honest, never a fabrication. Value types only: Nullable<T>.Value is
+        // the exact mirror (reference-type narrowing is the nullforgive
+        // family, a different doctrine). Bounded to plain identifiers: member
+        // reads and tree positions keep their own channels.
+        if ((ptText === "bigint" || ptText === "number" || ptText === "boolean" || ptText === "Date")
+          && argNodeScalar.getKind() === SyntaxKind.Identifier) {
+          const nSym = (argNodeScalar as import("ts-morph").Identifier).getSymbol();
+          const nDecl = nSym?.getDeclarations()?.[0];
+          if (nDecl !== undefined) {
+            // the nullability fact must be read on the RAW declared text —
+            // normalizeTypeShape strips the nullish constituents itself
+            // (probe-measured: the normalized-equality gate never fires).
+            // The strip is bounded to the outer union boundary, the wave-2g
+            // doctrine — leading/trailing constituents only, never interior.
+            const dRaw = nDecl.getType().getText().replace(/import\("[^"]+"\)\./g, "").replace(/\s+/g, " ").trim();
+            let dStripped = dRaw;
+            let strippedAny = false;
+            for (;;) {
+              const next = dStripped.replace(/\s*\|\s*(null|undefined)$/, "").replace(/^(null|undefined)\s*\|\s*/, "").trim();
+              if (next === dStripped) break;
+              strippedAny = true;
+              dStripped = next;
+            }
+            if (strippedAny && dStripped === ptText) {
+              return { kind: "member", obj: cs, name: "Value" } as CsExpr;
+            }
+          }
+        }
         const treeRead = (e: CsExpr): boolean => {
           if (e.kind === "nullforgive") return treeRead(e.operand);
           if (e.kind === "cast") return treeRead((e as { expr: CsExpr }).expr);
