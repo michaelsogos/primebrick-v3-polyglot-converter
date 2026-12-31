@@ -917,6 +917,14 @@ public static class Spread
         return merged;
     }
 
+    /// <summary>Shallow-copy a json tree into a fresh tree — the exact {...x} mirror when the operand is Record&lt;string, unknown|any&gt; (the tree-collapse doctrine applied to the copy result: the mirror type of the copied record IS the tree, never the naked dictionary — wave-2o M2, the updateMany/insertMany splits cascades).</summary>
+    public static global::PrimeBrick.Core.ExtJsonObject TreeCopy(global::System.Collections.Generic.IEnumerable<global::System.Collections.Generic.KeyValuePair<string, object?>> source)
+    {
+        var copy = new global::PrimeBrick.Core.ExtJsonObject();
+        foreach (var kv in source) copy[kv.Key] = kv.Value;
+        return copy;
+    }
+
     /// <summary>Materialize any object's own enumerable properties into a record frame — the exact runtime mirror of spreading an opaque (compile-time-object?) value: dictionaries pass through, carrier/POCO values enumerate public instance fields and properties (the converted carriers are field-shaped). Compile-time precision is lost by the object? collapse upstream; runtime behavior is exact.</summary>
     public static global::System.Collections.Generic.Dictionary<string, object?> Enumerate(object? source)
     {

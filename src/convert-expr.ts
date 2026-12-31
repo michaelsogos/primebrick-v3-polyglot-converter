@@ -2449,6 +2449,21 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
             const nullableTarget = scalarMapped.endsWith("?") ? scalarMapped : `${scalarMapped}?`;
             return { kind: "cast", typeName: nullableTarget, expr: getCall };
           }
+          // CS-W68 wave-2o M1 — tree-record member restoration. The member
+          // declared `Record<string, unknown|any>` reads back its exact mirror
+          // type: the value stored under the key IS a json tree by construction
+          // (the receiver-side record-fold doctrine, inverted at the read). The
+          // measured family: the FLE splits `x.base` read (repository.ts:4676)
+          // where the bare GetOrNull collapses the Select result to object? and
+          // generic inference dies cascading (the false 'TSource' CS0030s).
+          // Bounded strict — json-tree records ONLY: typed-value records
+          // (Record<string, string> et al.) stay bare per the wave-2d measured
+          // regression (heterogeneous ?? compositions) — unmeasured territory,
+          // never an approximation.
+          const treeRecMatch = scalarBase.match(/^Record<string,\s*(unknown|any)>$/);
+          if (treeRecMatch !== null) {
+            return { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject?", expr: getCall };
+          }
         }
       }
       return getCall;
@@ -5869,6 +5884,21 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
     if (operands.length === 1) {
       const only = operands[0]!;
       if (only.kind === "dictinit") return only;
+      // CS-W68 wave-2o M2 — tree-copy restoration. The spread-only literal
+      // `{ ...x }` over a tree-shaped operand (Record<string, unknown|any>)
+      // copies INTO the tree representation: the mirror type of the copied
+      // record IS the tree by the record-fold doctrine — the naked-dictionary
+      // copy was a converter-internal incoherence (measured: the updateMany
+      // splits cascade repository.cs:3283, ~30 errors at spread positions).
+      // Bounded strict to the single-spread copy — merge compositions are the
+      // record-representation design territory, never an approximation.
+      if (props.length === 1 && props[0]!.getKind() === SyntaxKind.SpreadAssignment) {
+        const spOp = (props[0] as import("ts-morph").SpreadAssignment).getExpression();
+        const spNorm = spOp.getType().getText().replace(/ \| undefined/g, "").trim();
+        if (spNorm === "Record<string, unknown>" || spNorm === "Record<string, any>") {
+          return call(member(ident("Spread"), "TreeCopy"), [only]);
+        }
+      }
       return {
         kind: "new",
         typeName: "global::System.Collections.Generic.Dictionary<string, object?>",
