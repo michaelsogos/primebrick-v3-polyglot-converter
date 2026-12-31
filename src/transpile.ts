@@ -321,6 +321,17 @@ export const FRAME_SHAPES: readonly (readonly [string, string])[] = [
   ["{ value: string; label: string; group: number }", "AuditActorItemFrame"],
   ["{ table: string; column: string; in_use: bigint; max_value: bigint | null; suggested_start: bigint; next_proposed: string | null; next_in_use: boolean; conflicts_above: bigint | null; partitions: { partition_key: string; in_use: bigint; max_value: bigint | null }[]; ambiguous: string[] }", "SeqAnalysisFrame"],
   [COLUMN_META_SHAPE, "EntityPersistenceColumnMeta"],
+  // CS-W68 wave-2l — width-subsumption across the nominal boundary, same
+  // doctrine as the Returning entry above: the narrow view is the acceptsDalNow
+  // parameter annotation (column-pg-io.ts:142) and exists NOWHERE else in the
+  // reference — zero constructions measured (grep-integral census, ledgered in
+  // the lane plan): the flowing objects are always the wide column metas
+  // (meta.columns[sqlName]). The reference compiles because TS structural
+  // typing admits the width pass; the exact mirror of the runtime truth is
+  // resolving the narrow view to the wide carrier — every read the function
+  // performs (jsType type-erased comparison, pgType/inferredPgType string
+  // chain) lands on members the wide carrier carries verbatim.
+  ["{ jsType?: unknown; pgType?: string; inferredPgType?: string }", "EntityPersistenceColumnMeta"],
   ["{ sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }", "IndexGroupColFrame"],
   ["{ cols: { sqlName: string; order: number; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }[]; using: IndexMethod; opclass?: string; where?: string; with?: Record<string, string | number> }", "IndexGroupFrame"],
   ["{ sqlName: string; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }", "IndexSpecColFrame"],
