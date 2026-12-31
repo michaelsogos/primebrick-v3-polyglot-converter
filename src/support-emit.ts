@@ -26,6 +26,15 @@ public sealed class ExtJsonObject : global::System.Collections.Generic.IEnumerab
     /// <summary>Number of keys in insertion order.</summary>
     public int Count => entries.Count;
 
+    /// <summary>Insertion-ordered values — mirror of Object.values over the ordered-json object (the reference key order IS the iteration order, wire-contractual).</summary>
+    public global::System.Collections.Generic.IEnumerable<object?> Values
+    {
+        get
+        {
+            foreach (var kv in entries) yield return kv.Value;
+        }
+    }
+
     /// <summary>Gets or sets a value by key — upsert semantics mirroring the reference mutation model.</summary>
     public object? this[string key]
     {
@@ -861,6 +870,14 @@ public sealed class OrderedSet<T> : global::System.Collections.Generic.IEnumerab
 
     /// <summary>Membership test.</summary>
     public bool Contains(T item) => membership.Contains(item);
+
+    /// <summary>Remove when present — mirror of JS Set.delete: returns true exactly when the item was a member. Insertion order of the survivors is preserved verbatim.</summary>
+    public bool Remove(T item)
+    {
+        if (!membership.Remove(item)) return false;
+        entries.Remove(item);
+        return true;
+    }
 
     /// <summary>Element count.</summary>
     public int Count => entries.Count;

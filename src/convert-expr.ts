@@ -854,6 +854,57 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         && (bParent as import("ts-morph").CallExpression).getExpression() === node;
       if (!isCallCallee) return ident("JsTruthy.Of");
     }
+    // CS-W68 wave-2m M-B — the String constructor referenced as a VALUE
+    // (`.map(String)` element-wise conversion, RamIndex.cs:271 census): the
+    // bare method group does not exist in C#. The lambda carries the SAME
+    // conversion the direct-call channel owns (the unknown-operand path —
+    // invariant-culture Convert.ToString, exact over the string/number
+    // domain the measured sites flow), never a second semantics.
+    if (name === "String") {
+      const sParent = (node as import("ts-morph").Identifier).getParent();
+      const isStringCallee = sParent !== undefined && sParent.getKind() === SyntaxKind.CallExpression
+        && (sParent as import("ts-morph").CallExpression).getExpression() === node;
+      if (!isStringCallee) {
+        return raw("x => global::System.Convert.ToString(x, global::System.Globalization.CultureInfo.InvariantCulture)");
+      }
+    }
+    // CS-W68 wave-2m M-A2 — constructor references in value positions ARE
+    // System.Type in the mirror world (the instanceof channel documents the
+    // doctrine verbatim). The reference passes entity classes to the
+    // decoration machinery (getQualifiedTableName(SequenceCounterEntity) —
+    // the x20 census family): the exact value-mirror of the class object is
+    // typeof(Name). Gates, all binding-exact: the symbol (alias-resolved)
+    // declares a class; the position is a genuine value use — never the
+    // static-access left side (`X.member` carries the bare name), never the
+    // new-expression constructor (the NewExpression channel owns it), never
+    // a declaration position; type-table-mapped names (Date and family) are
+    // excluded — their constructor semantics belongs to the type mapping.
+    if (/^[A-Z]/.test(name) && name !== "Object") {
+      const cSym0 = (node as import("ts-morph").Identifier).getSymbol();
+      const cSym = cSym0?.getAliasedSymbol() ?? cSym0;
+      const cDecls = cSym?.getDeclarations() ?? [];
+      const declaresClass = cDecls.some((d) => d.getKind() === SyntaxKind.ClassDeclaration);
+      if (declaresClass) {
+        const cParent = (node as import("ts-morph").Identifier).getParent();
+        const cParentKind = cParent?.getKind();
+        const isStaticAccess = cParentKind === SyntaxKind.PropertyAccessExpression
+          && (cParent as import("ts-morph").PropertyAccessExpression).getExpression() === node;
+        const isNewCtor = cParentKind === SyntaxKind.NewExpression
+          && (cParent as import("ts-morph").NewExpression).getExpression() === node;
+        const isDeclaration = cParentKind === SyntaxKind.ImportSpecifier || cParentKind === SyntaxKind.ClassDeclaration;
+        if (!isStaticAccess && !isNewCtor && !isDeclaration) {
+          // type-table-mapped constructor names (Date and family) are
+          // excluded — their constructor-value semantics belongs to the
+          // type mapping, no measured prey: the channel falls through and
+          // the probe judges, never a silent wrong emission.
+          let typeMapped = false;
+          try { typeMapped = mapType(name) !== undefined && mapType(name) !== name; } catch { /* unmapped */ }
+          if (!typeMapped) {
+            return raw(`typeof(${name})`);
+          }
+        }
+      }
+    }
     if (ctx.importedSymbols?.has(name)) {
       const vSym = (node as import("ts-morph").Identifier).getSymbol();
       const vDecls = vSym?.getDeclarations() ?? [];
