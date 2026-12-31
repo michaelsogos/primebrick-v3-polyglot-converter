@@ -2109,7 +2109,24 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         const scalarText = memberTypeText.replace(/\s*\|\s*undefined/g, "").trim();
         const scalarBase = scalarText.replace(/\s*\|\s*null/g, "").trim();
         if (scalarBase !== "" && scalarBase !== "number" && !scalarBase.includes("[")) {
-          const scalarMapped = mapType(scalarBase) ?? (/^[A-Z]\w*$/.test(scalarBase) ? scalarBase : null);
+          // CS-W68 wave-2h — string-literal union aliases collapse to string,
+          // checker-driven never registry-driven: the alias NAME exists in no
+          // assembly (the wave-2g ownership machinery covers emitted carriers,
+          // but string unions emit nothing — they are compile-time-only in the
+          // reference too). The module-scoped isStringUnionAlias registry cannot
+          // answer cross-module (the alias is declared in core sequence.ts, the
+          // read happens in dal repository.ts — measured SequenceDateToken/
+          // SequenceSezToken CS0246 x12 at Repository.cs:848). The checker type
+          // object is the exact oracle at every position: every non-nullish
+          // constituent a string literal means the runtime value IS a string.
+          let unionIsStringLiterals = false;
+          {
+            const mt = memberSym.getTypeAtLocation(objNode);
+            const constituents = mt.isUnion() ? mt.getUnionTypes() : [mt];
+            const nonNullish = constituents.filter((u) => !u.isUndefined() && !u.isNull());
+            unionIsStringLiterals = nonNullish.length > 0 && nonNullish.every((u) => u.isStringLiteral());
+          }
+          const scalarMapped = unionIsStringLiterals ? "string" : mapType(scalarBase) ?? (/^[A-Z]\w*$/.test(scalarBase) ? scalarBase : null);
           // container-shaped members are EXCLUDED — measured regression
           // (wave-2d, sdk-cs MessageEnvelope.cs CS0019): a Record<string,string>
           // member flowing into a heterogeneous ?? composition breaks — the
