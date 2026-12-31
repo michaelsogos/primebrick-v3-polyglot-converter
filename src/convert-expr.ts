@@ -22,7 +22,7 @@ import type { Expression, Node } from "ts-morph";
 import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr } from "./csharp-emit.js";
 import { emitExpr } from "./csharp-emit.js";
-import { csIdent, mapType, FRAME_SHAPES, frameShapeCarrier, normalizeTypeText, registeredFrameShapes, genericCarrierStringParamPositions, resolveStructuralText } from "./transpile.js";
+import { csIdent, mapType, FRAME_SHAPES, frameShapeCarrier, frameCarrierReference, normalizeTypeText, registeredFrameShapes, genericCarrierStringParamPositions, resolveStructuralText } from "./transpile.js";
 import { mapDalMemberType, mapPublicMemberType } from "./support-emit.js";
 // circular by design — recursive-descent mutual recursion, deferred use only
 // (neither module touches the partner's exports at initialization time).
@@ -4932,6 +4932,22 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
     const cxType = ol.getContextualType();
     if (cxType !== undefined) {
       const cxNormalized = normalizeTypeText(cxType.getText(ol));
+      // CS-W68 wave-2g — optional-position union strip: the contextual type of
+      // an optional parameter prints `{...} | undefined` and the whole-union
+      // string never hits the shape registry (wave-2f probe-measured). The
+      // strip is honest by construction: a present object literal can never
+      // materialize the null/undefined constituent.
+      // wave-2g correction measured in-wave: the strip must touch ONLY the
+      // outermost union constituents (leading/trailing) — an interior strip
+      // mangles member types spelled as unions (`version: bigint | null`
+      // inside the EmitEntityEvent evt shape measured: the mangled key never
+      // hits the registry and correct frame conversions regress to trees).
+      const cxFrameKey = cxNormalized
+        .replace(/\s*\|\s*undefined\s*$/, "").replace(/^undefined\s*\|\s*/, "")
+        .replace(/\s*\|\s*null\s*$/, "").replace(/^null\s*\|\s*/, "")
+        .replace(/\s*\|\s*undefined\s*$/, "").replace(/^undefined\s*\|\s*/, "")
+        .replace(/\s*\|\s*null\s*$/, "").replace(/^null\s*\|\s*/, "")
+        .trim();
       // round-15 wave-G inc-6c — empty literal typed as a concrete-valued
       // record: `{}` returned where the annotation is Record<string, X>
       // (X concrete) constructs the typed-dictionary mirror, never the
@@ -4983,7 +4999,7 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
         }
         if (!explicitRecordAnno) {
           // not a direct annotated return — the tree default below owns it.
-          const hitFallthrough = frameShapeCarrier(cxNormalized);
+          const hitFallthrough = frameShapeCarrier(cxFrameKey);
           if (hitFallthrough === undefined) return { kind: "extobjinit", entries: [] };
         }
         // async-return contextuals carry the PromiseLike union constituent
@@ -5004,7 +5020,7 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
           }
         }
       }
-      const hit = frameShapeCarrier(cxNormalized);
+      const hit = frameShapeCarrier(cxFrameKey);
       // round-15 wave-G increment-6b — named-interface contextuals: the
       // checker prints the interface NAME (RegisteredEntityService at the
       // Map.set value position — the measured census), never the structural
@@ -5033,7 +5049,7 @@ function convertObjectLiteral(ol: import("ts-morph").ObjectLiteralExpression, ct
             break;
           }
         }
-        const cxCarrier = hit !== undefined ? hit.carrierName : interfaceCarrier!;
+        const cxCarrier = hit !== undefined ? frameCarrierReference(hit) : interfaceCarrier!;
         if (cxOk) return { kind: "objinit", typeName: cxCarrier, entries: narrowNumericEntries(cxCarrier, cxEntries, ctx) } as CsExpr;
       }
     }

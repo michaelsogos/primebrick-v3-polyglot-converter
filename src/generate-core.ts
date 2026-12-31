@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Project, SyntaxKind } from "ts-morph";
 import type { ConversionManifest, ConversionTarget } from "./manifest.js";
-import { analyzeModule, mapType, constName, resolveTypeViaChecker, resolveStructuralText, csIdent, pascal, registerStringUnionAliases, isStringUnionAlias, registerAliasedTypeMirrors, aliasedTypeMirror, registerFrameShapeCarriers, resetFrameShapeCarriers, registerGenericCarrierStringParams, resetGenericCarrierStringParams, registerGenericCarrierNotnullParams, frameShapeCarrier, frameCarrierNameInUse, type FrameShapeEntry, type FrameShapeMember } from "./transpile.js";
+import { analyzeModule, mapType, constName, resolveTypeViaChecker, resolveStructuralText, csIdent, pascal, registerStringUnionAliases, isStringUnionAlias, registerAliasedTypeMirrors, aliasedTypeMirror, registerFrameShapeCarriers, resetFrameShapeCarriers, setCurrentTargetNamespace, registerGenericCarrierStringParams, resetGenericCarrierStringParams, registerGenericCarrierNotnullParams, frameShapeCarrier, frameCarrierNameInUse, type FrameShapeEntry, type FrameShapeMember } from "./transpile.js";
 import { normalizeTypeText, typeNodeToCs } from "./convert-stmt.js";
 import { emitSkeleton, fingerprintSource, parseMapInitializer, parseWeakMapInitializer, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature, arrowConstSignature, convertArrowConstBody } from "./convert-module.js";
@@ -75,6 +75,7 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
   const targetRepoName = TARGET_REPOS[target.targetRepo];
   if (!targetRepoName) return { target, errors: [`unknown targetRepo '${target.targetRepo}'`] };
 
+  setCurrentTargetNamespace(target.targetNamespace);
   const sourcePath = path.join(resolveSibling(converterRoot, refRepoName), target.source);
   if (!fs.existsSync(sourcePath)) return { target, errors: [`source not found: ${sourcePath}`] };
   const sourceText = fs.readFileSync(sourcePath, "utf8");
@@ -659,11 +660,11 @@ export function generateTarget(converterRoot: string, target: ConversionTarget, 
               while (frameCarrierNameInUse(`${ownedName}${suffix}`)) suffix++;
               ownedName = `${ownedName}${suffix}`;
             }
-            frameEntries.push([normalized, { carrierName: ownedName, members }]);
+            frameEntries.push([normalized, { carrierName: ownedName, members, ownerNamespace: target.targetNamespace }]);
             // registration must be visible IMMEDIATELY within this same scan:
             // a shape first encountered here can re-occur in a later member
             // position of the same module — first-wins inside the run.
-            registerFrameShapeCarriers([[normalized, { carrierName: ownedName, members }]]);
+            registerFrameShapeCarriers([[normalized, { carrierName: ownedName, members, ownerNamespace: target.targetNamespace }]]);
             }
           }
           // round-15 W-D — nested-inline-shape recursion. Members typed by

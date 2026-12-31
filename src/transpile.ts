@@ -402,6 +402,14 @@ export interface FrameShapeMember {
 export interface FrameShapeEntry {
   readonly carrierName: string;
   readonly members: readonly FrameShapeMember[];
+  /** CS-W68 wave-2g — cross-assembly ownership. Stamped at mint time with the
+   *  targetNamespace of the module whose emission carries the frame class.
+   *  Undefined for unified-alias entries (no emission — the alias's own path
+   *  owns the class, unchanged legacy behavior). Consumers qualify the
+   *  reference when the owner namespace differs from the converting module's:
+   *  C# nominal typing makes a re-emitted same-name frame in the consumer
+   *  assembly a DIFFERENT type — duplication is never the repair. */
+  readonly ownerNamespace?: string;
 }
 const frameShapeCarriers = new Map<string, FrameShapeEntry>();
 /** round-15 W-D — assembly-scoped frame ownership. The registry accumulates
@@ -421,6 +429,22 @@ export function registerFrameShapeCarriers(entries: readonly (readonly [string, 
     if (!frameShapeCarriers.has(k)) frameShapeCarriers.set(k, v);
   }
 }
+/** CS-W68 wave-2g — the namespace of the module currently converting, set
+ *  once per target by generateTarget. Construction/type positions consult it
+ *  to qualify carrier references whose owner lives in another assembly. */
+let currentTargetNamespace: string | undefined;
+export function setCurrentTargetNamespace(ns: string | undefined): void {
+  currentTargetNamespace = ns;
+}
+/** The reference spelling for a frame carrier at a use position: bare when
+ *  the owner is unknown or same-assembly, global::-qualified cross-assembly. */
+export function frameCarrierReference(entry: FrameShapeEntry): string {
+  if (entry.ownerNamespace !== undefined && entry.ownerNamespace !== currentTargetNamespace) {
+    return `global::${entry.ownerNamespace}.${entry.carrierName}`;
+  }
+  return entry.carrierName;
+}
+
 /** collision oracle for carrier naming — a fresh contextual name must never
  *  shadow an already-taken one (different shape, same derived name). */
 export function frameCarrierNameInUse(name: string): boolean {
