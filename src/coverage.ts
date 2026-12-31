@@ -9,6 +9,7 @@ import path from "node:path";
 import { coverageReportFile, loadManifest, NO_TARGETS_MESSAGE, parseLangArg } from "./shared.js";
 import { generateAll, PIPELINE_VERSION } from "./generate-core.js";
 import { RS_PIPELINE_VERSION } from "./rs-emit.js";
+import { GO_PIPELINE_VERSION } from "./go-emit.js";
 
 const root = process.cwd();
 const langArg = parseLangArg(process.argv.slice(2));
@@ -36,7 +37,7 @@ if (failures.length > 0) {
 }
 
 const report = {
-  pipelineVersion: lang === "rs" ? RS_PIPELINE_VERSION : PIPELINE_VERSION,
+  pipelineVersion: lang === "rs" ? RS_PIPELINE_VERSION : lang === "go" ? GO_PIPELINE_VERSION : PIPELINE_VERSION,
   targets: results.map((r) => r.coverage),
 };
 fs.writeFileSync(path.join(root, "coverage-report.json"), JSON.stringify(report, null, 2) + "\n");

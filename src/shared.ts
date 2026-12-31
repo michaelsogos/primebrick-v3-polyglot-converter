@@ -8,7 +8,7 @@ import path from "node:path";
 import { validateManifest, type ConversionManifest } from "./manifest.js";
 
 /** The conversion lanes the pipeline knows — mirrors ConversionTarget.lang. */
-export type Lang = "cs" | "rs";
+export type Lang = "cs" | "rs" | "go";
 
 export type LangArg =
   | { readonly ok: true; readonly lang: Lang }
@@ -29,15 +29,15 @@ export function parseLangArg(argv: readonly string[]): LangArg {
   // index access by length, so the values bind once, typed, before the tests.
   const [first, second] = args;
   if (args.length === 2 && first === "--lang") {
-    if (second === "cs" || second === "rs") return { ok: true, lang: second };
-    return { ok: false, error: `--lang must be exactly "cs" or "rs" — got "${second}"` };
+    if (second === "cs" || second === "rs" || second === "go") return { ok: true, lang: second };
+    return { ok: false, error: `--lang must be exactly "cs", "rs" or "go" — got "${second}"` };
   }
   if (args.length === 1 && first !== undefined && first.startsWith("--lang=")) {
     const v = first.slice("--lang=".length);
-    if (v === "cs" || v === "rs") return { ok: true, lang: v };
-    return { ok: false, error: `--lang must be exactly "cs" or "rs" — got "${v}"` };
+    if (v === "cs" || v === "rs" || v === "go") return { ok: true, lang: v };
+    return { ok: false, error: `--lang must be exactly "cs", "rs" or "go" — got "${v}"` };
   }
-  return { ok: false, error: `unrecognized arguments: ${args.join(" ")} — the only accepted flag is --lang cs|rs` };
+  return { ok: false, error: `unrecognized arguments: ${args.join(" ")} — the only accepted flag is --lang cs|rs|go` };
 }
 
 export type ManifestLoad =

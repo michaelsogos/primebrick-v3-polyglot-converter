@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "entries": {
+    "10521a30f6bf53f8": {
+      "module": "src/ext-json.ts",
+      "symbol": "extJsonParse",
+      "fragmentFile": "fragments/ext-json.ParseExtJSON.gofragment",
+      "motivation": "fragment-first go lane (go-emit.ts header): the reference validateStrict scanner is ported inside the item as the package-internal parser state machine \u2014 error positions byte-identical by construction \u2014 and materialization is a direct typed scan instead of the validate/JSON.parse/bigintWalk pipeline, which exists only because JavaScript materializes before typing. No host JSON engine exists in go and encoding/json is architecture-wrong for this contract (float64 materialization, no dup detection, no insertion order), so the engine-binding architecture of the reference has no mechanical counterpart. The fragment bundles the file-scope scan machinery (scope type, parser type, state consts, compiled token regexps, the RFC7807 adjust and the string decoder) \u2014 the bundling mirrors the reference module internals, the hash anchors the semantic owner. The RFC7807 status exception, the integer-valued-float bigint rule and the arbitrary-precision digit rule are ported verbatim over the closed typed Value model.",
+      "pipelineVersion": "0.1.0-go-w03"
+    },
+    "270f7fa7eac4abce": {
+      "module": "src/ext-json.ts",
+      "symbol": "extJsonStringify",
+      "fragmentFile": "fragments/ext-json.SerializeExtJSON.gofragment",
+      "motivation": "engine-binding residual: the TS body is a JSON.rawJSON feature-detection workaround plus a json-bigint fallback \u2014 neither engine exists in go. T1/T2 conversion is impossible by construction (the source semantics ARE the host engine). The fragment is the idiomatic serializer over the closed typed Value model: bigint bare digits, the printFloat policy layer over strconv byte-exact ECMAScript Number::toString for finite float64 (measured arbitration GO-W02 \u2014 250,215 doubles, zero digit divergences), null for non-finite mirroring JSON.stringify, exact reference escape table, the space pretty-print mirror with the ECMA 10-space cap. Decimal/Instant degrade through the single Value.ToWire mechanism defined once on the value model. The fragment bundles the file-scope write machinery (writeValue/writeObject/writeString/printFloat/newlineIndent) \u2014 same bundling doctrine as the parse fragment.",
+      "pipelineVersion": "0.1.0-go-w03"
+    }
+  }
+}

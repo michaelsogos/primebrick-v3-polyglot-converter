@@ -53,9 +53,13 @@ export function lookupFragment(converterRoot: string, ledger: FragmentLedger, ha
  * compatibility is byte-exact. A hash collision across lanes is impossible
  * to exploit wrongly because each lane only ever reads its own file.
  */
-export function loadLedgerForLang(converterRoot: string, lang: "cs" | "rs"): FragmentLedger {
+export function loadLedgerForLang(converterRoot: string, lang: "cs" | "rs" | "go"): FragmentLedger {
   if (lang === "cs") return loadLedger(converterRoot);
-  const p = path.join(converterRoot, "fragment-ledger-rs.json");
+  // the lane ledger file names are the lane namespaces — cs keeps the original
+  // unsuffixed file (backward compatibility byte-exact), every other lane
+  // carries its suffix. A hash collision across lanes is impossible to exploit
+  // wrongly because each lane only ever reads its own file.
+  const p = path.join(converterRoot, `fragment-ledger-${lang}.json`);
   if (!fs.existsSync(p)) return { entries: {} };
   return { entries: (JSON.parse(fs.readFileSync(p, "utf8")) as { entries: Record<string, FragmentEntry> }).entries ?? {} };
 }
