@@ -1,0 +1,22 @@
+// DeriveMessageKey — the 32-byte generation key:
+// HMAC-SHA256(utf8(partA), `${partB}:${generation}`) as raw bytes.
+//
+// The algorithm is the contract: HMAC-SHA256 output is defined by the
+// algorithm, not the library — byte-parity is a mathematical fact, verified
+// against the golden fixture by the conformance harness. Generation is a
+// small integer counter on the wire; the decimal rendering is the plain
+// integer form in every language, so the message bytes are byte-identical
+// to the reference template `${partB}:${generation}`.
+//
+// The reference async shape exists solely because Web Crypto is a promise
+// engine — HMAC-SHA256 is a synchronous CPU primitive, so the converted
+// surface is sync: an engine-binding adaptation, never a semantic one.
+// hmac.New accepts keys of any length by algorithm definition and Write
+// never errors — the derivation is infallible by construction, exactly
+// like the reference whose only rejection path is the key import of a
+// well-formed byte string (infallible in practice).
+func DeriveMessageKey(partA, partB string, generation int64) []byte {
+	mac := hmac.New(sha256.New, []byte(partA))
+	mac.Write([]byte(partB + ":" + strconv.FormatInt(generation, 10)))
+	return mac.Sum(nil)
+}

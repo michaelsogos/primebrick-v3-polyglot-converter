@@ -14,6 +14,90 @@
       "fragmentFile": "fragments/ext-json.SerializeExtJSON.gofragment",
       "motivation": "engine-binding residual: the TS body is a JSON.rawJSON feature-detection workaround plus a json-bigint fallback \u2014 neither engine exists in go. T1/T2 conversion is impossible by construction (the source semantics ARE the host engine). The fragment is the idiomatic serializer over the closed typed Value model: bigint bare digits, the printFloat policy layer over strconv byte-exact ECMAScript Number::toString for finite float64 (measured arbitration GO-W02 \u2014 250,215 doubles, zero digit divergences), null for non-finite mirroring JSON.stringify, exact reference escape table, the space pretty-print mirror with the ECMA 10-space cap. Decimal/Instant degrade through the single Value.ToWire mechanism defined once on the value model. The fragment bundles the file-scope write machinery (writeValue/writeObject/writeString/printFloat/newlineIndent) \u2014 same bundling doctrine as the parse fragment.",
       "pipelineVersion": "0.1.0-go-w03"
+    },
+    "f64919b4018c0080": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "ENVELOPE_MARKER",
+      "fragmentFile": "fragments/message-envelope.ENVELOPE_MARKER.gofragment",
+      "motivation": "the wire marker constant converts as an untyped go const \u2014 deterministic data; untyped so it composes in every numeric context (struct fields, comparisons, bigint wire assembly) exactly like the reference numeric literal",
+      "pipelineVersion": "0.1.0-go-w03"
+    },
+    "bb4f90cd87833c37": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "MessageEnvelope",
+      "fragmentFile": "fragments/message-envelope.MessageEnvelope.gofragment",
+      "motivation": "the wire-shape interface converts as a typed struct carrier with int64 counters \u2014 enc/gen materialize as bigint on the wire and convert into the small-counter domain at the consumption seam. No struct tags exist by construction: the wire assembly never serializes the struct, the contractual shape is built through the ext-json codec",
+      "pipelineVersion": "0.1.0-go-w03"
+    },
+    "dc31b662742e7c32": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "OpenedEnvelope",
+      "fragmentFile": "fragments/message-envelope.OpenedEnvelope.gofragment",
+      "motivation": "the opened-frame interface converts as a struct \u2014 headers travel as an insertion-ordered pair slice because object insertion order is contractual on the wire and go has no ordered map (a map[string]string would lose the contract). The fragment bundles the HeaderPair type \u2014 the pair slice is the shape of the opened frame, no reference counterpart exists because the reference Record carries order implicitly",
+      "pipelineVersion": "0.1.0-go-w03"
+    },
+    "459eb58aede1e109": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "isEnvelope",
+      "fragmentFile": "fragments/message-envelope.isEnvelope.gofragment",
+      "motivation": "the type guard converts over the closed typed Value model. The fragment bundles the numericAsInt64 seam helper \u2014 the mirror of the reference Number() coercion restricted to the small-counter integer domain (enc/gen are generation counters): bigint within int64 range, integral float64 within int64 range, everything else rejected never truncated. Documented domain reading mirror of the rs lane: the reference guard technically accepts non-integral numeric gen, the strict guard rejects at the boundary \u2014 both paths reject the envelope, the corpus never exercises non-integral generations",
+      "pipelineVersion": "0.1.0-go-w03"
+    },
+    "01d367273778789f": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "sealEnvelope",
+      "fragmentFile": "fragments/message-envelope.sealEnvelope.gofragment",
+      "motivation": "the seal converts sync \u2014 the reference async shape exists solely because Web Crypto is a promise engine, never a semantic property. Zero-dependency verdict GO-W04: crypto/aes+crypto/cipher stdlib carry the identical ciphertext\u2016tag concatenation layout the reference assembles. The error channel is explicit (the reference promise can reject on bad key/entropy) \u2014 never a panic in library code; the contract error taxonomy stays open-path only. The fragment bundles the file-scope machinery shared with rewrap: randomNonce (crypto/rand OS-randomness, the exact crypto.getRandomValues entropy source), aesGcmSeal, wireAssembly (contractual key order enc/gen/iv/data through the insertion-ordered codec)",
+      "pipelineVersion": "0.1.0-go-w03"
+    },
+    "a9792911c96cee96": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "MessageKeyUnknownError",
+      "fragmentFile": "fragments/message-envelope.MessageKeyUnknownError.gofragment",
+      "motivation": "the error class converts as a typed go error carrying the generation \u2014 go error discipline is errors.As on typed errors, so the rs-lane merge into a single error channel has no structural justification here. Error() text byte-exact with the reference message \u2014 the fabric matches on these codes, they are wire contract never cosmetic text",
+      "pipelineVersion": "0.1.0-go-w03"
+    },
+    "bfe594eb16d25ecd": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "MessagePlaintextRejectedError",
+      "fragmentFile": "fragments/message-envelope.MessagePlaintextRejectedError.gofragment",
+      "motivation": "the error class converts as a typed go error \u2014 byte-exact contract text. Never thrown inside this module exactly like the reference (the plumbing layer raises it when the guard fails); the type converts because it is part of the exported contract surface consumers use",
+      "pipelineVersion": "0.1.0-go-w03"
+    },
+    "702cd9518ad0ee41": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "MessageIntegrityViolationError",
+      "fragmentFile": "fragments/message-envelope.MessageIntegrityViolationError.gofragment",
+      "motivation": "the error class converts as a typed go error \u2014 byte-exact contract text. Raised on the open path for every decryption failure class (malformed base64 wire fields, wrong iv shape, bad key, tag mismatch) \u2014 the exact mirror of the reference try/catch that maps the whole decrypt attempt onto the single contract rejection",
+      "pipelineVersion": "0.1.0-go-w03"
+    },
+    "7d34599f964cb370": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "decryptRawPlaintext",
+      "fragmentFile": "fragments/message-envelope.decryptRawPlaintext.gofragment",
+      "motivation": "the module-internal decrypt converts package-private (lowercase) \u2014 the reference visibility structure is structure, never decoration; the manifest validation learned camelCase for reference-internal symbols this wave (GO-W04). The fragment bundles base64ToBytesStrict and aesGcmOpen file-scope machinery. Documented observably-convergent tolerance gap: the reference lenient base64 decoder silently drops invalid characters in quad positions 2/3, the strict stdlib decode rejects earlier \u2014 the divergence is unobservable through the contract because wrong bytes never pass GCM authentication. Plaintext conversion preserves the exact bytes (go strings are byte sequences) \u2014 the best fidelity for the rewrap byte-identity contract",
+      "pipelineVersion": "0.1.0-go-w03"
+    },
+    "9a0d5dc70c385c38": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "openEnvelope",
+      "fragmentFile": "fragments/message-envelope.openEnvelope.gofragment",
+      "motivation": "the open converts sync over the typed value model. Reference fidelity choices documented in the fragment: the parse error of an authenticated-but-malformed frame propagates UNMAPPED (the reference never catches it \u2014 the rs lane chose to map it, this port mirrors the reference exactly); a non-object frame degrades to the empty opened shape like the reference unchecked cast; non-string header values drop at the typed-surface seam (the reference Record type declares them impossible)",
+      "pipelineVersion": "0.1.0-go-w03"
+    },
+    "0a0013139fbc561e": {
+      "module": "src/nats/message-envelope.ts",
+      "symbol": "rewrapEnvelope",
+      "fragmentFile": "fragments/message-envelope.rewrapEnvelope.gofragment",
+      "motivation": "the KMS ReEncrypt primitive converts sync \u2014 decrypt and re-encrypt the EXACT same plaintext bytes under the new generation, never parsed never re-serialized. Byte-identity holds through the exact-bytes plaintext conversion documented in the decryptRawPlaintext fragment",
+      "pipelineVersion": "0.1.0-go-w03"
+    },
+    "bb05bb881b6ec107": {
+      "module": "src/nats/message-key-provider.ts",
+      "symbol": "deriveMessageKey",
+      "fragmentFile": "fragments/message-key-provider.deriveMessageKey.gofragment",
+      "motivation": "the derivation converts as crypto/hmac+crypto/sha256 stdlib \u2014 zero-dependency verdict GO-W04. HMAC-SHA256 output is defined by the algorithm, not the library: byte-parity is a mathematical fact. The generation decimal rendering is the plain integer form (strconv.FormatInt) \u2014 byte-identical to the reference template for the small-counter domain. Infallible by construction: hmac accepts keys of any length, Write never errors",
+      "pipelineVersion": "0.1.0-go-w03"
     }
   }
 }

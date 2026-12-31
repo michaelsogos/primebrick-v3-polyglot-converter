@@ -1,0 +1,79 @@
+// randomNonce — fresh random 12-byte nonce: crypto/rand OS-randomness,
+// exactly the entropy source the reference draws from
+// crypto.getRandomValues. Bundled here because the seal path is its sole
+// consumer family (seal and rewrap).
+func randomNonce() ([]byte, error) {
+	iv := make([]byte, 12)
+	if _, err := io.ReadFull(rand.Reader, iv); err != nil {
+		return nil, err
+	}
+	return iv, nil
+}
+
+// aesGcmSeal — AES-256-GCM seal: returns ciphertext‖tag in one buffer,
+// byte-exact with the reference assembly (Web Crypto emits the same
+// concatenation by construction, and the go AEAD interface defines the
+// identical layout). The key import exists once per operation here — the
+// reference WeakMap cache is performance machinery of the provider seam
+// (inventory row 27), never semantics of the derivation. Bundled as
+// file-scope machinery shared by seal and rewrap.
+func aesGcmSeal(key, iv, plaintext []byte) ([]byte, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	if len(iv) != gcm.NonceSize() {
+		return nil, fmt.Errorf("aes-gcm: iv is %d bytes, the wire contract is %d", len(iv), gcm.NonceSize())
+	}
+	return gcm.Seal(nil, iv, plaintext, nil), nil
+}
+
+// wireAssembly — the wire assembly shared by seal and rewrap: ext-json
+// object in the contractual key order enc/gen/iv/data. enc/gen travel as
+// BigInt values — the wire contract materializes integer counters as
+// bigint on parse, and the bare-digits rendering is byte-identical on
+// serialize. Unpadded base64url is byte-exact with the reference
+// Buffer.toString("base64url") parity contract.
+func wireAssembly(generation int64, iv, sealed []byte) string {
+	obj := NewOrderedObject()
+	obj.Set("enc", BigInt(big.NewInt(EnvelopeMarker)))
+	obj.Set("gen", BigInt(big.NewInt(generation)))
+	obj.Set("iv", Str(base64.RawURLEncoding.EncodeToString(iv)))
+	obj.Set("data", Str(base64.RawURLEncoding.EncodeToString(sealed)))
+	return SerializeExtJSON(Object(obj))
+}
+
+// SealEnvelope — seal payload + sensitive headers into the wire envelope
+// string. key is the 32-byte generation key from the key provider; the iv
+// is freshly random per message. The plaintext frame is
+// extJsonStringify({p, h}) exactly like the reference. The reference async
+// shape exists solely because Web Crypto is a promise engine — the go
+// surface is sync, an engine-binding adaptation never a semantic one.
+// Error channel honesty: the reference promise CAN reject (bad key
+// length, entropy failure) — the go surface makes the same channel
+// explicit instead of panicking in library code; the errors here are
+// programmer/entropy domain violations, never contract error types (the
+// contract taxonomy belongs to the open path).
+func SealEnvelope(key []byte, generation int64, payload Value, headers []HeaderPair) (string, error) {
+	iv, err := randomNonce()
+	if err != nil {
+		return "", err
+	}
+	frame := NewOrderedObject()
+	frame.Set("p", payload)
+	h := NewOrderedObject()
+	for _, hp := range headers {
+		h.Set(hp.Key, Str(hp.Value))
+	}
+	frame.Set("h", Object(h))
+	plaintext := SerializeExtJSON(Object(frame))
+	sealed, err := aesGcmSeal(key, iv, []byte(plaintext))
+	if err != nil {
+		return "", err
+	}
+	return wireAssembly(generation, iv, sealed), nil
+}

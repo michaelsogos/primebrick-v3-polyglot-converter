@@ -67,6 +67,123 @@
           "detail": "T3 fragment woven — go-ledger hash 270f7fa7eac4abce — engine-binding residual: the TS body is a JSON"
         }
       ]
+    },
+    {
+      "source": "src/nats/message-envelope.ts",
+      "targetFile": "internal/generated/messageenvelope.go",
+      "symbols": [
+        {
+          "name": "ENVELOPE_MARKER",
+          "status": "fragment",
+          "detail": "T3 fragment woven — go-ledger hash f64919b4018c0080 — the wire marker constant converts as an untyped go const — deterministic data; untyped so it composes in every numeric context (struct fields, comparisons, bigint wire assembly) exactly like the reference numeric literal"
+        },
+        {
+          "name": "IV_BYTES",
+          "status": "excluded",
+          "detail": "the size is woven inside the seal-path fragments — cipher.NewGCM carries NonceSize()=12 for the standard construction and the iv length is validated at the seam; an exported constant would be dead text with no consumer (the typed-evaporation of the rs lane has no type-level counterpart in go, the motivation is the same dead-text one)"
+        },
+        {
+          "name": "TAG_BYTES",
+          "status": "excluded",
+          "detail": "the tag size never appears in the port — the go AEAD interface appends and verifies the tag internally by construction (Overhead()=16), the constant exists in the reference only to document the concatenation layout"
+        },
+        {
+          "name": "MessageEnvelope",
+          "status": "fragment",
+          "detail": "T3 fragment woven — go-ledger hash bb4f90cd87833c37 — the wire-shape interface converts as a typed struct carrier with int64 counters — enc/gen materialize as bigint on the wire and convert into the small-counter domain at the consumption seam"
+        },
+        {
+          "name": "OpenedEnvelope",
+          "status": "fragment",
+          "detail": "T3 fragment woven — go-ledger hash dc31b662742e7c32 — the opened-frame interface converts as a struct — headers travel as an insertion-ordered pair slice because object insertion order is contractual on the wire and go has no ordered map (a map[string]string would lose the contract)"
+        },
+        {
+          "name": "isEnvelope",
+          "status": "fragment",
+          "detail": "T3 fragment woven — go-ledger hash 459eb58aede1e109 — the type guard converts over the closed typed Value model"
+        },
+        {
+          "name": "sealEnvelope",
+          "status": "fragment",
+          "detail": "T3 fragment woven — go-ledger hash 01d367273778789f — the seal converts sync — the reference async shape exists solely because Web Crypto is a promise engine, never a semantic property"
+        },
+        {
+          "name": "MessageKeyUnknownError",
+          "status": "fragment",
+          "detail": "T3 fragment woven — go-ledger hash a9792911c96cee96 — the error class converts as a typed go error carrying the generation — go error discipline is errors"
+        },
+        {
+          "name": "MessagePlaintextRejectedError",
+          "status": "fragment",
+          "detail": "T3 fragment woven — go-ledger hash bfe594eb16d25ecd — the error class converts as a typed go error — byte-exact contract text"
+        },
+        {
+          "name": "MessageIntegrityViolationError",
+          "status": "fragment",
+          "detail": "T3 fragment woven — go-ledger hash 702cd9518ad0ee41 — the error class converts as a typed go error — byte-exact contract text"
+        },
+        {
+          "name": "decryptRawPlaintext",
+          "status": "fragment",
+          "detail": "T3 fragment woven — go-ledger hash 7d34599f964cb370 — the module-internal decrypt converts package-private (lowercase) — the reference visibility structure is structure, never decoration; the manifest validation learned camelCase for reference-internal symbols this wave (GO-W04)"
+        },
+        {
+          "name": "openEnvelope",
+          "status": "fragment",
+          "detail": "T3 fragment woven — go-ledger hash 9a0d5dc70c385c38 — the open converts sync over the typed value model"
+        },
+        {
+          "name": "rewrapEnvelope",
+          "status": "fragment",
+          "detail": "T3 fragment woven — go-ledger hash 0a0013139fbc561e — the KMS ReEncrypt primitive converts sync — decrypt and re-encrypt the EXACT same plaintext bytes under the new generation, never parsed never re-serialized"
+        }
+      ]
+    },
+    {
+      "source": "src/nats/message-key-provider.ts",
+      "targetFile": "internal/generated/messagekeyprovider.go",
+      "symbols": [
+        {
+          "name": "MESSAGE_KEY_PART_A",
+          "status": "excluded",
+          "detail": "the root key-material constant is consumed exclusively by the row-27 provider shell — it converts with that surface when inventory row 27 (message-key-provider) lands; the derivation takes partA as a parameter, so nothing in this module's converted surface references it"
+        },
+        {
+          "name": "MessageKeyMaterial",
+          "status": "excluded",
+          "detail": "the material shape is the PG-row binding of the row-27 provider shell — same deferral as the constant; no converted consumer exists in this module"
+        },
+        {
+          "name": "deriveMessageKey",
+          "status": "fragment",
+          "detail": "T3 fragment woven — go-ledger hash bb05bb881b6ec107 — the derivation converts as crypto/hmac+crypto/sha256 stdlib — zero-dependency verdict GO-W04"
+        },
+        {
+          "name": "MessageKeyMaterialReader",
+          "status": "excluded",
+          "detail": "reader type alias of the row-27 MessageKeyProvider class machinery — same deferral, mirror of the cs/rs lane exclusions"
+        },
+        {
+          "name": "MessageKeyProvider",
+          "status": "excluded",
+          "detail": "runtime async machinery (PG reader port, debounce, cache) — its conformance surface is inventory row 27 message-key-provider; converts with that surface, mirror of the cs/rs lane exclusions"
+        },
+        {
+          "name": "activeMessageKeyProvider",
+          "status": "excluded",
+          "detail": "singleton registry backing field — same row-27 runtime machinery deferral, mirror of the rs lane exclusion"
+        },
+        {
+          "name": "setMessageKeyProvider",
+          "status": "excluded",
+          "detail": "process-lifetime singleton wiring of the provider machinery — same row-27 deferral"
+        },
+        {
+          "name": "getMessageKeyProvider",
+          "status": "excluded",
+          "detail": "process-lifetime singleton wiring of the provider machinery — same row-27 deferral"
+        }
+      ]
     }
   ]
 }

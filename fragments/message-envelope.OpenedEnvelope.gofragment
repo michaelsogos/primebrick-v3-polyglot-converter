@@ -1,0 +1,21 @@
+// HeaderPair — one sensitive-header entry. Headers travel as an
+// insertion-ordered pair slice because object insertion order is
+// contractual on the wire (the round-trip re-serialization must reproduce
+// the frame byte-exactly) — a map[string]string would destroy the
+// contract. This type has no reference counterpart: the reference carries
+// Record<string,string> whose runtime object preserves insertion order
+// implicitly; go has no ordered map, so the order is made explicit in the
+// type. The fragment bundles it here because OpenedEnvelope is its
+// semantic owner — the pair slice is the shape of the opened frame.
+type HeaderPair struct {
+	Key   string
+	Value string
+}
+
+// OpenedEnvelope — the opened frame: business payload plus the sensitive
+// headers that travelled inside the ciphertext. Payload is the closed
+// typed Value model — never an open interface.
+type OpenedEnvelope struct {
+	Payload Value
+	Headers []HeaderPair
+}
