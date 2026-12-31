@@ -1835,6 +1835,177 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       }
     }
     // carrier member access — every type shape that converts to a named
+    // CS-W68 wave-2k — object-mirror tree proofs for member access. Three
+    // positive proofs, never a blanket: the receiver value IS an ext-json
+    // tree at runtime whatever the reference static type claims.
+    // (a) rowsTreeOrigin — the mirror query boundary is non-generic: rows
+    //     materialize from the wire as trees ALWAYS; the carrier materializes
+    //     only at object-literal boundaries (wave-2i F2). A receiver born
+    //     from `.rows` element access — directly, through a var copy, through
+    //     an as-cast, or as the element parameter of a rows-callback lambda —
+    //     is a tree even when its shape matches a registered frame (the
+    //     measured SeqAllocationFrame/UuidFrame false-carrier family at
+    //     Repository.cs row.first/r.uuid).
+    // (b) mixedUnionTree — a union whose non-nullish constituents are NOT all
+    //     object types never materializes the flattened carrier (wave-2i
+    //     object-only proof, inverted): the mirror collapses to object — the
+    //     measured `string | ({uuid} & ...)` s.at family.
+    // (c) intersectionTree — an intersection the carrier oracle does not
+    //     resolve (mapType null) collapses to object per the ratified
+    //     type-positions doctrine — the measured TResult & {_total_records}
+    //     family. Intersections that DO resolve (SequenceBound → SequenceDecl)
+    //     stay carrier — same oracle, same truth as the signature emission.
+    const w2kUnwrap = (n: import("ts-morph").Node): import("ts-morph").Node => {
+      let cur = n;
+      for (;;) {
+        const k = cur.getKind();
+        if (k === SyntaxKind.ParenthesizedExpression) {
+          cur = (cur as import("ts-morph").ParenthesizedExpression).getExpression();
+        } else if (k === SyntaxKind.AsExpression) {
+          cur = (cur as import("ts-morph").AsExpression).getExpression();
+        } else if (k === SyntaxKind.NonNullExpression) {
+          cur = (cur as import("ts-morph").NonNullExpression).getExpression();
+        } else {
+          return cur;
+        }
+      }
+    };
+    const w2kIsRowsAccess = (n: import("ts-morph").Node): boolean => {
+      // the authored materialization assertion — `(res.rows as Array<Shape>)`
+      // IS the reference author's own carrier claim (the measured ram-index
+      // warm scan): the mirror honors it — elements type per the assertion,
+      // never trees. Bounded to assertions whose element resolves to a real
+      // carrier: assertions to Record/type-param/intersection elements keep
+      // the tree truth (the elements stay object in the mirror either way).
+      const u0 = w2kUnwrap(n);
+      if (u0.getKind() === SyntaxKind.PropertyAccessExpression
+        && (u0 as import("ts-morph").PropertyAccessExpression).getName() === "rows") return true;
+      if (u0.getKind() === SyntaxKind.ElementAccessExpression) {
+        return w2kIsRowsAccess((u0 as import("ts-morph").ElementAccessExpression).getExpression());
+      }
+      return false;
+    };
+    const w2kHasCarrierAssertedChain = (n: import("ts-morph").Node): boolean => {
+      let cur: import("ts-morph").Node | undefined = n;
+      while (cur !== undefined) {
+        const k = cur.getKind();
+        if (k === SyntaxKind.AsExpression) {
+          const ae = cur as import("ts-morph").AsExpression;
+          const tn = ae.getTypeNode();
+          if (tn !== undefined) {
+            const at = ae.getType();
+            const el = at.isArray() ? at.getArrayElementType() : undefined;
+            if (el !== undefined) {
+              const elNorm = normalizeTypeShape(el.getText());
+              const elMapped = mapType(elNorm);
+              const elIsCarrier = elMapped !== null && (/^[A-Z]\w*$/.test(elMapped) || (elMapped.startsWith("global::PrimeBrick.") && !elMapped.includes("ExtJson")));
+              if (elIsCarrier && !el.isIntersection() && !el.isTypeParameter()) return true;
+            }
+          }
+        }
+        if (k === SyntaxKind.ParenthesizedExpression) {
+          cur = (cur as import("ts-morph").ParenthesizedExpression).getExpression();
+        } else if (k === SyntaxKind.AsExpression) {
+          cur = (cur as import("ts-morph").AsExpression).getExpression();
+        } else if (k === SyntaxKind.NonNullExpression) {
+          cur = (cur as import("ts-morph").NonNullExpression).getExpression();
+        } else {
+          break;
+        }
+      }
+      return false;
+    };
+    const rowsTreeOrigin = ((): boolean => {
+      const u = w2kUnwrap(objNode);
+      // direct element access on a rows chain — rows[0], r.rows[0], r.rows?.[0]
+      if (u.getKind() === SyntaxKind.ElementAccessExpression) {
+        const baseChain = (u as import("ts-morph").ElementAccessExpression).getExpression();
+        return w2kIsRowsAccess(baseChain) && !w2kHasCarrierAssertedChain(baseChain);
+      }
+      if (u.getKind() !== SyntaxKind.Identifier) return false;
+      const sym = (u as import("ts-morph").Identifier).getSymbol();
+      const decl = sym?.getDeclarations()?.[0];
+      if (decl === undefined) return false;
+      // var copy — const row = r.rows[0] (no authored annotation: an annotated
+      // variable carries the annotation's mirror truth, never the tree proof)
+      if (decl.getKind() === SyntaxKind.VariableDeclaration) {
+        const vd = decl as import("ts-morph").VariableDeclaration;
+        if (vd.getTypeNode() !== undefined) return false;
+        const init = vd.getInitializer();
+        if (init === undefined) return false;
+        const ui = w2kUnwrap(init);
+        if (ui.getKind() === SyntaxKind.ElementAccessExpression) {
+          const baseChain = (ui as import("ts-morph").ElementAccessExpression).getExpression();
+          return w2kIsRowsAccess(baseChain) && !w2kHasCarrierAssertedChain(baseChain);
+        }
+        return false;
+      }
+      // rows-callback lambda element — switched.rows.map((r) => r.uuid): the
+      // un-annotated parameter of an arrow passed to a call on a rows chain.
+      if (decl.getKind() === SyntaxKind.Parameter) {
+        const prm = decl as import("ts-morph").ParameterDeclaration;
+        if (prm.getTypeNode() !== undefined) return false;
+        const fn = prm.getParent();
+        if (fn === undefined || (fn.getKind() !== SyntaxKind.ArrowFunction && fn.getKind() !== SyntaxKind.FunctionExpression)) return false;
+        const fnParent = fn.getParent();
+        if (fnParent === undefined || fnParent.getKind() !== SyntaxKind.CallExpression) return false;
+        const callExpr = (fnParent as import("ts-morph").CallExpression).getExpression();
+        if (callExpr.getKind() !== SyntaxKind.PropertyAccessExpression) return false;
+        const lambdaChain = (callExpr as import("ts-morph").PropertyAccessExpression).getExpression();
+        return w2kIsRowsAccess(lambdaChain) && !w2kHasCarrierAssertedChain(lambdaChain);
+      }
+      return false;
+    })();
+    const mixedUnionTree = ((): boolean => {
+      if (rowsTreeOrigin) return false;
+      // the DECLARED type is the truth — control-flow narrowing never retypes
+      // the value (wave-2i doctrine): inside the typeof-guard the flow type
+      // prints the surviving constituent, but the mirror type of the receiver
+      // was fixed at its introduction — the mixed collapse is decided there.
+      // The measured position: `s` at repository.ts:1924 — inside the guard
+      // the flow type is the pure intersection, yet `s` IS the collapsed
+      // string|object union in the mirror (declared dir.seq type).
+      let rt = objNode.getType();
+      if (objNode.getKind() === SyntaxKind.Identifier) {
+        const dSym = (objNode as import("ts-morph").Identifier).getSymbol();
+        const dDecl = dSym?.getDeclarations()?.[0];
+        if (dDecl !== undefined) {
+          const dt = dDecl.getType();
+          if (dt.isUnion()) rt = dt;
+        }
+      }
+      if (!rt.isUnion()) return false;
+      const nonNullish = rt.getUnionTypes().filter((x) => !x.isUndefined() && !x.isNull());
+      if (nonNullish.length === 0) return false;
+      // genuinely MIXED only — at least one object constituent AND at least
+      // one non-object constituent. Pure primitive unions (string | undefined
+      // et al.) mirror to their scalar nullable, never a tree — the member
+      // access there belongs to the scalar channels, never GetOrNull.
+      // Intersections of object types count object-ish — the measured
+      // over-fire: WriteOptions<TEntity> | AuditableWriteOptions<TEntity>
+      // (the overload-union at repository.ts:2309) is all-objects
+      // semantically — AuditableWriteOptions is an intersection, never
+      // isObject-flagged, yet IS object data — the receiver materializes
+      // the carrier, direct access compiles green. The genuine mixed
+      // collapse keeps a true primitive constituent (string | {...}).
+      const objectish = (x: import("ts-morph").Type): boolean => x.isObject() || x.isIntersection();
+      return nonNullish.some(objectish) && !nonNullish.every(objectish);
+    })();
+    const intersectionTree = ((): boolean => {
+      if (rowsTreeOrigin || mixedUnionTree) return false;
+      const rt = objNode.getType();
+      if (!rt.isIntersection()) return false;
+      // CS-W68 wave-2k — bounded to type-parameter-involving intersections:
+      // the type parameter erases to object in the mirror always, so the
+      // intersection value IS a tree (the measured TResult & {_total_records}
+      // family). Named-type intersections are NOT collapsible proof — the
+      // measured over-fire: WriteOptions<any> prints intersection-shaped but
+      // IS a converted carrier class — direct access compiled green.
+      const parts = rt.getIntersectionTypes();
+      return parts.some((part) => part.isTypeParameter());
+    })();
+    const objectMirrorTree = rowsTreeOrigin || mixedUnionTree || intersectionTree;
+
     // carrier class (frame-registry object literals, type aliases, converted
     // interfaces — nullable unions stripped) has PascalCase fields: direct
     // access, never tree reads. MUST precede the anonymous-frame fallback:
@@ -1958,14 +2129,14 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           }
         }
       }
-      const isCarrier =
+      const isCarrier = !objectMirrorTree && (
         identityProbe !== null
         || (carrierMapped !== null && /^[A-Z]\w*$/.test(carrierMapped))
         || shellCarrierHit
         || frameExactHit
         || unifiedFrame !== null
         || declaredCarrierHit
-        || ctx.interfaceNames.has(normalized) || ctx.interfaceNames.has(simple);
+        || ctx.interfaceNames.has(normalized) || ctx.interfaceNames.has(simple));
       if (isCarrier) {
         // verbatim member names — D-CS5 'niente rename/DTO' applied to
         // carrier fields: conversion never renames structure. (Methods keep
@@ -2156,9 +2327,16 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     // anonymous-frame property reads — tree nodes asserted to an object
     // shape (`as { p, h }`): the frame IS a tree object at runtime; keyed
     // reads are missing-key-tolerant exactly like the record-access idiom.
-    if (objNode.getType().getText().trimStart().startsWith("{")) {
+    // CS-W68 wave-2k — the object-mirror tree proofs join the gate: rows-born
+    // receivers, mixed collapsed unions and unresolved intersections ARE the
+    // same tree physics, whatever the checker print starts with. Null-
+    // conditional receivers keep the question-dot semantics: the reference
+    // reads undefined where the mirror is null — never a throw.
+    if (objNode.getType().getText().trimStart().startsWith("{") || objectMirrorTree) {
       const casted: CsExpr = { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject", expr: convertExpr(objNode, ctx) };
-      const getCall: CsExpr = { kind: "call", target: { kind: "member", obj: casted, name: "GetOrNull" }, args: [str(propName)] };
+      const getCall: CsExpr = pa.hasQuestionDotToken()
+        ? { kind: "call", target: { kind: "condmember", obj: casted, name: "GetOrNull" }, args: [str(propName)] }
+        : { kind: "call", target: { kind: "member", obj: casted, name: "GetOrNull" }, args: [str(propName)] };
       // type-directed narrowing cast — the checker knows the member's array
       // shape at the access site; the stored mirror value IS the typed List
       // (arrays materialize as Lists in the mirror world). Without it the
