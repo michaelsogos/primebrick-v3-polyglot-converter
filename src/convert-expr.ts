@@ -22,7 +22,7 @@ import type { Expression, Node } from "ts-morph";
 import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr } from "./csharp-emit.js";
 import { emitExpr } from "./csharp-emit.js";
-import { csIdent, mapType, FRAME_SHAPES, frameShapeCarrier, frameCarrierReference, normalizeTypeText, registeredFrameShapes, genericCarrierStringParamPositions, resolveStructuralText } from "./transpile.js";
+import { csIdent, mapType, FRAME_SHAPES, frameShapeCarrier, frameCarrierReference, normalizeTypeText, registeredFrameShapes, genericCarrierStringParamPositions, resolveStructuralText, monomorphizedRecordValue } from "./transpile.js";
 import { mapDalMemberType, mapPublicMemberType } from "./support-emit.js";
 // circular by design — recursive-descent mutual recursion, deferred use only
 // (neither module touches the partner's exports at initialization time).
@@ -1868,7 +1868,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         }
         return names;
       })();
-      if (tpNames.includes(tpRecvText)) {
+      if (tpNames.includes(tpRecvText) && monomorphizedRecordValue(tpRecvText) === undefined) {
         const tpCall = call(
           { kind: "member", obj: raw("ShapeRead"), name: "MemberOrNull" },
           [convertExpr(objNode, ctx), str(propName)],
@@ -2595,7 +2595,8 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           }
           return names;
         })();
-        const isTypeParamValue = enclosingTypeParams.includes(valueText);
+        const isTypeParamValue = enclosingTypeParams.includes(valueText)
+          && monomorphizedRecordValue(valueText) === undefined;
         const isTreeValue = isTypeParamValue || (recordMatch !== null
           && (/^(unknown|any|object|\{\})$/.test(valueText) || valueText.includes("unknown") || valueText.includes("ExtJson")));
         if (!isTreeValue) {
@@ -2654,7 +2655,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           }
           return names;
         })();
-        const treeish = treeParams.includes(treeValue)
+        const treeish = (treeParams.includes(treeValue) && monomorphizedRecordValue(treeValue) === undefined)
           || /^(unknown|any|object|\{\})$/.test(treeValue) || treeValue.includes("unknown") || treeValue.includes("ExtJson");
         const treeParent = node.getParent();
         const questiondotParent = treeParent !== undefined

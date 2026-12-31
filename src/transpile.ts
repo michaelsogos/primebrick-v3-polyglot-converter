@@ -264,6 +264,35 @@ export function constName(name: string): string {
  *  mapType consumes the exact-text lookup; the structural unification
  *  machinery (convert-expr) parses the same shapes into field lists —
  *  never a second registry. */
+// CS-W68 wave-2p — measured monomorphization verdicts: type-param-valued
+// records whose instantiation is UNIQUE across the closed program. The
+// reference writes structural generics (`<T extends {shape}>(columns:
+// Record<string, T>)`) — TypeScript checks the shape at the call site, C#
+// has no structural constraints. The wave-G evaporation doctrine collapsed
+// them to the tree because the instantiation was unmeasured; the wave-2p
+// census measured it: exactly ONE concrete type flows through the door in
+// the whole program, so the mirror specializes — semantically exact in a
+// closed program, zero runtime cost, compile-enforced member accesses.
+// Fail-closed by construction: a second distinct instantiation breaks the
+// compile at that call site, forcing re-examination — never a silent
+// approximation. Keyed on the type-param name — uniqueness of the NAME
+// itself measured program-wide (TColumnMeta appears only in
+// field-write-path.ts:52-53, grep census).
+const MONOMORPHIZED_TYPE_PARAM_VALUES: ReadonlyMap<string, string> = new Map([
+  // partitionSecuredKeys<TColumnMeta extends { sqlName: string; fieldSecured?: boolean }>
+  // — 3 call sites measured (repository.ts:2223/4668/5694), ALL pass meta.columns
+  // typed Record<string, {propertyKey; sqlName; isKey; isUnique; ...}> — the shape
+  // the mirror materializes as EntityPersistenceColumnMeta (probe-exact frame).
+  ["TColumnMeta", "EntityPersistenceColumnMeta"],
+]);
+
+/** wave-2p — the monomorphization verdict for a type-param-valued record:
+ *  the concrete mirror carrier when the instantiation is measured unique,
+ *  undefined otherwise (the evaporation doctrine still applies). */
+export function monomorphizedRecordValue(valueText: string): string | undefined {
+  return MONOMORPHIZED_TYPE_PARAM_VALUES.get(valueText);
+}
+
 export const FRAME_SHAPES: readonly (readonly [string, string])[] = [
   ["{ tableSchema?: string; tableName?: string }", "EntitySchemaMeta"],
   ["{ schema: string; tableName: string }", "EntityTableCoordsFrame"],
@@ -277,6 +306,7 @@ export const FRAME_SHAPES: readonly (readonly [string, string])[] = [
   // columns-member normalization ternary). Emission is NOT duplicated:
   // the interface-conversion path owns the class; FRAME_CARRIERS never
   // carries this name.
+
   ["{ name: string; sort?: \"asc\" | \"desc\"; nulls?: \"first\" | \"last\" }", "IndexSpecColumn"],
   ["{ sqlName: string; value: string | null }", "SqlLiteralPair"],
   ["{ clause: string; visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }", "ReturningClauseFrame"],
@@ -796,7 +826,8 @@ export function mapType(typeText: string): string | null {
           // exist in the mirror world).
           const rawKey = recArgs.slice(0, rcommaAt).trim();
           const rk = rawKey === "symbol" ? (mapType(rawKey) ?? "object?") : "string";
-          const rv = mapType(rawVal) ?? "object?";
+          const monoRv = MONOMORPHIZED_TYPE_PARAM_VALUES.get(rawVal);
+          const rv = monoRv ?? mapType(rawVal) ?? "object?";
           return `global::System.Collections.Generic.Dictionary<${rk}, ${rv}>`;
         }
       }

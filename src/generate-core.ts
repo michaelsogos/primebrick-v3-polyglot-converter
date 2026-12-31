@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Project, SyntaxKind } from "ts-morph";
 import type { ConversionManifest, ConversionTarget } from "./manifest.js";
-import { analyzeModule, mapType, constName, resolveTypeViaChecker, resolveStructuralText, csIdent, pascal, registerStringUnionAliases, isStringUnionAlias, registerAliasedTypeMirrors, aliasedTypeMirror, registerFrameShapeCarriers, resetFrameShapeCarriers, setCurrentTargetNamespace, registerGenericCarrierStringParams, resetGenericCarrierStringParams, registerGenericCarrierNotnullParams, frameShapeCarrier, frameCarrierNameInUse, type FrameShapeEntry, type FrameShapeMember } from "./transpile.js";
+import { analyzeModule, mapType, constName, resolveTypeViaChecker, resolveStructuralText, csIdent, pascal, registerStringUnionAliases, isStringUnionAlias, registerAliasedTypeMirrors, aliasedTypeMirror, registerFrameShapeCarriers, resetFrameShapeCarriers, setCurrentTargetNamespace, registerGenericCarrierStringParams, resetGenericCarrierStringParams, registerGenericCarrierNotnullParams, frameShapeCarrier, frameCarrierNameInUse, type FrameShapeEntry, type FrameShapeMember, monomorphizedRecordValue } from "./transpile.js";
 import { normalizeTypeText, typeNodeToCs } from "./convert-stmt.js";
 import { emitSkeleton, fingerprintSource, parseMapInitializer, parseWeakMapInitializer, analyzeBehavioralConst, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature, arrowConstSignature, convertArrowConstBody } from "./convert-module.js";
@@ -1133,7 +1133,12 @@ ${bodyText}    }
     const fnTypeParamFills = fn.getTypeParameters().map((tp) => {
       const c = tp.getType().getConstraint();
       const stringish = c !== undefined && (c.isString() || (c.isIntersection() && c.getIntersectionTypes().some((m) => m.isString())));
-      return { name: tp.getName(), fill: stringish ? "string" : "unknown" };
+      // wave-2p — measured monomorphization: a type param whose instantiation
+      // is unique across the closed program fills with the concrete carrier,
+      // never unknown — the evaporation doctrine evolves: unmeasured was the
+      // honest collapse, measured-unique is exact specialization.
+      const mono = monomorphizedRecordValue(tp.getName());
+      return { name: tp.getName(), fill: stringish ? "string" : (mono ?? "unknown") };
     });
     const evaporateTypeParams = (text: string): string => {
       let out = text;
