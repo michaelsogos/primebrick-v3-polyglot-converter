@@ -10,7 +10,7 @@ import { Project, SyntaxKind } from "ts-morph";
 import type { ConversionManifest, ConversionTarget } from "./manifest.js";
 import { analyzeModule, mapType, constName, resolveTypeViaChecker, resolveStructuralText, csIdent, pascal, registerStringUnionAliases, isStringUnionAlias, registerAliasedTypeMirrors, aliasedTypeMirror, registerFrameShapeCarriers, resetFrameShapeCarriers, setCurrentTargetNamespace, registerGenericCarrierStringParams, resetGenericCarrierStringParams, registerGenericCarrierNotnullParams, frameShapeCarrier, frameCarrierNameInUse, type FrameShapeEntry, type FrameShapeMember } from "./transpile.js";
 import { normalizeTypeText, typeNodeToCs } from "./convert-stmt.js";
-import { emitSkeleton, fingerprintSource, parseMapInitializer, parseWeakMapInitializer, type MemberEmission } from "./skeleton-emit.js";
+import { emitSkeleton, fingerprintSource, parseMapInitializer, parseWeakMapInitializer, analyzeBehavioralConst, type MemberEmission } from "./skeleton-emit.js";
 import { convertFunctionBody, restructureClosures, internalSignature, arrowConstSignature, convertArrowConstBody } from "./convert-module.js";
 import { convertInstanceClass, analyzeInlineIntersection } from "./convert-class.js";
 import { ConversionUnsupported, type NumKind } from "./convert-expr.js";
@@ -1631,6 +1631,16 @@ ${bodyText}    }
     const constExclusion = target.exclusions?.[c.name];
     if (constExclusion) {
       coverageSymbols.push({ name: c.name, status: "excluded", detail: constExclusion });
+      continue;
+    }
+    // CS-W68 wave-2n M2 — behavioral object-literal consts are NOT namespace-pass
+    // material (the pass owns exported AsExpression data objects; the noop-port
+    // idiom is an internal annotated literal). The verdict must fire BEFORE the
+    // object-literal skip below or the const falls in the gap: skipped here and
+    // never counted by the namespace pass — invisible coverage. ONE predicate,
+    // shared verbatim with the emission branch.
+    if (c.initializerKind === "ObjectLiteralExpression" && analyzeBehavioralConst(c) !== null) {
+      coverageSymbols.push({ name: c.name, status: "converted", detail: "behavioral object-literal const — noop-port implementation synthesis" });
       continue;
     }
     if (c.initializerKind === "ObjectLiteralExpression") continue; // the namespace pass owns object-literal consts — never double-count

@@ -595,8 +595,7 @@
         "finalizeReturningRow": "RepositoryOps.FinalizeReturningRow"
       },
       "exclusions": {
-        "Queryable": "driver-boundary seam \u00e2\u20ac\u201d hand-written native shell per the ratified MG2 design (recording fake in testee, Npgsql thin shell live); the generated references resolve to the shell type verbatim",
-        "noopLogger": "LoggerPort engine-port binding \u00e2\u20ac\u201d the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
+        "Queryable": "driver-boundary seam \u00e2\u20ac\u201d hand-written native shell per the ratified MG2 design (recording fake in testee, Npgsql thin shell live); the generated references resolve to the shell type verbatim"
       }
     },
     {

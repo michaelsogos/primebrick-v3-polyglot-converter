@@ -12,6 +12,51 @@ import { SyntaxKind } from "ts-morph";
 import { constName, csIdent, mapType, pascal } from "./transpile.js";
 import { emitStatements, type CsStmt } from "./csharp-emit.js";
 import { typeNodeToCs } from "./convert-stmt.js";
+import { portMethodSignature } from "./support-emit.js";
+
+/** CS-W68 wave-2n M2 — the behavioral object-literal const detection, ONE
+ *  predicate shared verbatim between the emission branch (below) and the
+ *  coverage verdict (generate-core): a module const annotated with an
+ *  interface type, initialized by an object literal whose members are ALL
+ *  empty-bodied method shorthands, over an interface whose members are ALL
+ *  void-returning method signatures. The measured family is the noop-port
+ *  idiom (noopLogger census); non-empty bodies and Task returns are
+ *  unmeasured territory — the predicate rejects them and coverage stays
+ *  honestly loud, never an approximated conversion. */
+export function analyzeBehavioralConst(c: { readonly name: string; readonly initializerKind?: string; readonly declNode?: import("ts-morph").VariableDeclaration }): { readonly interfaceName: string; readonly methods: readonly import("ts-morph").MethodSignature[] } | null {
+  if (c.initializerKind !== "ObjectLiteralExpression") return null;
+  const decl = c.declNode;
+  if (decl === undefined) return null;
+  const typeNode = decl.getTypeNode();
+  if (typeNode === undefined) return null;
+  const ifaceType = typeNode.getType();
+  const ifaceSym = ifaceType.getSymbol() ?? ifaceType.getAliasSymbol();
+  const ifaceDecl = (ifaceSym?.getDeclarations() ?? []).find((d) => d.getKind() === SyntaxKind.InterfaceDeclaration) as import("ts-morph").InterfaceDeclaration | undefined;
+  if (ifaceDecl === undefined) return null;
+  const members = ifaceDecl.getMembers();
+  if (members.length === 0 || !members.every((m) => m.getKind() === SyntaxKind.MethodSignature)) return null;
+  const methods = members.map((m) => m as import("ts-morph").MethodSignature);
+  // void-only bounded shape — a Task-returning noop would need CompletedTask
+  // plumbing nobody measured; loud rejection, never approximation.
+  if (!methods.every((m) => (m.getReturnTypeNode()?.getText() ?? "void") === "void")) return null;
+  const init = decl.getInitializer();
+  if (init === undefined || init.getKind() !== SyntaxKind.ObjectLiteralExpression) return null;
+  const props = (init as import("ts-morph").ObjectLiteralExpression).getProperties();
+  if (props.length === 0) return null;
+  const shorthandNames = new Set<string>();
+  for (const prop of props) {
+    if (prop.getKind() !== SyntaxKind.MethodDeclaration) return null;
+    const md = prop as import("ts-morph").MethodDeclaration;
+    const body = md.getBody();
+    if (body === undefined || (body as import("ts-morph").Block).getStatements().length > 0) return null;
+    shorthandNames.add(md.getName());
+  }
+  // exact coverage — every interface member noop-implemented in the literal,
+  // nothing missing (the reference compile proves no extras exist).
+  if (!methods.every((m) => shorthandNames.has(m.getName()))) return null;
+  return { interfaceName: ifaceDecl.getName(), methods };
+}
+
 
 /**
  * round-15 W-F increment-4 — the WeakMap registration-store initializer
@@ -510,6 +555,27 @@ export function emitSkeleton(input: SkeletonInput): string {
             const cn = constName(c.name);
             const body = entries.map(([k, v]) => `[${JSON.stringify(k)}] = ${v}`).join(", ");
             out.push(`    private static readonly global::System.Collections.Generic.Dictionary<string, int> ${cn} = new global::System.Collections.Generic.Dictionary<string, int> { ${body} };\n`);
+            anyConst = true;
+          }
+        }
+        // CS-W68 wave-2n M2 — behavioral object-literal consts: the noop-port
+        // idiom. The reference annotates the literal with the port interface
+        // and implements every member as an empty shorthand — the mirror is
+        // a nested private implementation class (member signatures from the
+        // ONE port-signature table, never a second reading) plus the static
+        // readonly singleton instance. internal visibility: module consts
+        // cross classes inside the assembly (the Repository census).
+        {
+          const behavioral = analyzeBehavioralConst(c);
+          if (behavioral !== null) {
+            const cn = constName(c.name);
+            out.push(`    private sealed class ${cn}Impl : ${behavioral.interfaceName}\n    {\n`);
+            for (const m of behavioral.methods) {
+              const sig = portMethodSignature(m);
+              out.push(`        public ${sig.csReturn} ${m.getName()}(${sig.parts.join(", ")}) { }\n`);
+            }
+            out.push(`    }\n`);
+            out.push(`    internal static readonly ${behavioral.interfaceName} ${cn} = new ${cn}Impl();\n`);
             anyConst = true;
           }
         }

@@ -2406,6 +2406,35 @@ export function convertStringEnum(enumDecl: import("ts-morph").EnumDeclaration):
  * as C# interfaces verbatim: reference member names never rename (D-CS5),
  * variadic `...args` mirrors to `params object?[]`, Promise<void> → Task.
  */
+/** ONE TABLE — the port method signature mapping, shared verbatim between the
+ *  interface declaration emission (convertPortInterface) and the behavioral
+ *  object-literal implementation synthesis (wave-2n M2): the implementation
+ *  member must match the interface member byte-exact, never a second
+ *  interpretation of the same reference shape. */
+export function portMethodSignature(method: import("ts-morph").MethodSignature): { readonly csReturn: string; readonly parts: string[] } {
+  const returnText = method.getReturnTypeNode()?.getText() ?? "void";
+  let csReturn: string;
+  if (returnText === "Promise<void>") csReturn = "global::System.Threading.Tasks.Task";
+  else if (/^Promise<.+>$/.test(returnText)) {
+    const inner = returnText.slice(8, -1);
+    csReturn = `global::System.Threading.Tasks.Task<${mapDalMemberType(inner, true).replace(/\?$/, "")}>`;
+  } else if (returnText === "void") csReturn = "void";
+  else csReturn = mapDalMemberType(returnText, true).replace(/\?$/, "");
+  const parts: string[] = [];
+  for (const param of method.getParameters()) {
+    const pname = param.getName();
+    const escaped = /^params$|^ref$|^out$|^in$|^event$/.test(pname) ? `@${pname}` : pname;
+    const ptype = param.getTypeNode()?.getText() ?? "unknown";
+    if (param.getDotDotDotToken() !== undefined) {
+      parts.push(`params object?[] ${escaped}`);
+    } else {
+      const mapped = mapDalMemberType(ptype, param.hasQuestionToken());
+      parts.push(`${mapped} ${escaped}`);
+    }
+  }
+  return { csReturn, parts };
+}
+
 export function convertPortInterface(iface: import("ts-morph").InterfaceDeclaration): string {
   const name = iface.getName();
   const lines: string[] = [];
@@ -2416,26 +2445,9 @@ export function convertPortInterface(iface: import("ts-morph").InterfaceDeclarat
       throw new Error(`port interface ${name} carries a non-method member — outside the port idiom`);
     }
     const method = memberItem as import("ts-morph").MethodSignature;
-    const returnText = method.getReturnTypeNode()?.getText() ?? "void";
-    let csReturn: string;
-    if (returnText === "Promise<void>") csReturn = "global::System.Threading.Tasks.Task";
-    else if (/^Promise<.+>$/.test(returnText)) {
-      const inner = returnText.slice(8, -1);
-      csReturn = `global::System.Threading.Tasks.Task<${mapDalMemberType(inner, true).replace(/\?$/, "")}>`;
-    } else if (returnText === "void") csReturn = "void";
-    else csReturn = mapDalMemberType(returnText, true).replace(/\?$/, "");
-    const parts: string[] = [];
-    for (const param of method.getParameters()) {
-      const pname = param.getName();
-      const escaped = /^params$|^ref$|^out$|^in$|^event$/.test(pname) ? `@${pname}` : pname;
-      const ptype = param.getTypeNode()?.getText() ?? "unknown";
-      if (param.getDotDotDotToken() !== undefined) {
-        parts.push(`params object?[] ${escaped}`);
-      } else {
-        const mapped = mapDalMemberType(ptype, param.hasQuestionToken());
-        parts.push(`${mapped} ${escaped}`);
-      }
-    }
+    const sig = portMethodSignature(method);
+    const csReturn = sig.csReturn;
+    const parts = sig.parts;
     const mJsdoc = method.getJsDocs()[0]?.getDescription().trim();
     if (mJsdoc) {
       lines.push(`    /// <summary>`);

@@ -2446,8 +2446,8 @@
         },
         {
           "name": "noopLogger",
-          "status": "excluded",
-          "detail": "LoggerPort engine-port binding â€” the no-op logger is infrastructure plumbing of the event machinery, belongs to the logging shell seam when the events surface converts; counted honest here, never business logic"
+          "status": "converted",
+          "detail": "behavioral object-literal const — noop-port implementation synthesis"
         }
       ]
     },

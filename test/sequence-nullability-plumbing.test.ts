@@ -44,13 +44,17 @@ describe("round-7 nullability plumbing — the mirror nullability tells the trut
     const cov = generate();
     const emission = cov!.emittedText ?? "";
     assert.ok(emission.length > 1000, "emission vacuous — the spec never measures a missing module");
+    // CS-W68 wave-2n oracle-update: M1 lands the optional-parameter default
+    // marker — the correct C# mirror of `tz?:` is `string? tz = null` (the
+    // default is what makes omitting callers compile, the CS7036 fix). The
+    // regexes pin the exact post-M1 shape, strictly stronger than before.
     assert.ok(
-      /DateParts\(global::System\.DateTimeOffset at, string\? tz\)/.test(emission),
-      "DateParts tz is not nullable — the reference declares `tz?: string`, a non-null mirror param is a type lie (the `tz ?? \"UTC\"` body proves nullability is semantic)",
+      /DateParts\(global::System\.DateTimeOffset at, string\? tz = null\)/.test(emission),
+      "DateParts tz is not nullable-with-default — the reference declares `tz?: string`, a non-null mirror param is a type lie (the `tz ?? \"UTC\"` body proves nullability is semantic)",
     );
     assert.ok(
-      /TokenCtx\(SequenceTokenContext\? ctx\)/.test(emission),
-      "TokenCtx ctx is not nullable — the reference declares `ctx?:` and the example delegates already type it nullable (Func<SequenceTokenContext?, string>)",
+      /TokenCtx\(SequenceTokenContext\? ctx = null\)/.test(emission),
+      "TokenCtx ctx is not nullable-with-default — the reference declares `ctx?:` and the example delegates already type it nullable (Func<SequenceTokenContext?, string>)",
     );
   });
 

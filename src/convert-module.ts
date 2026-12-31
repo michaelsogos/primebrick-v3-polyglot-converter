@@ -324,7 +324,13 @@ export function inferUnannotatedReturnCs(fn: FunctionDeclaration | import("ts-mo
 }
 
 export function internalSignature(fn: FunctionDeclaration): string {
-  const parms = fn.getParameters().map((p) => `${paramTypeCs(p)} ${csIdent(p.getName())}`).join(", ");
+  // CS-W68 wave-2n M1 — the question-token optional marker IS the C# default:
+  // `alias?: string` reference-side means the caller may omit the argument
+  // entirely; the mirror carries `= null` exactly like the class channel
+  // (convert-class.ts:553 — the module channel had fallen behind, never a
+  // decision). Required-then-optional ordering is enforced by TS itself, so
+  // the emission order is always legal C#.
+  const parms = fn.getParameters().map((p) => `${paramTypeCs(p)} ${csIdent(p.getName())}${p.hasQuestionToken() ? " = null" : ""}`).join(", ");
   const retNode = fn.getReturnTypeNode();
   const ret = retNode === undefined ? inferUnannotatedReturnCs(fn) : annotationToCs(retNode);
   const asyncModifier = fn.isAsync() ? "async " : "";
