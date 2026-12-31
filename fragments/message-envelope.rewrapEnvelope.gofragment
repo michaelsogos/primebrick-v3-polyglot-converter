@@ -1,0 +1,27 @@
+// RewrapEnvelope — cryptographic copy, the KMS ReEncrypt primitive (TOC-5b,
+// D2-(ii) ratified 2026-12-09): decrypt the ciphertext and re-encrypt the
+// EXACT same plaintext bytes under the current generation, a fresh iv the
+// only difference. The plaintext is never parsed and never re-serialized —
+// byte-identity holds even if the payload schema or the ext-json codec
+// evolves under a long-lived schedule. FABRIC MACHINERY ONLY: the sole
+// legitimate caller is the payload-source resealer; business code must
+// never rewrap — it publishes fresh messages instead.
+func RewrapEnvelope(envelope MessageEnvelope, keyResolver func(generation int64) []byte, newKey []byte, newGeneration int64) (string, error) {
+	key := keyResolver(envelope.Gen)
+	if key == nil {
+		return "", &MessageKeyUnknownError{Generation: envelope.Gen}
+	}
+	plaintext, err := decryptRawPlaintext(envelope, key)
+	if err != nil {
+		return "", err
+	}
+	iv, err := randomNonce()
+	if err != nil {
+		return "", err
+	}
+	sealed, err := aesGcmSeal(newKey, iv, []byte(plaintext))
+	if err != nil {
+		return "", err
+	}
+	return wireAssembly(newGeneration, iv, sealed), nil
+}

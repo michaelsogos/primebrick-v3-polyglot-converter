@@ -1,0 +1,16 @@
+// MessageKeyUnknownError — no key available for the generation the message
+// was sealed with (outside the retained key window). The Display text is
+// byte-exact with the reference message: the fabric matches on these
+// codes, they are wire contract, never cosmetic text. Go error discipline
+// note: the reference error classes convert as three typed errors — the
+// go idiom discriminates with errors.As on types, so the rs-lane merge
+// into a single error channel has no structural justification here.
+// Construct with the struct literal — the exact mirror of the reference
+// `new MessageKeyUnknownError(generation)`.
+type MessageKeyUnknownError struct {
+	Generation int64
+}
+
+func (e *MessageKeyUnknownError) Error() string {
+	return fmt.Sprintf("MESSAGE_KEY_GENERATION_UNKNOWN: no key available for generation %d", e.Generation)
+}

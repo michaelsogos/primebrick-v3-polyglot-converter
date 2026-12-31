@@ -1,0 +1,12 @@
+// MessageIntegrityViolationError — the ciphertext failed GCM
+// authentication: tampered or foreign. The text is byte-exact with the
+// reference message (wire contract). Raised on the open path for every
+// decryption failure class — malformed base64 wire fields, wrong iv
+// shape, bad key, tag mismatch — exactly like the reference try/catch
+// that maps every failure of the decrypt attempt onto the single
+// contract rejection.
+type MessageIntegrityViolationError struct{}
+
+func (e *MessageIntegrityViolationError) Error() string {
+	return "MESSAGE_INTEGRITY_VIOLATION: ciphertext failed GCM authentication — tampered or foreign"
+}

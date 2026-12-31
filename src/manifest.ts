@@ -126,13 +126,17 @@ export function validateManifest(raw: unknown): ManifestValidation {
         const lane = t["lang"] ?? "cs";
         for (const [sk, sv] of Object.entries(t["symbols"] as Record<string, unknown>)) {
           if (lane === "go") {
-            // go placements are free-standing EXPORTED item names — the file
-            // IS the package scope, no container exists to qualify (same
-            // topology as rust, but Go exported identifiers are PascalCase
-            // exactly: no snake_case functions, no UPPER_SNAKE consts in the
-            // exported surface).
-            if (typeof sv !== "string" || !/^[A-Z][A-Za-z0-9]*$/.test(sv as string))
-              errors.push(`targets[${i}].symbols['${sk}'] must be a go exported item name (PascalCase)`);
+            // go placements are free-standing item names — the file IS the
+            // package scope, no container exists to qualify (same topology as
+            // rust). Go exported identifiers are PascalCase exactly: no
+            // snake_case functions, no UPPER_SNAKE consts in the exported
+            // surface. camelCase (lowercase-first) is admitted because the
+            // reference visibility structure is structure, never decoration:
+            // a module-internal TS symbol (never exported — e.g.
+            // decryptRawPlaintext) mirrors as a package-private go item,
+            // exactly like the rs lane emits it without `pub` (GO-W04).
+            if (typeof sv !== "string" || !/^([A-Z][A-Za-z0-9]*|[a-z][A-Za-z0-9]*)$/.test(sv as string))
+              errors.push(`targets[${i}].symbols['${sk}'] must be a go item name (PascalCase exported, camelCase for reference-internal symbols)`);
           } else if (lane === "rs") {
             if (typeof sv !== "string" || !/^([a-z][a-z0-9_]*|[A-Z][A-Za-z0-9]*|[A-Z][A-Z0-9_]*)$/.test(sv as string))
               errors.push(`targets[${i}].symbols['${sk}'] must be a rust item name (snake_case fn, PascalCase type or UPPER_SNAKE const)`);

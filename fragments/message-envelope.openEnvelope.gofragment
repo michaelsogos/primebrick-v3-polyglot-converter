@@ -1,0 +1,51 @@
+// OpenEnvelope — open a wire envelope. keyResolver maps a generation to
+// its 32-byte key (nil when the generation is outside the retained key
+// window) — the exact mirror of the reference resolver returning
+// Uint8Array|null. Errors are the contract types; callers must never fall
+// back to delivering undecryptable content.
+//
+// Reference fidelity notes:
+//   - the ext-json parse error of an authenticated-but-malformed frame
+//     propagates UNMAPPED — the reference does not catch it (only the
+//     decrypt attempt is guarded); the rs lane chose to map it onto the
+//     integrity violation, this port mirrors the reference exactly.
+//   - a non-object frame yields the empty opened shape (payload null, no
+//     headers) — the reference accesses frame.p/frame.h through an
+//     unchecked cast, so a primitive frame degrades silently the same way.
+//   - header entries whose values are not strings are dropped at the
+//     typed-surface seam — the reference Record<string,string> type
+//     declares them impossible; the pair slice cannot carry them, and the
+//     lenient direction is the reference direction.
+func OpenEnvelope(envelope MessageEnvelope, keyResolver func(generation int64) []byte) (OpenedEnvelope, error) {
+	key := keyResolver(envelope.Gen)
+	if key == nil {
+		return OpenedEnvelope{}, &MessageKeyUnknownError{Generation: envelope.Gen}
+	}
+	plaintext, err := decryptRawPlaintext(envelope, key)
+	if err != nil {
+		return OpenedEnvelope{}, err
+	}
+	frame, err := ParseExtJSON(plaintext)
+	if err != nil {
+		return OpenedEnvelope{}, err
+	}
+	opened := OpenedEnvelope{Payload: Null(), Headers: []HeaderPair{}}
+	if obj, ok := frame.AsObject(); ok {
+		if p, ok := obj.Get("p"); ok {
+			opened.Payload = p
+		}
+		if hv, ok := obj.Get("h"); ok {
+			if hobj, ok := hv.AsObject(); ok {
+				headers := make([]HeaderPair, 0, hobj.Len())
+				for i := 0; i < hobj.Len(); i++ {
+					k, v := hobj.At(i)
+					if s, ok := v.AsString(); ok {
+						headers = append(headers, HeaderPair{Key: k, Value: s})
+					}
+				}
+				opened.Headers = headers
+			}
+		}
+	}
+	return opened, nil
+}

@@ -1,0 +1,11 @@
+// MessagePlaintextRejectedError — inbound payload is not a sealed
+// envelope: plaintext on the NATS wire is rejected by construction. The
+// text is byte-exact with the reference message (wire contract). Never
+// thrown inside this module — exactly like the reference, whose plumbing
+// layer raises it when the isEnvelope guard fails; the type converts
+// because it is part of the exported contract surface consumers use.
+type MessagePlaintextRejectedError struct{}
+
+func (e *MessagePlaintextRejectedError) Error() string {
+	return "MESSAGE_PLAINTEXT_REJECTED: inbound payload is not a sealed envelope — plaintext on the NATS wire is rejected by construction"
+}

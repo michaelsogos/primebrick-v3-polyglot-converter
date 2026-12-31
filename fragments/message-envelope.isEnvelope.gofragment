@@ -1,0 +1,58 @@
+// numericAsInt64 — numeric coercion at the consumption seam: the mirror of
+// the reference Number(x) restricted to the small-counter integer domain
+// (enc/gen are generation counters — small integers by contract). The
+// ext-json wire materializes integer-valued numbers as BigInt; the Number
+// kind accepts only integral float64 inside the int64 domain — a foreign
+// shape coerces to rejection, never to a truncated value. Bundled here
+// because isEnvelope is its semantic owner and first consumer in source
+// order (openEnvelope consumes the already-typed struct field). Documented
+// domain reading, mirror of the rs lane: the reference guard accepts any
+// numeric gen including non-integral floats; the small-counter domain
+// rejects them at the guard — behaviorally both paths reject the envelope
+// (the reference would fail the key lookup downstream), the corpus never
+// exercises non-integral generations, and the strict guard is the
+// hazard-defensive reading of the contract.
+func numericAsInt64(v Value) (int64, bool) {
+	if bi, ok := v.AsBigInt(); ok {
+		if bi.IsInt64() {
+			return bi.Int64(), true
+		}
+		return 0, false
+	}
+	if f, ok := v.AsNumber(); ok {
+		if f == math.Trunc(f) && math.Abs(f) < 9223372036854775808.0 {
+			return int64(f), true
+		}
+	}
+	return 0, false
+}
+
+// IsEnvelope — type guard: a parsed wire object is an encrypted envelope.
+// The ext-json wire contract materializes integer-valued numbers as
+// BigInt, so numeric recognition accepts both numeric kinds exactly like
+// the reference Number() comparison does — through the small-counter
+// coercion above.
+func IsEnvelope(parsed Value) bool {
+	obj, ok := parsed.AsObject()
+	if !ok {
+		return false
+	}
+	encV, _ := obj.Get("enc")
+	genV, _ := obj.Get("gen")
+	ivV, _ := obj.Get("iv")
+	dataV, _ := obj.Get("data")
+	enc, encOK := numericAsInt64(encV)
+	if !encOK || enc != EnvelopeMarker {
+		return false
+	}
+	if _, genOK := numericAsInt64(genV); !genOK {
+		return false
+	}
+	if _, ok := ivV.AsString(); !ok {
+		return false
+	}
+	if _, ok := dataV.AsString(); !ok {
+		return false
+	}
+	return true
+}

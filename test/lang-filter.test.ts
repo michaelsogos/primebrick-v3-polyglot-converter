@@ -162,18 +162,21 @@ describe("loadManifest — lane filtering", () => {
     assert.equal(csLoad.state, "loaded");
   });
 
-  test("the current committed manifest carries the go ext-json target (GO-W03)", () => {
+  test("the current committed manifest carries the go targets (GO-W03 ext-json + GO-W04 fabric-crypto)", () => {
     const load = loadManifest(process.cwd(), "go");
     assert.equal(load.state, "loaded");
     if (load.state === "loaded") {
       assert.deepEqual(
         load.manifest.targets.map((t) => t.source),
-        ["src/ext-json.ts"],
+        ["src/ext-json.ts", "src/nats/message-envelope.ts", "src/nats/message-key-provider.ts"],
       );
       for (const t of load.manifest.targets) assert.equal(t.targetRepo, "core-go");
       const t = load.manifest.targets[0];
       assert.equal(t?.targetFile, "internal/generated/extjson.go");
       assert.equal(t?.supportOwner, true);
+      // the crypto targets are never support owners — the value model
+      // template weaves exactly once, into the ext-json artifact.
+      for (const c of load.manifest.targets.slice(1)) assert.equal(c.supportOwner, undefined);
     }
   });
 });

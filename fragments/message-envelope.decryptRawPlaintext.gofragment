@@ -1,0 +1,63 @@
+// base64ToBytesStrict — base64 decode at the wire seam: normalize the
+// standard alphabet into the url alphabet (the reference tolerates both),
+// padding optional, then strict unpadded-url decode. Documented tolerance
+// gap, observably convergent: the reference lenient decoder silently
+// drops invalid characters in positions 2/3 of each quad instead of
+// erroring — the strict decode rejects them earlier. The two paths are
+// observably identical through the contract surface because every
+// divergence decodes to wrong bytes, and wrong bytes never pass GCM
+// authentication: the rejection class is integrity violation either way,
+// the successful decode is bit-identical for every well-formed input.
+func base64ToBytesStrict(input string) ([]byte, error) {
+	clean := strings.ReplaceAll(input, "+", "-")
+	clean = strings.ReplaceAll(clean, "/", "_")
+	clean = strings.TrimRight(clean, "=")
+	return base64.RawURLEncoding.DecodeString(clean)
+}
+
+// aesGcmOpen — AES-256-GCM open over ciphertext‖tag (the layout the go
+// AEAD interface defines, byte-exact the reference assembly). Errors are
+// raw here — the contract mapping onto MessageIntegrityViolationError
+// happens in decryptRawPlaintext, the exact mirror of the reference
+// try/catch that wraps the whole decrypt attempt.
+func aesGcmOpen(key, iv, sealed []byte) ([]byte, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	if len(iv) != gcm.NonceSize() {
+		return nil, fmt.Errorf("aes-gcm: iv is %d bytes, the wire contract is %d", len(iv), gcm.NonceSize())
+	}
+	return gcm.Open(nil, iv, sealed, nil)
+}
+
+// decryptRawPlaintext — decrypt to the RAW plaintext string, never parsed.
+// Shared by openEnvelope (which parses the frame) and RewrapEnvelope
+// (which must never). Every failure of the decrypt attempt maps onto the
+// single contract rejection — the exact mirror of the reference try/catch:
+// malformed base64 wire fields, wrong iv length, bad key material and GCM
+// tag mismatch are the same class of rejection at the fabric boundary.
+// Package-internal exactly like the reference module-internal function.
+// The plaintext conversion preserves the exact bytes (go strings are byte
+// sequences) — the best fidelity for the rewrap byte-identity contract;
+// the open path validates utf8-shape downstream through the ext-json
+// parse, exactly like the reference.
+func decryptRawPlaintext(envelope MessageEnvelope, key []byte) (string, error) {
+	sealed, err := base64ToBytesStrict(envelope.Data)
+	if err != nil {
+		return "", &MessageIntegrityViolationError{}
+	}
+	iv, err := base64ToBytesStrict(envelope.IV)
+	if err != nil {
+		return "", &MessageIntegrityViolationError{}
+	}
+	plaintext, err := aesGcmOpen(key, iv, sealed)
+	if err != nil {
+		return "", &MessageIntegrityViolationError{}
+	}
+	return string(plaintext), nil
+}
