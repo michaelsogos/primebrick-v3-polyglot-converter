@@ -775,6 +775,104 @@
         "rawJSON": "host-engine feature detection \u2014 no JSON.rawJSON exists outside JavaScript engines",
         "hasRawJSON": "host-engine feature detection \u2014 same as rawJSON"
       }
+    },
+    {
+      "lang": "go",
+      "source": "src/nats/message-envelope.ts",
+      "referenceRepo": "sdk",
+      "targetNamespace": "generated",
+      "targetFile": "internal/generated/messageenvelope.go",
+      "targetRepo": "core-go",
+      "preamble": [
+        "// Message envelope \u2014 AEAD encryption for NATS payloads. Conversion of",
+        "// `primebrick-v3-sdk/src/nats/message-envelope.ts` (fragment-first T3 weave).",
+        "//",
+        "// Wire format (ext-json):",
+        "//",
+        "//\t{ enc: 1, gen: N, iv: b64url(12B), data: b64url(ciphertext || 16B GCM tag) }",
+        "//",
+        "// where plaintext = extJsonStringify({ p: payload, h: sensitiveHeaders }).",
+        "//",
+        "// Go architecture notes (ledgered in the conversion manifest):",
+        "//   - zero-dependency verdict of GO-W04: the entire crypto plane is go stdlib",
+        "//     (crypto/aes+cipher, crypto/rand, encoding/base64) \u2014 no admission was",
+        "//     needed, ever;",
+        "//   - the reference async shape exists because Web Crypto is a promise engine;",
+        "//     the go surface is sync \u2014 an engine-binding adaptation, never semantic;",
+        "//   - headers travel as insertion-ordered pair slices \u2014 insertion order is",
+        "//     contractual on the wire and go has no ordered map;",
+        "//   - the reference error classes convert as three typed errors \u2014 errors.As",
+        "//     discipline, never the rs-style single-channel merge (go has no structural",
+        "//     constraint forcing it).",
+        "package generated",
+        "",
+        "import (",
+        "\t\"crypto/aes\"",
+        "\t\"crypto/cipher\"",
+        "\t\"crypto/rand\"",
+        "\t\"encoding/base64\"",
+        "\t\"fmt\"",
+        "\t\"io\"",
+        "\t\"math\"",
+        "\t\"math/big\"",
+        "\t\"strings\"",
+        ")"
+      ],
+      "symbols": {
+        "ENVELOPE_MARKER": "EnvelopeMarker",
+        "MessageEnvelope": "MessageEnvelope",
+        "OpenedEnvelope": "OpenedEnvelope",
+        "isEnvelope": "IsEnvelope",
+        "sealEnvelope": "SealEnvelope",
+        "MessageKeyUnknownError": "MessageKeyUnknownError",
+        "MessagePlaintextRejectedError": "MessagePlaintextRejectedError",
+        "MessageIntegrityViolationError": "MessageIntegrityViolationError",
+        "decryptRawPlaintext": "decryptRawPlaintext",
+        "openEnvelope": "OpenEnvelope",
+        "rewrapEnvelope": "RewrapEnvelope"
+      },
+      "exclusions": {
+        "IV_BYTES": "the size is woven inside the seal-path fragments \u2014 cipher.NewGCM carries NonceSize()=12 for the standard construction and the iv length is validated at the seam; an exported constant would be dead text with no consumer (the typed-evaporation of the rs lane has no type-level counterpart in go, the motivation is the same dead-text one)",
+        "TAG_BYTES": "the tag size never appears in the port \u2014 the go AEAD interface appends and verifies the tag internally by construction (Overhead()=16), the constant exists in the reference only to document the concatenation layout"
+      }
+    },
+    {
+      "lang": "go",
+      "source": "src/nats/message-key-provider.ts",
+      "referenceRepo": "sdk",
+      "targetNamespace": "generated",
+      "targetFile": "internal/generated/messagekeyprovider.go",
+      "targetRepo": "core-go",
+      "preamble": [
+        "// Message key derivation \u2014 conversion of the pure derivation function of",
+        "// `primebrick-v3-sdk/src/nats/message-key-provider.ts`. The provider class",
+        "// itself is runtime machinery (PG reader port, debounce, cache) \u2014 excluded",
+        "// from conversion with reason, mirror of the cs/rs lane exclusion sets.",
+        "//",
+        "// The algorithm is the contract: enc_key(gen) = HMAC-SHA256(parte_A,",
+        "// parte_B_gen + \":\" + gen) as 32 raw bytes. HMAC-SHA256 output is defined",
+        "// by the algorithm, not the library \u2014 byte-parity is a mathematical fact,",
+        "// verified against the golden fixture by the conformance harness.",
+        "package generated",
+        "",
+        "import (",
+        "\t\"crypto/hmac\"",
+        "\t\"crypto/sha256\"",
+        "\t\"strconv\"",
+        ")"
+      ],
+      "symbols": {
+        "deriveMessageKey": "DeriveMessageKey"
+      },
+      "exclusions": {
+        "MESSAGE_KEY_PART_A": "the root key-material constant is consumed exclusively by the row-27 provider shell \u2014 it converts with that surface when inventory row 27 (message-key-provider) lands; the derivation takes partA as a parameter, so nothing in this module's converted surface references it",
+        "MessageKeyMaterial": "the material shape is the PG-row binding of the row-27 provider shell \u2014 same deferral as the constant; no converted consumer exists in this module",
+        "MessageKeyMaterialReader": "reader type alias of the row-27 MessageKeyProvider class machinery \u2014 same deferral, mirror of the cs/rs lane exclusions",
+        "MessageKeyProvider": "runtime async machinery (PG reader port, debounce, cache) \u2014 its conformance surface is inventory row 27 message-key-provider; converts with that surface, mirror of the cs/rs lane exclusions",
+        "setMessageKeyProvider": "process-lifetime singleton wiring of the provider machinery \u2014 same row-27 deferral",
+        "getMessageKeyProvider": "process-lifetime singleton wiring of the provider machinery \u2014 same row-27 deferral",
+        "activeMessageKeyProvider": "singleton registry backing field \u2014 same row-27 runtime machinery deferral, mirror of the rs lane exclusion"
+      }
     }
   ]
 }

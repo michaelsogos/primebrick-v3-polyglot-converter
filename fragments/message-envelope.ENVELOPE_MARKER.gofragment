@@ -1,0 +1,5 @@
+// EnvelopeMarker — the wire marker constant of the sealed-envelope shape.
+// Untyped by design: it composes in every numeric context (struct fields,
+// comparisons, bigint wire assembly) exactly like the reference numeric
+// literal.
+const EnvelopeMarker = 1

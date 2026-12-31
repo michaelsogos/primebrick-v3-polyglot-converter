@@ -1,0 +1,13 @@
+// MessageEnvelope — the parsed wire shape of a sealed envelope. enc/gen are
+// integer counters; on the ext-json wire they materialize as BigInt and
+// convert into the small-counter int64 domain at the consumption seam (the
+// exact mirror of the reference Number() coercion — see the isEnvelope
+// fragment). The struct is a typed carrier only: the wire assembly never
+// serializes it — the contractual shape is built through the ext-json
+// codec in wireAssembly, so no struct tags exist here by construction.
+type MessageEnvelope struct {
+	Enc  int64
+	Gen  int64
+	IV   string
+	Data string
+}
