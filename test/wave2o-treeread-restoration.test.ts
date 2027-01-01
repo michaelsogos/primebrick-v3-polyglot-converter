@@ -29,7 +29,11 @@ test("CS-W68 wave-2o — tree-read declared-type restoration wide wave", { timeo
   await t.test("F-B. the restored reads feed typed collections — no raw object? list flows into AddMany", () => {
     // the end-user shape: the AddMany argument chain restores element types,
     // so the call is no longer a List<object?> → List<ExtJsonObject> violation.
-    const addManyLines = repoText.split("\n").filter((l) => l.includes("this.AddMany(entity,") && l.includes("Select(splits"));
+    // wave-2x evolution — the operands carry the authorial-assertion forgiveness
+    // (`entity as never` verbatim in the reference, repository.ts:4676) — the filter
+    // is shape-tolerant on the operand spelling, the INVARIANT never moves: the
+    // element restoration must sit inside the splits Select chain either way.
+    const addManyLines = repoText.split("\n").filter((l) => /this\.AddMany\(entity!?,/.test(l) && l.includes("Select(splits"));
     assert.ok(addManyLines.length >= 1, "the splits-driven AddMany call exists");
     assert.ok(
       addManyLines.every((l) => l.includes("ExtJsonObject?)") ),

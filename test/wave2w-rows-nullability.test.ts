@@ -106,7 +106,8 @@ test("CS-W68 wave-2w — rows-element nullability phantom", { timeout: 900_000 }
     for (const errLine of rows8600) {
       const m = errLine.match(/Generated[/\\](\w+\.cs)\((\d+),(\d+)\)/);
       if (!m) { unclassified.push(`unparseable: ${errLine.slice(0, 120)}`); continue; }
-      const [, file, ln] = m;
+      const file = m[1]!;
+      const ln = m[2]!;
       if (!sourceCache.has(file)) {
         sourceCache.set(file, readFileSync(`${DALGEN}/${file}`, "utf8").split("\n"));
       }

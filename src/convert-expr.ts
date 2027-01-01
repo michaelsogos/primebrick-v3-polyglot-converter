@@ -4640,6 +4640,19 @@ function signWrapComparatorBody(cmp: CsExpr): CsExpr {
       // (materialize vs theater-drop) stays with the standard objectish/
       // concrete logic below, never a special shape.
       const castText = typeNode.getText();
+      // CS-W68 wave-2x — `as never` is the maximal authorial assertion:
+      // never is the bottom type, assignable TO non-nullable everything —
+      // the author erases the type system entirely and owns every
+      // consequence. The nullability dimension of that erasure is exactly
+      // the operand forgiveness: `rows[0].total as never` (repository.ts
+      // audit-aggregation channel) feeds conversion inputs downstream,
+      // and the reference never null-checks because TS admits the value
+      // everywhere by construction of bottom. Same doctrine as the
+      // concrete-target path above — forgiveness on the OPERAND, never
+      // around it — same rejection class if the claim lies.
+      if (castText === "never") {
+        return forgiveOnce(convertExpr(ae.getExpression(), ctx));
+      }
       let erasedTarget: string | null = null;
       // CS-W65 increment-5 — quote-leading cast texts (string-literal unions,
       // the property-key vocabulary family) join the same diversion: no type
@@ -4736,7 +4749,21 @@ function signWrapComparatorBody(cmp: CsExpr): CsExpr {
         return call(member(ident("global::System.Linq.Enumerable"), "ToList"), [casted]);
       }
       if (operandIsObjectish && targetIsConcrete) {
-        return { kind: "cast", typeName: targetMapped, expr: convertExpr(ae.getExpression(), ctx) };
+        // CS-W68 wave-2x — the authorial assertion nullability transfer. TS
+        // `x as T` asserts the target type EXACTLY, nullability included:
+        // `as bigint` claims the non-null value, `as bigint | undefined`
+        // claims the nullable union — the author owns both claims by language
+        // construction. The Record-direction doctrine (above, empirically
+        // probed in the pinned container) governs here identically: the
+        // forgiveness belongs on the OPERAND, never outside the cast — and
+        // only when the target is non-nullable: forgiving into a nullable
+        // target would restate a claim the author never made. A hypothetical
+        // null hits the same downstream throw in both worlds (the arithmetic,
+        // the member access, the unboxing) — the forgiveness is the mirror of
+        // the assertion, never a suppression.
+        const operandCs = convertExpr(ae.getExpression(), ctx);
+        const nonNullableTarget = !targetMapped.endsWith("?");
+        return { kind: "cast", typeName: targetMapped, expr: nonNullableTarget ? forgiveOnce(operandCs) : operandCs };
       }
       // round-15 wave-G inc-6c — element-access operands defeat the objectish
       // probe: TS flow-narrows `row[k]` across the typeof && chain, so the

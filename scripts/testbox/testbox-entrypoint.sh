@@ -63,6 +63,33 @@ if [ "${TESTBOX_SKIP_COPY:-0}" != "1" ]; then
 
   wait
 
+  # virtiofs junction translation repair — measured wave-2w: Windows junctions
+  # present through the bind as symlinks whose targets are the host absolute
+  # paths rewritten `/mnt/host/<drive>/git/primebrick/...` — unresolvable in-
+  # container, where the workspace lives at /ws. The reference type graph
+  # resolves cross-package through exactly these links (@primebrick/core → the
+  # sibling repo): left broken, the ts-morph checker degrades silently to `any`
+  # and conversion output shrinks without error (the wave-2w incident anatomy —
+  # sequenceSpecFor evaporated, probe collapsed to a vacuous RAW 8). Rewrite
+  # every such link to its /ws twin — fail-closed: only when the remapped
+  # target exists in-container; anything else (relative pnpm links, targets
+  # outside the workspace) is left exactly as copied.
+  relinked=0
+  while read -r link; do
+    target=$(readlink "$link" 2>/dev/null) || continue
+    case "$target" in
+      /mnt/host/?/git/primebrick/*)
+        remapped="/ws/${target#/mnt/host/?/git/primebrick/}"
+        if [ -e "$remapped" ]; then
+          ln -sfn "$remapped" "$link" && relinked=$((relinked + 1))
+        fi
+        ;;
+    esac
+  done < <(for pos in $TREES node_modules primebrick-v3-polyglot-converter/node_modules; do
+    find "$LANE/$pos" -type l 2>/dev/null
+  done)
+  echo "testbox-entrypoint: virtiofs junction repair — $relinked links remapped to /ws twins"
+
   # dist completeness guard — measured anomaly 2026-12-24: an in-container
   # tsc build through virtiofs lost ops.js silently (the .js.map existed, the
   # .js never landed — write-loss, cause unresolved). Every src .ts (minus
