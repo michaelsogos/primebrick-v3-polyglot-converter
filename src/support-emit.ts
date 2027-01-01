@@ -2093,7 +2093,12 @@ export function convertUnionFlattenedCarrier(
       // a string in every case either way — widen, never flatten to object.
       mapped = "string";
     } else {
-      mapped = "object?";
+      // divergent-case flatten — nullability-NEUTRAL base (wave-2v): the `?`
+      // belongs to the nullability decision below, never hardcoded here — a
+      // field present in every case and never null-valued is non-nullable
+      // object in the exact mirror of the reference union nullability
+      // (SequenceDirective.seq measured: three cases, zero null members).
+      mapped = "object";
     }
     // nullability mirrors the runtime truth exactly: a field present in EVERY
     // case and never optional always carries a value at runtime (whichever case
@@ -2101,7 +2106,11 @@ export function convertUnionFlattenedCarrier(
     // nullable. Type divergence across cases affects the TYPE mapping (widen/
     // flatten), never nullability — the widened kind tag is a genuine string in
     // every case.
-    const nullable = info.question || info.inCases < caseCount;
+    // null-valued members carry nullability too (wave-2v): a case typing the
+    // field `X | null` or `X | undefined` means a PRESENT field can still hold
+    // the null value at runtime — the presence analysis alone never sees it.
+    const nullValued = distinctTypes.some((tt) => /\bnull\b|\bundefined\b/.test(tt));
+    const nullable = info.question || info.inCases < caseCount || nullValued;
     const finalType = nullable && !mapped.endsWith("?") && mapped !== "object?" ? mapped + "?" : mapped;
     // wire-carrier honesty: non-nullable reference fields get = null! — the
     // same idiom as the interface carriers (object-literal construction
