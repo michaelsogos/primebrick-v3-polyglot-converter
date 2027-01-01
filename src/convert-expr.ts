@@ -6201,7 +6201,37 @@ function projectStructurally(
   }
   if (sigs.length === 0) return converted;
   const params = sigs[0]!.getParameters();
-  return converted.map((cs, i) => {
+  // CS-W68 wave-2t — rest-parameter marshalling. The reference rest array is
+  // ONE parameter covering every argument at-and-beyond its position; the
+  // mirror types it correctly as List<...> but a bare positional argument is
+  // never a list — the CS1503 tree-vs-list family measured at the auditEntityId
+  // call sites. The honest mirror of the JS semantics (the engine itself
+  // collects the trailing arguments into the rest array) is the collection
+  // expression: arguments at-and-beyond the rest index gather into a single
+  // listinit, target-typed to the parameter's List. TS spread arguments mirror
+  // exactly as C# spread elements inside the collection. Zero trailing
+  // arguments marshal to the empty collection — the exact JS empty rest array.
+  const restIndex = params.findIndex((p) => {
+    const d = p.getDeclarations()[0];
+    return d !== undefined && (d as import("ts-morph").ParameterDeclaration).isRestParameter?.() === true;
+  });
+  let marshalled = converted;
+  if (restIndex >= 0) {
+    const before = converted.slice(0, restIndex);
+    const trailing = converted.slice(restIndex).map((cs, j) => {
+      const origArg = args[restIndex + j];
+      if (origArg !== undefined && origArg.getKind() === SyntaxKind.SpreadElement) {
+        return { kind: "spread", operand: cs } as CsExpr;
+      }
+      return cs;
+    });
+    // A trailing position that is itself ALREADY a list-typed collection never
+    // double-wraps: the single spread of an array-typed argument is the only
+    // reference form that carries a list verbatim — measured absent in the
+    // program (zero spread call sites), so the bare collect is always exact.
+    marshalled = [...before, { kind: "listinit", items: trailing } as CsExpr];
+  }
+  return marshalled.map((cs, i) => {
     if (i >= params.length || i >= args.length) return cs;
     const pdecl = params[i]!.getDeclarations()[0];
     if (pdecl === undefined) return cs;
