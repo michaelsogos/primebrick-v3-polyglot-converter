@@ -1094,7 +1094,15 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
                 { kind: "member", obj: { kind: "raw", text: "global::System.Threading.Tasks.TaskContinuationOptions" }, name: "OnlyOnFaulted" },
               ],
             };
-          return [exprStmt(continuation)];
+          // CS-W68 wave-2r — the continuation VALUE is itself an unobserved Task:
+          // C# CS4014 flags the fire-and-forget chain even though the .catch
+          // semantics (observe faults, never await) is exactly mirrored. The
+          // reference DESIGN is fire-and-forget (audit writes never block the
+          // write-path), so the honest mirror is the C# discard idiom:
+          // `_ = x.ContinueWith(...)` — intentional non-observation declared
+          // in the syntax, never a suppression.
+          const discard: CsExpr = { kind: "assign", op: "=", target: { kind: "ident", name: "_" }, value: continuation };
+          return [exprStmt(discard)];
         }
       }
     }

@@ -315,6 +315,12 @@ export const FRAME_SHAPES: readonly (readonly [string, string])[] = [
   ["{ castRightTo?: string; castLeftTo?: string; rightExpr?: string; alias?: string; display?: { as: string; sql: string }; projections?: { as: string; sql: string }[] }", "JoinOptionsInputFrame"],
   ["{ visibleKeys: string[]; rowKeyToSqlName: Map<string, string> }", "ReturningClauseFrame"], // CS-W68 — width-subsumption: the narrow view is statically curated, the dynamic registry never sees it; zero narrow constructions measured in the reference (only repository.ts:464 wide), the flowing objects ARE the clause frame — same doctrine as inc-2 timeout collapse
   ["{ expectedVersion: bigint; remainingPayload: Record<string, unknown> }", "VersionExtractionFrame"],
+  // CS-W68 wave-2q — concrete width-subsumption: the entityUpdatedAt narrow
+  // structural view (repository.ts:215) reads only auditableType/sqlName off
+  // the wide persistence meta — the flowing objects ARE EntityPersistenceColumnMeta
+  // (call sites pass meta.columns verbatim, measured), so the narrow shape resolves
+  // to the wide carrier and never materializes — the ReturningClauseFrame doctrine.
+  ["{ auditableType?: unknown; sqlName: string }", "EntityPersistenceColumnMeta"],
   ["{ dir: SequenceDirective | null; idxs: number[] }", "SeqGroupFrame"],
   ["{ partition_key: string; in_use: bigint; max_value: bigint | null }", "SeqPartitionFrame"],
   ["{ from_uuid: string; to_uuid: string; name: string }", "RevivedLinkFrame"],

@@ -125,14 +125,21 @@ describe("round-15 wave-F increment-9 — structural shape survival: alias unifi
       /returningRecord\[col\.sqlName/.test(emission),
       "typed col.sqlName member access missing at the entityUpdatedAt site",
     );
-    // the nested carrier CLASS must be emitted — the measured defect of the
-    // first implementation: the member type referenced EntityUpdatedAtMeta
-    // ColumnsFrame while the demand fixpoint never saw through the Record
-    // application, so zero definitions existed for one use (dangling reference,
-    // compile-red). Type resolution without emission is half a mirror.
+    // CS-W68 wave-2q — concrete width-subsumption supersedes the narrow frame:
+    // the flowing values ARE EntityPersistenceColumnMeta (call sites pass
+    // meta.columns verbatim), so the narrow view resolves to the wide carrier
+    // and the narrow frame class NEVER materializes — the wave-F narrow frame
+    // compiled inside but lied at the boundary (the CS0029 x8 family was the
+    // measured proof: Dictionary<string, wide> is not assignable to
+    // Dictionary<string, narrow> in C#). The member now types against the real
+    // wide carrier — semantically stronger, never weaker.
     assert.ok(
-      /class EntityUpdatedAtMetaColumnsFrame/.test(emission),
-      "the nested carrier class is never emitted — the member type dangles",
+      !/class EntityUpdatedAtMetaColumnsFrame/.test(emission),
+      "the narrow frame still materializes — the width-subsumption resolution never reached the shape",
+    );
+    assert.ok(
+      /Dictionary<string, EntityPersistenceColumnMeta> columns/.test(emission),
+      "the meta-frame columns member never typed as the wide carrier dictionary",
     );
   });
 });
