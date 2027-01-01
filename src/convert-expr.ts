@@ -4583,6 +4583,28 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       }
       const operandIsObjectish = /^(unknown|any|object)(\W|$)/.test(operandText) || /^object\??$/.test(operandText) || operandText === "{}"; // `{}` — non-nullish-unknown dopo le guardie null/undefined: zero informazione di tipo oltre non-null, objectish per costruzione (round-15 W-F incr-11, probe-misurato su `v as bigint` repository.ts:202/308)
       const targetIsConcrete = targetMapped.startsWith("global::System.") || targetMapped.startsWith("global::PrimeBrick.") || /^(string|double|int|bool|long)(\?)?$/.test(targetMapped);
+      // CS-W68 wave-2s (widened) — array-target casts never theater-drop and
+      // never direct-cast, whatever the operand shape: List<T> is INVARIANT
+      // in C# — no reference conversion exists between List<A> and List<B>,
+      // not even explicit (CS0030 measured x16 rows-assertions + x4
+      // ExtScanRowFrame; CS0029 x4 unhidden on the `as TResult[]` outer casts
+      // the first iteration's theater-drop left bare). The authorial
+      // assertion `x as Array<X>` is a claim about the SHAPE OF THE ELEMENTS
+      // — the honest mirror is the element-wise conversion
+      // Enumerable.Cast<X>().ToList(): if the claim lies the mirror fails at
+      // runtime exactly where the reference's own assertion would have been
+      // wrong — same rejection class, never a suppression. Type-param
+      // elements compile exactly (Cast<TResult> is a runtime-checked cast
+      // the C# spec admits on unbound type params). The idiom already exists
+      // in the converter (the type-predicate filter channel, increment-11) —
+      // same mirror truth, never two tables.
+      const listMatch = targetIsConcrete ? /^global::System\.Collections\.Generic\.List<(.+)>$/.exec(targetMapped) : null;
+      if (listMatch !== null) {
+        const elementType = listMatch[1]!;
+        const operandCs = convertExpr(ae.getExpression(), ctx);
+        const casted = call(member(ident("global::System.Linq.Enumerable"), `Cast<${elementType}>`), [operandCs]);
+        return call(member(ident("global::System.Linq.Enumerable"), "ToList"), [casted]);
+      }
       if (operandIsObjectish && targetIsConcrete) {
         return { kind: "cast", typeName: targetMapped, expr: convertExpr(ae.getExpression(), ctx) };
       }
