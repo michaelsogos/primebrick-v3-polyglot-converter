@@ -275,6 +275,49 @@ export function mirrorNumKind(e: CsExpr, ctx: ConversionContext): NumKind | unde
   }
 }
 
+
+/** is this node a string-index element access — the char-yielding mirror shape.
+ *  Transparent wrappers unwrap: the non-null assertion `src[i]!` and parens
+ *  never change the value shape (measured schema-type-normalize.ts:106). */
+function isStringIndexAccessNode(node: Node): boolean {
+  let n = node;
+  for (;;) {
+    const k = n.getKind();
+    if (k === SyntaxKind.NonNullExpression) { n = (n as import("ts-morph").NonNullExpression).getExpression(); continue; }
+    if (k === SyntaxKind.ParenthesizedExpression) { n = (n as import("ts-morph").ParenthesizedExpression).getExpression(); continue; }
+    break;
+  }
+  return isStringIndexAccess(n);
+}
+
+/** register a just-declared local as char-valued when its initializer is a
+ *  string-index access — see ScopeFrame.charVars for the doctrine. */
+export function recordCharVar(ctx: ConversionContext, emittedName: string, initNode: Node | undefined): void {
+  if (initNode === undefined || ctx.scopes.length === 0) return;
+  if (isStringIndexAccessNode(initNode)) ctx.scopes[ctx.scopes.length - 1]!.charVars.add(emittedName);
+}
+
+/** direct char-var registration — for shapes where the char yield is proven
+ *  by construction rather than by initializer shape (the for-of string
+ *  iteration: the ITERABLE is the string, the variable is char by C# foreach
+ *  semantics — never an index-access shape). */
+export function recordCharVarDirect(ctx: ConversionContext, emittedName: string): void {
+  if (ctx.scopes.length === 0) return;
+  ctx.scopes[ctx.scopes.length - 1]!.charVars.add(emittedName);
+}
+
+/** is this identifier a char-valued local in any visible scope */
+export function isCharVarIdent(node: Node, ctx: ConversionContext): boolean {
+  if (node.getKind() !== SyntaxKind.Identifier) return false;
+  const name = (node as import("ts-morph").Identifier).getText();
+  for (let i = ctx.scopes.length - 1; i >= 0; i--) {
+    const frame = ctx.scopes[i]!;
+    const emitted = frame.renames.get(name) ?? name;
+    if (frame.charVars.has(emitted)) return true;
+  }
+  return false;
+}
+
 /** record the mirror numeric kind of a just-declared local — keyed by the
  *  EMITTED name, matching how usages resolve after alpha-renaming. */
 export function recordNumKind(ctx: ConversionContext, emittedName: string, init: CsExpr): void {
@@ -319,6 +362,13 @@ export interface ScopeFrame {
   /** mirror numeric kinds of the frame's locals, keyed by emitted name —
    *  populated at declaration conversion (round-6), consumed by mirrorNumKind. */
   readonly numKinds: Map<string, NumKind>;
+  /** char-valued locals — variables whose initializer is a string-index access
+   *  (CS-W68 wave-2u): `const c = src[i]` types string in the reference but the
+   *  mirror's C# string indexer yields CHAR by language construction, so the
+   *  local is char-valued in the mirror world. Populated at declaration
+   *  conversion, consumed by the equality channel: a 1-char string literal
+   *  compared against a char-valued local mirrors as a char literal exactly. */
+  readonly charVars: Set<string>;
 }
 
 /** push a frame for a block, pre-assigning renames for colliding declarations. */
@@ -335,7 +385,8 @@ export function pushScope(ctx: ConversionContext, declaredNames: readonly string
       renames.set(name, `${name}__${next}`);
     }
   }
-  ctx.scopes.push({ declared: frameDeclared, renames, numKinds: new Map(), dictKinds: new Map() });
+  ctx.scopes.push({ declared: frameDeclared, renames, numKinds: new Map(),
+    charVars: new Set(), dictKinds: new Map() });
 }
 
 export function popScope(ctx: ConversionContext): void {
@@ -382,7 +433,7 @@ function typeText(node: Node): string {
   return node.getType().getText();
 }
 
-function isStringTyped(node: Node): boolean {
+export function isStringTyped(node: Node): boolean {
   const t = node.getType();
   const f = t.getFlags();
   // template-literal types (`${string}-${string}`) ARE strings — the is-a
@@ -1210,16 +1261,28 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       const rIsStrIdx = isStringIndexAccess(rightNode);
       const litNode = rightNode.getKind() === SyntaxKind.StringLiteral ? rightNode
         : leftNode.getKind() === SyntaxKind.StringLiteral ? leftNode : null;
-      if ((lIsStrIdx || rIsStrIdx) && litNode) {
+      const lIsCharVar = isCharVarIdent(leftNode, ctx);
+      const rIsCharVar = isCharVarIdent(rightNode, ctx);
+      if ((lIsStrIdx || rIsStrIdx || lIsCharVar || rIsCharVar) && litNode) {
         const v = (litNode as import("ts-morph").StringLiteral).getLiteralValue();
         if (v.length === 1) {
-          const idxSide = lIsStrIdx ? leftNode : rightNode;
-          // raw char index, never the Substring string mirror: equality against
-          // a 1-char literal IS char equality — same value semantics byte-exact.
-          const ea = idxSide as import("ts-morph").ElementAccessExpression;
-          const idxCs: CsExpr = { kind: "index", obj: convertExpr(ea.getExpression(), ctx), index: convertExpr(ea.getArgumentExpressionOrThrow(), ctx) };
           const chCs: CsExpr = { kind: "charlit", value: v };
-          return bin(isEq ? "==" : "!=", idxCs, chCs);
+          if (lIsStrIdx || rIsStrIdx) {
+            const idxSide = lIsStrIdx ? leftNode : rightNode;
+            // raw char index, never the Substring string mirror: equality against
+            // a 1-char literal IS char equality — same value semantics byte-exact.
+            const ea = idxSide as import("ts-morph").ElementAccessExpression;
+            const idxCs: CsExpr = { kind: "index", obj: convertExpr(ea.getExpression(), ctx), index: convertExpr(ea.getArgumentExpressionOrThrow(), ctx) };
+            return bin(isEq ? "==" : "!=", idxCs, chCs);
+          }
+          // CS-W68 wave-2u — char-valued LOCAL: the variable's initializer was a
+          // string-index access (registered at declaration — the schema-type-
+          // normalize quote scanner `const ch = src[i]` family), so the mirror
+          // local is char-typed by C# construction and the equality against a
+          // 1-char literal mirrors as char equality byte-exact.
+          const varSide = lIsCharVar ? leftNode : rightNode;
+          const varCs = convertExpr(varSide, ctx);
+          return bin(isEq ? "==" : "!=", varCs, chCs);
         }
       }
     }
@@ -3907,7 +3970,43 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         const recv = convertExpr(scanRecvNode, ctx);
         return call(member(recv, "FindIndex"), args.map((a, ai) => ai === 0 ? coerceScanPredicate(a as Expression, convertExpr(a, ctx)) : convertExpr(a, ctx)));
       }
-      if (methodName === "sort" && isArrayTyped(recvNode)) {
+  
+/** CS-W68 wave-2u — comparator sign mirror. JS comparators answer any negative/
+ * positive number — the SIGN is the semantics. C# Comparison<T> must return int,
+ * and a subtraction of doubles never converts implicitly (the CS0266 comparator
+ * family measured RamIndex.cs:320). Math.Sign of the difference is the exact
+ * mirror: same ordering decision for every finite pair. Bounded to comparator
+ * lambdas inside the sort channel — never a general subtraction rewrite.
+ * Covers both expression-bodied and block-bodied lambdas (returns inside the
+ * block, recursion into nested blocks for the if-cascade comparator shape). */
+function signWrapComparatorBody(cmp: CsExpr): CsExpr {
+  const wrapIfSubtraction = (e: CsExpr): CsExpr =>
+    e.kind === "bin" && (e as { op: string }).op === "-"
+      ? ({ kind: "call", target: { kind: "member", obj: { kind: "ident", name: "global::System.Math" }, name: "Sign" }, args: [e] } as CsExpr)
+      : e;
+  if (cmp.kind !== "lambda") return cmp;
+  const lam = cmp as { kind: "lambda"; body?: CsExpr; bodyStmts?: readonly import("./csharp-emit.js").CsStmt[]; parameters: readonly string[] };
+  const rewriteStmts = (stmts: readonly import("./csharp-emit.js").CsStmt[]): readonly import("./csharp-emit.js").CsStmt[] =>
+    stmts.map((s) => {
+      if (s.kind === "return" && (s as { expr?: CsExpr }).expr !== undefined) {
+        return { ...s, expr: wrapIfSubtraction((s as { expr: CsExpr }).expr) } as import("./csharp-emit.js").CsStmt;
+      }
+      if (s.kind === "if") {
+        const ifs = s as { then: readonly import("./csharp-emit.js").CsStmt[]; else: readonly import("./csharp-emit.js").CsStmt[] | null };
+        return { ...s, then: rewriteStmts(ifs.then), else: ifs.else ? rewriteStmts(ifs.else) : null } as import("./csharp-emit.js").CsStmt;
+      }
+      return s;
+    });
+  if (lam.body !== undefined) {
+    return { ...lam, body: wrapIfSubtraction(lam.body) } as CsExpr;
+  }
+  if (lam.bodyStmts !== undefined) {
+    return { ...lam, bodyStmts: rewriteStmts(lam.bodyStmts) } as CsExpr;
+  }
+  return cmp;
+}
+
+    if (methodName === "sort" && isArrayTyped(recvNode)) {
         // in-place array sort — JS semantics: mutates the receiver AND returns
         // the same reference. List<T>.Sort(Comparison<T>) is the exact mutation
         // mirror but returns void, so the position decides: direct child of an
@@ -3921,7 +4020,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         const sortRecv = convertExpr(scanRecvNode, ctx);
         let cmp: CsExpr;
         if (args.length === 1) {
-          cmp = convertExpr(args[0]!, ctx);
+          cmp = signWrapComparatorBody(convertExpr(args[0]!, ctx));
         } else {
           // comparator-less sort on STRING arrays — JS default collation is
           // fully specified (never environment-dependent): string coercion
@@ -5198,7 +5297,20 @@ export function convertCondition(node: Expression | Node, ctx: ConversionContext
     || kind === SyntaxKind.Identifier) {
     const cs = convertExpr(node, ctx);
     const flags = node.getType().getFlags();
-    if ((flags & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral)) !== 0) return cs;
+    if ((flags & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral)) !== 0) {
+      // CS-W68 wave-2u — mirror-aware truthiness: the reference checker types
+      // the optional-chained boolean access as plain `boolean` because
+      // Record-index access is non-nullable without noUncheckedIndexedAccess
+      // (measured repository.ts:2203 `meta.columns[pk.sqlName]?.usePostgresIdentity`).
+      // The mirror's MapGetOrNull honestly CAN miss — the conditional member
+      // access yields bool?, never compilable in a boolean position (CS0019
+      // &&-operand family x4). The coercion `is true` is the exact TS
+      // truthiness mirror: false and absent are the same falsy in the reference.
+      if (cs.kind === "condmember" || cs.kind === "condindex") {
+        return { kind: "is", expr: cs, pattern: "true" } as CsExpr;
+      }
+      return cs;
+    }
     if (isNumberTyped(node)) return bin("!=", cs, raw("0"));
     if (isPairTupleShaped(node)) return { kind: "is", expr: member(cs, "Key"), pattern: "not null" };
     if (isReferenceShaped(node)) return { kind: "is", expr: cs, pattern: "not null" };

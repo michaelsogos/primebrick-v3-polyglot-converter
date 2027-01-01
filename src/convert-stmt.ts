@@ -11,7 +11,7 @@
 import type { Expression, Node, Statement, VariableDeclaration } from "ts-morph";
 import { SyntaxKind, ts } from "ts-morph";
 import type { CsExpr, CsStmt } from "./csharp-emit.js";
-import { convertExpr, convertCondition, ConversionUnsupported, pushScope, popScope, resolveIdent, recordNumKind, mirrorNumKind, registerParamNumKinds, narrowIntArg, type ConversionContext } from "./convert-expr.js";
+import { convertExpr, convertCondition, ConversionUnsupported, pushScope, popScope, resolveIdent, recordNumKind, recordCharVar, recordCharVarDirect, isStringTyped, mirrorNumKind, registerParamNumKinds, narrowIntArg, type ConversionContext } from "./convert-expr.js";
 import { csIdent, mapType, resolveStructuralText, isStringUnionAlias, frameShapeCarrier, normalizeTypeText } from "./transpile.js";
 import { PHASE_FLATTENED_MEMBERS } from "./support-emit.js";
 export { normalizeTypeText } from "./transpile.js";
@@ -836,6 +836,15 @@ function convertVariableStatement(node: Node, ctx: ConversionContext): CsStmt[] 
     // emitted name: downstream boundary narrowing resolves identifier usages
     // through this chain (alpha-rename-safe by construction).
     recordNumKind(ctx, emittedName, csInit);
+    // CS-W68 wave-2u correction (ledgered regression): a plain string-index
+    // declaration does NOT yield a char local — the mirror's general element-
+    // access conversion emits the Substring string-valued mirror (TS semantics
+    // preservation), so the variable IS string in the mirror and its equality
+    // against a string literal compiles verbatim. The ONLY genuinely char-
+    // typed mirror local is the for-of-over-string binding (foreach over
+    // string yields char by C# construction) — registered in that channel.
+    // Registering here inverted the comparison (string vs char — the Sequence.cs
+    // compile regression measured in the wave probe).
     // round-11 M-D — typed dictionaries carry their value kind in the lattice:
     // the declared annotation is the author's type, so extractions through
     // MapGetOrNull answer the mirror truth downstream.
@@ -1408,8 +1417,15 @@ export function convertStatement(node: Statement | Node, ctx: ConversionContext)
     } else {
       iterable = convertExpr(exprNode, ctx);
     }
+    // CS-W68 wave-2u — string iteration yields CHAR in the mirror world:
+    // `for (const c of inner)` over a string receiver types c as length-1
+    // string in the reference, but C# foreach over string yields char by
+    // language construction (measured schema-type-normalize.ts:137-141 — the
+    // quote/paren scanner). The equality channel consumes the registration.
+    const loopName = csIdent(decl.getName());
+    if (isStringTyped(exprNode)) recordCharVarDirect(ctx, loopName);
     return [{
-      kind: "foreach", typeName: "var", name: csIdent(decl.getName()),
+      kind: "foreach", typeName: "var", name: loopName,
       iterable,
       body: convertBody(fo.getStatement(), ctx),
       // CS-W66 — for-await carries the await modifier into the mirror:
