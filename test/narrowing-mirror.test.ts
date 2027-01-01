@@ -74,12 +74,14 @@ describe("round-15 wave-F increment-5 — control-flow narrowing carries its mir
     const cov = generate(COLUMN_PG_IO);
     const emission = cov!.emittedText ?? "";
     // the increment-5 measured hole: inside the Array.isArray mirror branch
-    // (`value is List<object?>`) the reference maps over the array — the
+    // (`value is List<object>`) the reference maps over the array — the
     // Enumerable.Select receiver/argument must carry the cast mirror of the
-    // checker-answered `any[]` (List<object?> — the composed ratified
-    // mapping), never the bare object-typed identifier.
+    // checker-answered `any[]` (List<object> — the wave-2w composed mapping:
+    // `any[]` elements are non-nullable because the reference writes into
+    // them freely, never the phantom object? spelling), never the bare
+    // object-typed identifier.
     const bareSelect = /Enumerable\.Select\(\s*value\s*,/.test(emission);
-    const castSelect = /Enumerable\.Select\(\s*\(?\(global::System\.Collections\.Generic\.List<object\?>\)\s*value/.test(emission);
+    const castSelect = /Enumerable\.Select\(\s*\(?\(global::System\.Collections\.Generic\.List<object>\)\s*value/.test(emission);
     assert.ok(
       castSelect && !bareSelect,
       `the array-narrowed Select argument carries no mirror (castSelect=${castSelect} bareSelect=${bareSelect}) — CS1503/CS0411 by construction`,

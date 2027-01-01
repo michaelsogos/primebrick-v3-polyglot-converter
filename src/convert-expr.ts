@@ -1246,7 +1246,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           // elimination — the oracle owns behavioral verification.
           const composite: CsExpr = {
             kind: "is", expr: operand,
-            pattern: "global::PrimeBrick.Core.ExtJsonObject or global::System.Collections.Generic.List<object?>",
+            pattern: "global::PrimeBrick.Core.ExtJsonObject or global::System.Collections.Generic.List<object>",
           };
           return isNeq ? { kind: "un", op: "!", operand: composite, postfix: false } : composite;
         }
@@ -1675,7 +1675,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
           }
         }
       }
-      const left = convertExpr(leftNode, ctx);
+      let left = convertExpr(leftNode, ctx);
       const right = convertExpr(rightNode, ctx);
       // round-6 boundary narrowing at plain assignments — the validated-
       // assignment family (`counter_width = w`): the int-typed local receives
@@ -1687,6 +1687,37 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
         const vk = mirrorNumKind(right, ctx);
         if (tk === "int" && (vk === "double" || vk === "long")) {
           return { kind: "assign", op, target: left, value: { kind: "cast", typeName: "int", expr: right } as CsExpr };
+        }
+      }
+      // CS-W68 wave-2w — the any-write doctrine at dynamic-array element
+      // writes: `v[k] = walk(v[k])` writes into an any[] element in the
+      // reference — free in BOTH nullability directions by construction of
+      // any. The mirror array element is object non-nullable (the wave
+      // doctrine) and the RHS is often object? (the unknown-mirror) — the
+      // write friction is the phantom, never the truth. The postfix bang at
+      // the write is not suppression: it is the emission of the any-write
+      // contract exactly where the reference carries it. Bounded to index
+      // targets whose object is the dynamic-array cast (List<object> exact,
+      // never object?) — typed arrays keep their honest element friction.
+      if (op === "=" && left.kind === "index") {
+        // wave-2w write-target repair — the shared index emission now casts
+        // receivers to IReadOnlyList (the covariant coercion hub), which has
+        // NO setter by construction: an element WRITE through it is CS0200.
+        // The write target needs the concrete List cast — which is exactly
+        // what the nested inner narrowing cast already carries — so the
+        // covariant wrapper is dropped at write positions only. Read
+        // positions keep the hub untouched.
+        const idx0 = left as CsExpr & { kind: "index" };
+        if (idx0.obj.kind === "cast" && (idx0.obj as CsExpr & { kind: "cast" }).typeName.includes("IReadOnlyList")) {
+          left = { kind: "index", obj: (idx0.obj as CsExpr & { kind: "cast" }).expr, index: idx0.index } as CsExpr;
+        }
+        const idxObj = (left as CsExpr & { kind: "index" }).obj;
+        const dynCast = (e: CsExpr): boolean =>
+          e.kind === "cast" && /List<object>(?!\?)/.test((e as CsExpr & { kind: "cast" }).typeName);
+        const isDynArray = dynCast(idxObj)
+          || (idxObj.kind === "nullforgive" && dynCast((idxObj as CsExpr & { kind: "nullforgive" }).operand));
+        if (isDynArray && right.kind !== "nullforgive") {
+          return { kind: "assign", op, target: left, value: { kind: "nullforgive", operand: right } as CsExpr };
         }
       }
       return { kind: "assign", op, target: left, value: right };
@@ -1856,7 +1887,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       const objText2 = objNode.getType().getText();
       const lenKind = pa.hasQuestionDotToken() ? "condmember" : "member";
       if (objText2 === "any[]" || objText2 === "unknown[]") {
-        return member({ kind: "cast", typeName: "global::System.Collections.Generic.List<object?>", expr: obj }, "Count");
+        return member({ kind: "cast", typeName: "global::System.Collections.Generic.IReadOnlyList<object>", expr: obj }, "Count");
       }
       if (isArrayTyped(objNode)) return { kind: lenKind, obj, name: "Count" } as CsExpr;
       // carrier-shaped receivers — the registration/frame family carries a
@@ -2570,7 +2601,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
     if (recvText === "unknown" || recvText === "any" || recvText === "object" || recvText === "{}"
       || recvText === "any[]" || recvText === "unknown[]") {
       if (isNumberTyped(idxNode)) {
-        return { kind: "index", obj: { kind: "cast", typeName: "global::System.Collections.Generic.List<object?>", expr: recv }, index: idx };
+        return { kind: "index", obj: { kind: "cast", typeName: "global::System.Collections.Generic.IReadOnlyList<object>", expr: recv }, index: idx };
       }
       return { kind: "index", obj: { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject", expr: recv }, index: idx };
     }
@@ -2866,7 +2897,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       // measured CS8600+CS8602 at the hydrate read site.
       const forgivenRecv: CsExpr = { kind: "nullforgive", operand: recv };
       if (isNumberTyped(idxNode)) {
-        return { kind: "index", obj: { kind: "cast", typeName: "global::System.Collections.Generic.List<object?>", expr: forgivenRecv }, index: idx };
+        return { kind: "index", obj: { kind: "cast", typeName: "global::System.Collections.Generic.IReadOnlyList<object>", expr: forgivenRecv }, index: idx };
       }
       return { kind: "index", obj: { kind: "cast", typeName: "global::PrimeBrick.Core.ExtJsonObject", expr: forgivenRecv }, index: idx };
     }
@@ -3397,7 +3428,7 @@ export function convertExpr(node: Expression | Node, ctx: ConversionContext): Cs
       const argText = typeText(arg);
       const staticallyTyped = isArrayTyped(arg) && !argText.startsWith("any") && !argText.startsWith("unknown");
       if (staticallyTyped) return { kind: "raw", text: "true" };
-      return { kind: "is", expr: convertExpr(arg, ctx), pattern: "global::System.Collections.Generic.List<object?>" };
+      return { kind: "is", expr: convertExpr(arg, ctx), pattern: "global::System.Collections.Generic.List<object>" };
     }
 
     // method calls
@@ -4486,7 +4517,7 @@ function signWrapComparatorBody(cmp: CsExpr): CsExpr {
       const condCall = condNode as import("ts-morph").CallExpression;
       if (condCall.getExpression().getText() === "Array.isArray"
         && condCall.getArguments()[0]?.getText() === trueNode.getText()) {
-        thenExpr = { kind: "cast", typeName: "global::System.Collections.Generic.List<object?>", expr: thenExpr };
+        thenExpr = { kind: "cast", typeName: "global::System.Collections.Generic.IReadOnlyList<object>", expr: thenExpr };
       }
     }
     // shape-C — typeof-narrowed true branch (round-15 wave-G inc-6c):

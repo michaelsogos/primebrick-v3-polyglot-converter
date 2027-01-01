@@ -45,14 +45,19 @@ describe("round-15 wave-F increment-13 — conditional-inference mirror: ternary
     // negative: the bare operand in the true branch — object meets collection
     // expression, no conversion, CS0173.
     assert.ok(
-      !/is global::System\.Collections\.Generic\.List<object\?> \? f\.right! :/.test(emission),
+      !/is global::System\.Collections\.Generic\.List<object> \? f\.right! :/.test(emission),
       "bare `? f.right! :` true branch survives — the narrowing dropped, the ternary never unifies",
     );
-    // positive: the cast carries exactly the canonical type of the is-test —
-    // the narrowing the reference author relied on, materialized.
+    // positive: the cast carries the covariant hub — the wave-2w measured
+    // doctrine: the is-test names the concrete runtime type (List<object> —
+    // erasure makes the test spelling-invariant), while the consumption cast
+    // rides the covariant interface (IReadOnlyList<object>) — the coercion
+    // point that accepts every producer spelling by language construction
+    // (dotnet-probe measured: compiles clean from List<object> AND
+    // List<object?> sources, both directions).
     assert.ok(
-      /is global::System\.Collections\.Generic\.List<object\?> \? \(global::System\.Collections\.Generic\.List<object\?>\)\s*f\.right! :/.test(emission),
-      "the explicit List<object?> conversion of the narrowed operand missing in the true branch",
+      /is global::System\.Collections\.Generic\.List<object> \? \(global::System\.Collections\.Generic\.IReadOnlyList<object>\)\s*f\.right! :/.test(emission),
+      "the explicit IReadOnlyList<object> conversion of the narrowed operand missing in the true branch",
     );
   });
 
